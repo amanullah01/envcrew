@@ -3,10 +3,10 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-01` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Fast / Efficient` *(e.g., Gemini Flash — fresh session, no mid-feature switch)* |
 | **Git Branch** | `feat/FEAT-01-project-scaffold-cli` |
-| **PR Status** | `OPEN` (Target: `main`) |
+| **PR Status** | `MERGED` (PR #1) |
 | **Required Test Cases** | `TC-01-01` .. `TC-01-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | `None` (Root Foundation Feature) |
 | **Blocks (Features)** | [FEAT-02](./FEAT-02-config-schema-management.md), [FEAT-03](./FEAT-03-lossless-env-parser.md), [FEAT-04](./FEAT-04-age-crypto-engine.md) |
@@ -27,7 +27,7 @@ Bootstrap the `envlock` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `s
 | `TASK-01-01` | Configure `Cargo.toml` dependencies, metadata, and module skeleton | `None` | `TASK-01-02`, `TASK-01-03` | `COMPLETED` | [TASK-01-01-cargo-module-scaffold.md](../tasks/TASK-01-01-cargo-module-scaffold.md) |
 | `TASK-01-02` | Implement `clap` CLI definitions (`src/cli.rs`) for all 6 subcommands | `TASK-01-01` | `TASK-01-03` | `COMPLETED` | [TASK-01-02-clap-cli-subcommands.md](../tasks/TASK-01-02-clap-cli-subcommands.md) |
 | `TASK-01-03` | Implement `src/main.rs` entrypoint, error formatting, and exit codes | `TASK-01-02` | `TASK-01-04` | `COMPLETED` | [TASK-01-03-main-entrypoint-errors.md](../tasks/TASK-01-03-main-entrypoint-errors.md) |
-| `TASK-01-04` | Feature test verification, knowledge doc sync, and Git PR (`FEAT-01`) | `TASK-01-03` | `FEAT-02`, `FEAT-03`, `FEAT-04` | `TESTING` | [TASK-01-04-test-docsync-pr.md](../tasks/TASK-01-04-test-docsync-pr.md) |
+| `TASK-01-04` | Feature test verification, knowledge doc sync, and Git PR (`FEAT-01`) | `TASK-01-03` | `FEAT-02`, `FEAT-03`, `FEAT-04` | `COMPLETED` | [TASK-01-04-test-docsync-pr.md](../tasks/TASK-01-04-test-docsync-pr.md) |
 
 ---
 
@@ -43,5 +43,5 @@ Bootstrap the `envlock` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `s
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** TASK-01-01..03 complete; fmt, clippy and 12 tests pass (TC-01-01..04 PASSED). Remaining: push branch, open PR, pass CI.
+* **Current Checkpoint:** Complete. Merged to `main` via PR #1; all TC-01-01..04 PASSED.
 * **PR Link:** https://github.com/amanullah01/envlock/pull/1
