@@ -13,7 +13,7 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Wave 2 Development (`4 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** Wave 2 Complete — Ready for Wave 3 (`4 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |

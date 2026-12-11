@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking — fresh session)* |
 | **Git Branch** | `feat/FEAT-04-age-crypto-engine` |
-| **PR Status** | `OPEN` ([#6](https://github.com/amanullah01/envlock/pull/6), Target: `main`) |
+| **PR Status** | `MERGED` ([#6](https://github.com/amanullah01/envlock/pull/6), Target: `main`) |
 | **Required Test Cases** | `TC-04-01` .. `TC-04-05` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-01](./FEAT-01-project-scaffold-cli.md) (`TASK-01-04` merged) |
 | **Blocks (Features)** | [FEAT-05](./FEAT-05-init-git-guardrails.md), [FEAT-06](./FEAT-06-recipient-management.md), [FEAT-07](./FEAT-07-lock-unlock-commands.md) |
@@ -44,5 +44,5 @@ Implement `src/crypto.rs` exclusively using the audited `age` crate (`ssh` + `ar
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** `COMPLETED` on branch `feat/FEAT-04-age-crypto-engine` (`TC-04-01..05` all passing; `fmt`, `clippy`, and `cargo test` green). Ready for PR to `main`.
+* **Current Checkpoint:** `COMPLETED` and merged to `main` via PR #6 (`TC-04-01..05` all passing; `fmt`, `clippy`, and `cargo test` green).
 * **PR Link:** [#6](https://github.com/amanullah01/envlock/pull/6)

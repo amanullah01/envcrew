@@ -21,15 +21,15 @@ Complete full unit testing of `src/crypto.rs` (ephemeral `age` + SSH key round-t
 - [x] Audit `src/crypto.rs` against `INV-SEC-01`, `INV-SEC-02`, `INV-SEC-04`, `INV-SEC-05`, and `INV-SEC-08`.
 - [x] Run `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
 - [x] Sync `README.md` (`FEAT-04` status & Security/Key Discovery docs), `FEAT-04`, `TASK-04-01..04`, `04-DESIGN.md`, and `OVERVIEW.md`.
-- [ ] Push `feat/FEAT-04-age-crypto-engine` and open Git PR targeting `main`.
+- [x] Push `feat/FEAT-04-age-crypto-engine` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria
 
-- [x] All local checks (`fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `INV-SEC-04` audit) pass; multi-OS GitHub Actions CI pending PR push.
+- [x] All local checks (`fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `INV-SEC-04` audit) pass; merged to `main` via PR #6.
 
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
 * **Completed Items:** All `TC-04-01..05` unit & ephemeral SSH integration tests pass, `fmt`/`clippy` clean, living docs synced on `feat/FEAT-04-age-crypto-engine`.
-* **Next Exact Resume Step:** Review/verify and push `feat/FEAT-04-age-crypto-engine` to open PR targeting `main`.
+* **Next Exact Resume Step:** Merged to `main` via PR #6; Wave 3 (`FEAT-05..08`) unblocked.
 * **Last Updated:** `2026-12-11`

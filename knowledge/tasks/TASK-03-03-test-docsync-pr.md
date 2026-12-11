@@ -20,7 +20,7 @@ Run full edge-case test verification for `src/env_parser.rs`, synchronize impact
 - [x] Verify unit test coverage for comments, blank lines, `export`, single/double quotes, multiline secrets, `=` inside values, empty values, inline `#` comments, and CRLF vs LF parity.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
 - [x] Sync `README.md` (`FEAT-03` status & `.env.example` notes), `FEAT-03`, `TASK-03-01..03`, `04-DESIGN.md` (if AST refined), and `OVERVIEW.md`.
-- [ ] Push `feat/FEAT-03-lossless-env-parser` and open Git PR targeting `main`.
+- [x] Push `feat/FEAT-03-lossless-env-parser` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria
 
@@ -30,5 +30,5 @@ Run full edge-case test verification for `src/env_parser.rs`, synchronize impact
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added 12 unit tests in `src/env_parser.rs` covering `TC-03-01..04` and edge cases; verified `cargo fmt`, `cargo clippy -D warnings`, and `cargo test` (44 unit + 4 CLI smoke tests green); synchronized `README.md`, `04-DESIGN.md`, `05-TEST-PLAN.md`, `FEAT-03`, `TASK-03-01..03`, and `OVERVIEW.md`.
-* **Next Exact Resume Step:** Open PR from `feat/FEAT-03-lossless-env-parser` to `main` after verifier sign-off.
+* **Next Exact Resume Step:** Merged to `main` via PR #5; Wave 3 (`FEAT-05..08`) unblocked.
 * **Last Updated:** `2026-12-11`
