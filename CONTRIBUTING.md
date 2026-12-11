@@ -1,0 +1,78 @@
+# Contributing to `envlock`
+
+Thanks for helping improve `envlock`. This guide covers local setup, the branch and commit workflow, and what every Pull Request needs. AI agents and maintainers should also follow [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md).
+
+## Local Development Setup
+
+1. Install Rust `1.80+` via [rustup](https://rustup.rs/) with `rustfmt` and `clippy`:
+
+   ```bash
+   rustup toolchain install stable --component rustfmt clippy
+   ```
+
+2. Install `git` and OpenSSH's `ssh-keygen` (used only by the test suite to generate throwaway keys; `envlock` itself never shells out).
+3. Clone and build:
+
+   ```bash
+   git clone https://github.com/amanullah01/envlock.git
+   cd envlock
+   cargo build
+   cargo run -- --help
+   ```
+
+No OpenSSL or C toolchain is needed: TLS uses `rustls`.
+
+## Project Layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `src/cli.rs` | `clap` command definitions |
+| `src/commands/` | One handler per subcommand (`init`, `add`, `remove`, `lock`, `unlock`, `check`) |
+| `src/config.rs` | `.envlock.toml` schema and environment profiles |
+| `src/env_parser.rs` | Lossless `.env` parser and `.env.example` generator |
+| `src/crypto.rs` | `age` encryption, recipient allowlist, identity discovery, `0600` writer |
+| `src/github.rs` | GitHub `.keys` fetcher (the only module allowed to use the network) |
+| `src/git.rs` | `.gitignore` guard and pre-commit hook installer |
+| `src/diff.rs` | Key drift analysis |
+| `tests/` | Black-box CLI tests, E2E lifecycle suite, and static security audit |
+| `knowledge/` | Specs, design, test plan, and progress tracker |
+
+## Workflow
+
+1. Branch from an up-to-date `main`:
+   - `feat/<slug>` (or `feat/FEAT-XX-<slug>` for tracked features)
+   - `fix/<slug>`, `docs/<slug>`, `chore/<slug>`
+2. Commit using [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`, `chore: …`. Mark breaking changes with `!` (for example `feat!: …`) and describe the migration in the commit body.
+3. Keep `README.md` and the relevant `knowledge/` docs in sync with any change to flags, config schema, behavior, or tests.
+4. Open a Pull Request to `main` and fill out every section of [`.github/pull_request_template.md`](./.github/pull_request_template.md).
+
+Never commit directly to `main` (status-only bookkeeping is the one documented exception in `AGENTS.md`), and never force-push to `main`.
+
+## Required Checks
+
+Every PR must pass these locally and on CI (Linux, macOS, Windows):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets --all-features
+```
+
+Do not delete, weaken, or `#[ignore]` a test to make it pass. Fix the underlying defect.
+
+## Engineering Rules
+
+- No `.unwrap()`, `.expect()`, `panic!`, `todo!`, or `unimplemented!` in production `src/` code. Use `thiserror` in library modules and `anyhow` with `.context(…)` in command handlers. `tests/security_audit.rs` enforces this.
+- No `std::process::Command`: crypto, file, and Git-hook work stays in-process.
+- Network I/O only in `src/github.rs`, and only for `envlock add @user`.
+- Never log, print, or interpolate plaintext secret values, including in `Debug` output and test failure messages.
+- Accept LF and CRLF input; always write LF. Use `Path`/`PathBuf` and `dirs`, and guard Unix-only code with `#[cfg(unix)]`.
+- New behavior needs unit tests in the module plus CLI tests under `tests/` that use `assert_cmd`, `tempfile`, and ephemeral keys. Tests must not touch your real `~/.ssh` or network.
+
+## Reporting Security Issues
+
+Do not open public issues for vulnerabilities. Follow [`SECURITY.md`](./SECURITY.md).
+
+## License
+
+By contributing, you agree that your contributions will be dual-licensed under `MIT OR Apache-2.0`, matching the project, without any additional terms or conditions.

@@ -64,7 +64,14 @@ envlock/
 │   ├── git.rs                   # .gitignore pattern guard & LF-normalized pre-commit hook installer
 │   └── diff.rs                  # Key-set drift calculation & colored terminal diff renderer
 └── tests/
-    └── cli_integration.rs       # End-to-end black-box CLI lifecycle tests with ephemeral keys
+    ├── cli_smoke.rs             # clap surface smoke tests (FEAT-01)
+    ├── crypto_ssh.rs            # ssh-keygen interop crypto tests (FEAT-04)
+    ├── init_cli.rs              # `envlock init` + pre-commit hook CLI tests (FEAT-05)
+    ├── recipients_cli.rs        # `envlock add` / `remove` CLI tests (FEAT-06)
+    ├── lock_unlock_cli.rs       # `envlock lock` / `unlock` CLI tests (FEAT-07)
+    ├── check_cli.rs             # `envlock check` drift CLI tests (FEAT-08)
+    ├── cli_integration.rs       # End-to-end team lifecycle, revocation, multi-env & hook tests (FEAT-09: TC-09-01..03)
+    └── security_audit.rs        # Static INV-SEC scan of production src/ & Cargo.toml (FEAT-09: TC-09-04)
 ```
 
 > **Note on `src/lib.rs`:** Exporting the core domain modules (`cli`, `config`, `crypto`, `env_parser`, `github`, `git`, `diff`) via `src/lib.rs` while keeping `src/main.rs` as a thin binary wrapper keeps the exact module layout from the BRD while allowing integration tests and benchmarks to test internal invariants cleanly alongside `assert_cmd` binary tests.

@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-09` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `TESTING` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking — fresh session)* |
 | **Git Branch** | `feat/FEAT-09-e2e-quality-release-docs` |
 | **PR Status** | `NOT_CREATED` (Target: `main`) |
@@ -27,22 +27,22 @@ Complete v0.1 MVP verification and release readiness:
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-09-01` | Build full E2E CLI lifecycle & revocation tests in `tests/cli_integration.rs` | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `NOT_STARTED` | [TASK-09-01-e2e-cli-integration-suite.md](../tasks/TASK-09-01-e2e-cli-integration-suite.md) |
-| `TASK-09-02` | Execute full security invariant audit (`INV-SEC-01..08`), zero-panic scan & lints | `TASK-09-01` | `TASK-09-03` | `NOT_STARTED` | [TASK-09-02-security-clippy-audit.md](../tasks/TASK-09-02-security-clippy-audit.md) |
-| `TASK-09-03` | Author `README.md`, dual licenses & OSS governance files, run final suite & PR (`FEAT-09`) | `TASK-09-02` | `v0.1 MVP Release` | `NOT_STARTED` | [TASK-09-03-readme-license-release-pr.md](../tasks/TASK-09-03-readme-license-release-pr.md) |
+| `TASK-09-01` | Build full E2E CLI lifecycle & revocation tests in `tests/cli_integration.rs` | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `COMPLETED` | [TASK-09-01-e2e-cli-integration-suite.md](../tasks/TASK-09-01-e2e-cli-integration-suite.md) |
+| `TASK-09-02` | Execute full security invariant audit (`INV-SEC-01..08`), zero-panic scan & lints | `TASK-09-01` | `TASK-09-03` | `COMPLETED` | [TASK-09-02-security-clippy-audit.md](../tasks/TASK-09-02-security-clippy-audit.md) |
+| `TASK-09-03` | Author `README.md`, dual licenses & OSS governance files, run final suite & PR (`FEAT-09`) | `TASK-09-02` | `v0.1 MVP Release` | `TESTING` | [TASK-09-03-readme-license-release-pr.md](../tasks/TASK-09-03-readme-license-release-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] `tests/cli_integration.rs` exercises the complete lifecycle across ephemeral SSH and native `age` keys in isolated temp directories.
-- [ ] Automated scan confirms zero `.unwrap()` / `.expect()` in non-test `src/` files and zero `std::process::Command` crypto calls.
-- [ ] `README.md` documents all 6 subcommands, security model, cross-platform installation, and comparison table accurately, and required root files (`LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md`) are present.
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass on CI.
+- [x] `tests/cli_integration.rs` exercises the complete lifecycle across ephemeral SSH and native `age` keys in isolated temp directories.
+- [x] Automated scan confirms zero `.unwrap()` / `.expect()` in non-test `src/` files and zero `std::process::Command` crypto calls (`tests/security_audit.rs`).
+- [x] `README.md` documents all 6 subcommands, security model, cross-platform installation, and comparison table accurately, and required root files (`LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md`) are present.
+- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass on CI (`TC-09-05` pending PR multi-OS run).
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Blocked on `FEAT-05`, `FEAT-06`, `FEAT-07`, and `FEAT-08`.
+* **Current Checkpoint:** `TASK-09-01` and `TASK-09-02` completed; `TC-09-01..04` passed locally; OSS docs & `README.md` finalized; ready to push `feat/FEAT-09-e2e-quality-release-docs` and run multi-OS CI (`TC-09-05`).
 * **PR Link:** _Pending_

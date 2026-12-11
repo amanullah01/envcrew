@@ -176,14 +176,10 @@ recipients = ["ci"]
         "DEPLOY_TOKEN=deploy_secret_789\n",
     );
 
-    let expected_rel = std::path::Path::new("deploy")
-        .join("prod.env")
-        .display()
-        .to_string();
     check_cmd(dir.path(), &["--env", "prod", "--ci"])
         .success()
         .stdout(
-            predicate::str::contains(expected_rel)
+            predicate::str::contains("deploy/prod.env")
                 .and(predicate::str::contains("in sync"))
                 .and(predicate::str::contains("deploy_secret_789").not()),
         );

@@ -13,7 +13,7 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Wave 3 Complete — Ready for Wave 4 (`8 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** `v0.1.0` MVP feature-complete (`9 / 9` features implemented, E2E + security audit green), pending release tag. See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
@@ -25,7 +25,7 @@
 | [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Done` |
 | [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Done` |
 | [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Done` |
-| [`FEAT-09`](./knowledge/features/FEAT-09-e2e-quality-release-docs.md) | End-to-End Integration Suite, Security Audit & `v0.1.0` Release | `Planned` |
+| [`FEAT-09`](./knowledge/features/FEAT-09-e2e-quality-release-docs.md) | End-to-End Integration Suite, Security Audit & `v0.1.0` Release | `Done` |
 
 ---
 
@@ -46,14 +46,23 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 
 ## Installation
 
-> *Binary releases and `cargo install envlock` will go live with the `v0.1.0` tag. During pre-release development, build from source with Rust `1.80+`:*
+`envlock` is a single self-contained binary for **Linux**, **macOS**, and **Windows**. It needs Rust `1.80+` to build and has **no OpenSSL or C toolchain dependency** (TLS uses `rustls`).
 
 ```bash
-# Build from source (Linux, macOS, Windows — zero OpenSSL required)
+# Install the tagged v0.1.0 release with Cargo (Linux, macOS, Windows)
+cargo install --git https://github.com/amanullah01/envlock.git --tag v0.1.0 --locked
+
+# Or build the latest `main` from source
 git clone https://github.com/amanullah01/envlock.git
 cd envlock
-cargo install --path .
+cargo install --path . --locked
+
+# Verify
+envlock --version   # envlock 0.1.0
 ```
+
+> [!NOTE]
+> Pre-built binaries on GitHub Releases and `cargo install envlock` from crates.io are planned follow-ups after the `v0.1.0` tag. Until then, use the Cargo commands above.
 
 ---
 
@@ -99,6 +108,72 @@ envlock unlock
 ```bash
 envlock check --ci
 # Exits 0 when .env and .env.example keys match; prints red/yellow diff and exits 1 on drift
+```
+
+### Example session
+
+```text
+$ envlock init --hook
+ok: initialized `envlock` for environment `dev`
+  recipient: aman (ssh, SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44)
+  .gitignore: added 6 secret-protection pattern(s)
+  pre-commit hook: installed at `.git/hooks/pre-commit`
+  next: run `envlock add @teammate` or `envlock lock`
+
+$ envlock add @teammate
+Candidate recipient key(s) for environment `dev`:
+  [1] ssh-ed25519  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIORy...zkLzTN5 teammate  (SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY)
+Add recipient(s) to environment 'dev'? [y/N]: y
+added: Pinned recipient `teammate` (SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY) in environment `dev`.
+Run 'envlock lock' to re-encrypt secrets for the newly added recipient(s).
+
+$ envlock lock
+Locked `dev` -> `/home/aman/app/.env.enc` (2 recipients)
+Synced example -> `/home/aman/app/.env.example`
+
+$ cat .env.example
+# Database
+DATABASE_URL=
+export STRIPE_KEY= # test mode
+
+$ envlock check --ci
+drift detected between .env.example and .env (0 missing, 1 extra):
++ NEW_FLAG (present in .env, missing in .env.example)
+error: environment `dev` has key drift (0 missing, 1 extra)
+```
+
+---
+
+## Multiple Environments
+
+Each environment has its own plaintext file, ciphertext, and recipient list, so production access can be narrower than development access:
+
+```bash
+# Give only the lead and a CI key access to production
+envlock add @lead --env prod
+envlock add age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p --env prod --name prod-ci
+
+# .env.prod -> .env.prod.enc (dev files are never touched)
+envlock lock --env prod
+envlock unlock --env prod
+```
+
+A recipient who is only listed under `[env.dev]` cannot decrypt `.env.prod.enc`.
+
+## Using `envlock` in CI/CD
+
+Generate a dedicated `age` key for CI with [`age-keygen`](https://github.com/FiloSottile/age), pin its public key with `envlock add age1... --env <ENV> --name ci`, and store the secret key file path in `ENVLOCK_IDENTITY`:
+
+```yaml
+# GitHub Actions example
+- name: Decrypt secrets
+  env:
+    ENVLOCK_IDENTITY: ${{ runner.temp }}/envlock-key.txt
+  run: |
+    printf '%s\n' "${{ secrets.ENVLOCK_AGE_KEY }}" > "$ENVLOCK_IDENTITY"
+    envlock unlock --env prod --force
+- name: Verify .env.example is in sync
+  run: envlock check --ci
 ```
 
 ---
@@ -163,11 +238,27 @@ Rules enforced on load: `version` must be `1`; environment names use letters, di
 4. **Local File & Log Hygiene:** Unlocked `.env` files are written with `0600` (`rw-------`) permissions on Unix, and error/diff outputs never echo plaintext secret values.
 5. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
 6. **Zero Telemetry:** `envlock` sends zero analytics, crash reports, or usage telemetry.
+7. **Path & Symlink Safety:** `lock`, `unlock`, `init`, and `check` refuse to read or write secret files through symlinks or paths escaping the repository root.
+
+### Threat Model at a Glance
+
+| Threat | Mitigation |
+| :--- | :--- |
+| Plaintext `.env` committed by accident | `.gitignore` patterns plus the `envlock init --hook` pre-commit block |
+| Swapped or malicious GitHub key | TOFU fingerprint confirmation at `add` time; keys pinned verbatim, never re-fetched |
+| Network attacker during `lock`/`unlock` | Those commands make no network calls; the only fetch (`add @user`) uses HTTPS via `rustls` |
+| Malicious recipient type triggering plugin execution | `age1plugin…`, `ecdsa-*`, and `sk-*` keys rejected; no external binaries are ever spawned |
+| Secret leakage via logs, diffs, or examples | Parser AST never stores values; errors and drift reports print key names and line numbers only |
+| Other local users reading `.env` | `0600` permissions on unlocked files (Unix) |
+| Former teammate with old Git history | Out of scope for crypto: re-`lock` after `remove` and **rotate credentials** |
+
+To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 
 ---
 
 ## Development & Architecture Documentation
 
+* **Contributing Guide:** [`CONTRIBUTING.md`](./CONTRIBUTING.md) · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) · **Security Policy:** [`SECURITY.md`](./SECURITY.md)
 * **Contributor & AI Agent Rules:** [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md)
 * **Master Feature & Task Progress Tracker:** [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md)
 * **Specifications & Design:**
@@ -186,13 +277,17 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 ```
 
+The suite includes black-box CLI tests per command, an end-to-end team lifecycle suite ([`tests/cli_integration.rs`](./tests/cli_integration.rs)), and a static security-invariant audit ([`tests/security_audit.rs`](./tests/security_audit.rs)). Tests use ephemeral keys only and never touch your real `~/.ssh` or the network.
+
 ---
 
 ## License
 
 Dual-licensed under either of:
 
-* **MIT License** (`LICENSE-MIT` or https://opensource.org/licenses/MIT)
-* **Apache License, Version 2.0** (`LICENSE-APACHE` or https://www.apache.org/licenses/LICENSE-2.0)
+* **MIT License** ([`LICENSE-MIT`](./LICENSE-MIT) or https://opensource.org/licenses/MIT)
+* **Apache License, Version 2.0** ([`LICENSE-APACHE`](./LICENSE-APACHE) or https://www.apache.org/licenses/LICENSE-2.0)
 
 at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

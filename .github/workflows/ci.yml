@@ -46,6 +46,11 @@ jobs:
             "knowledge/04-DESIGN.md"
             "knowledge/05-TEST-PLAN.md"
             "knowledge/workflows/WORKFLOWS.md"
+            "LICENSE-MIT"
+            "LICENSE-APACHE"
+            "CHANGELOG.md"
+            "SECURITY.md"
+            "CONTRIBUTING.md"
           )
           for f in "${required_files[@]}"; do
             if [ ! -s "$f" ]; then
