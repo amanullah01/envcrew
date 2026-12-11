@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-01-04` |
 | **Parent Feature ID** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
 | **Git Branch** | `feat/FEAT-01-project-scaffold-cli` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | `None` (within `FEAT-01`) |
 | **Depends On (Tasks)** | [TASK-01-03](./TASK-01-03-main-entrypoint-errors.md) |
 | **Blocks** | [FEAT-02](../features/FEAT-02-config-schema-management.md), [FEAT-03](../features/FEAT-03-lossless-env-parser.md), [FEAT-04](../features/FEAT-04-age-crypto-engine.md) |
@@ -21,15 +21,15 @@ Execute the mandatory feature-end quality gate for `FEAT-01`, synchronize all im
 - [x] Run `cargo clippy --all-targets --all-features -- -D warnings`.
 - [x] Run `cargo test --all-targets --all-features`.
 - [x] Update `README.md` (`FEAT-01` status & CLI flags if refined), `FEAT-01`, `TASK-01-01..04`, `OVERVIEW.md`, and any impacted design/architecture docs.
-- [ ] Push `feat/FEAT-01-project-scaffold-cli` and open Git PR targeting `main`.
+- [x] Push `feat/FEAT-01-project-scaffold-cli` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria
 
-- [ ] All local checks and GitHub Actions CI checks pass on the PR.
+- [x] All local checks and GitHub Actions CI checks pass on the PR.
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `TESTING`
-* **Completed Items:** fmt, clippy and cargo test (12 tests) all pass; docs synced. Remaining: push branch, open PR, pass multi-OS CI.
-* **Next Exact Resume Step:** Push feat/FEAT-01-project-scaffold-cli, open PR, confirm CI green, merge.
+* **Status:** `COMPLETED`
+* **Completed Items:** Gate green, docs synced, PR #1 merged to main with CI passing.
+* **Next Exact Resume Step:** None — FEAT-01 done; start FEAT-02.
 * **Last Updated:** `2026-12-11`
