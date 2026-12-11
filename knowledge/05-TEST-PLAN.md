@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `4 / 35` (`11%`)
+> **Test Cases Passed:** `8 / 35` (`23%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
