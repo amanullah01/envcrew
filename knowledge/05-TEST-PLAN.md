@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `21 / 35` (`60%`)
+> **Test Cases Passed:** `24 / 35` (`69%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -94,9 +94,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-05-01` | Unit (`git.rs`) | Idempotent `.gitignore` updater (`INV-SEC-06`) | Run `ensure_gitignore_patterns` on missing, partial, CRLF, and complete `.gitignore` files twice | All 6 patterns present once, custom user entries preserved, second run produces zero diff | `PENDING` |
-| `TC-05-02` | Unit (`git.rs`) | LF-normalized pre-commit hook (`--hook`) | Install hook into temp `.git/hooks/pre-commit` | File contains zero `\r` bytes (strict LF), includes `.env`/`.env.*` block logic (allowing `.enc`/`.example`), and has `0o755` mode on Unix | `PENDING` |
-| `TC-05-03` | CLI (`assert_cmd`) | `envlock init --hook` | Run `envlock init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envlock.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PENDING` |
+| `TC-05-01` | Unit (`git.rs`) | Idempotent `.gitignore` updater (`INV-SEC-06`) | Run `ensure_gitignore_patterns` on missing, partial, CRLF, and complete `.gitignore` files twice | All 6 patterns present once, custom user entries preserved, second run produces zero diff | `PASSED` |
+| `TC-05-02` | Unit (`git.rs`) | LF-normalized pre-commit hook (`--hook`) | Install hook into temp `.git/hooks/pre-commit` | File contains zero `\r` bytes (strict LF), includes `.env`/`.env.*` block logic (allowing `.enc`/`.example`), and has `0o755` mode on Unix | `PASSED` |
+| `TC-05-03` | CLI (`assert_cmd`) | `envlock init --hook` | Run `envlock init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envlock.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PASSED` |
 
 ---
 

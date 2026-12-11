@@ -20,7 +20,13 @@ use crate::cli::{Cli, Commands};
 /// (`FEAT-05`..`FEAT-08`); until then each reports a clear error.
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Init { .. } => not_implemented("init"),
+        Commands::Init {
+            env,
+            hook,
+            name,
+            key,
+            yes,
+        } => commands::init::run(env, hook, name, key, yes),
         Commands::Add {
             target,
             env,

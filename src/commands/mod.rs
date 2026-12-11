@@ -1,4 +1,5 @@
-//! CLI command handlers (`FEAT-06`).
+//! CLI subcommand orchestration handlers (`FEAT-05`..`FEAT-08`).
 
 pub mod add;
+pub mod init;
 pub mod remove;
