@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-06` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet — fresh session, no mid-feature switch)* |
 | **Git Branch** | `feat/FEAT-06-recipient-management` |
 | **PR Status** | `NOT_CREATED` (Target: `main`) |
@@ -24,24 +24,24 @@ Implement `src/github.rs` (the **only** network-capable module in `envlock` — 
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-06-01` | Implement pure-Rust `rustls` GitHub key fetcher, filter & fingerprint display (`src/github.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-06-02` | `NOT_STARTED` | [TASK-06-01-github-keys-fetcher.md](../tasks/TASK-06-01-github-keys-fetcher.md) |
-| `TASK-06-02` | Implement `envlock add` handler (`@username`, `.pub`, raw key, TOFU prompt, `--yes`, `--name`) | `TASK-06-01` | `TASK-06-04` | `NOT_STARTED` | [TASK-06-02-add-command-tofu.md](../tasks/TASK-06-02-add-command-tofu.md) |
-| `TASK-06-03` | Implement `envlock remove` handler (`--env`, `--all`) with mandatory security warning | `TASK-02-04` | `TASK-06-04` | `NOT_STARTED` | [TASK-06-03-remove-command-warnings.md](../tasks/TASK-06-03-remove-command-warnings.md) |
-| `TASK-06-04` | Unit & CLI tests for `github.rs`, `add`, and `remove`, doc sync & Git PR (`FEAT-06`) | `TASK-06-02`, `TASK-06-03` | `FEAT-09` | `NOT_STARTED` | [TASK-06-04-test-docsync-pr.md](../tasks/TASK-06-04-test-docsync-pr.md) |
+| `TASK-06-01` | Implement pure-Rust `rustls` GitHub key fetcher, filter & fingerprint display (`src/github.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-06-02` | `COMPLETED` | [TASK-06-01-github-keys-fetcher.md](../tasks/TASK-06-01-github-keys-fetcher.md) |
+| `TASK-06-02` | Implement `envlock add` handler (`@username`, `.pub`, raw key, TOFU prompt, `--yes`, `--name`) | `TASK-06-01` | `TASK-06-04` | `COMPLETED` | [TASK-06-02-add-command-tofu.md](../tasks/TASK-06-02-add-command-tofu.md) |
+| `TASK-06-03` | Implement `envlock remove` handler (`--env`, `--all`) with mandatory security warning | `TASK-02-04` | `TASK-06-04` | `COMPLETED` | [TASK-06-03-remove-command-warnings.md](../tasks/TASK-06-03-remove-command-warnings.md) |
+| `TASK-06-04` | Unit & CLI tests for `github.rs`, `add`, and `remove`, doc sync & Git PR (`FEAT-06`) | `TASK-06-02`, `TASK-06-03` | `FEAT-09` | `COMPLETED` | [TASK-06-04-test-docsync-pr.md](../tasks/TASK-06-04-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] GitHub key parser unit tests verify `ssh-ed25519` and `ssh-rsa` acceptance and emit clear skip notices for `ecdsa-*` and `sk-*` keys.
-- [ ] GitHub username validation rejects malformed / path-traversal handles (e.g., `../`, query strings).
-- [ ] `envlock add` pins exact key strings into `.envlock.toml` `[recipients]` + `[env.<ENV>].recipients` and prints reminder to run `envlock lock`.
-- [ ] `envlock remove` removes recipient cleanly (`--env` and `--all`) and always outputs the mandatory two-part warning (re-`lock` + rotate historical credentials).
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
+- [x] GitHub key parser unit tests verify `ssh-ed25519` and `ssh-rsa` acceptance and emit clear skip notices for `ecdsa-*` and `sk-*` keys.
+- [x] GitHub username validation rejects malformed / path-traversal handles (e.g., `../`, query strings).
+- [x] `envlock add` pins exact key strings into `.envlock.toml` `[recipients]` + `[env.<ENV>].recipients` and prints reminder to run `envlock lock`.
+- [x] `envlock remove` removes recipient cleanly (`--env` and `--all`) and always outputs the mandatory two-part warning (re-`lock` + rotate historical credentials).
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Blocked on `FEAT-02` (`TASK-02-04`) and `FEAT-04` (`TASK-04-04`).
+* **Current Checkpoint:** `FEAT-06` (`TASK-06-01..04`) complete; Gate 1 + Gate 2 verified all `80` tests passing (`TC-06-01..04` `PASSED`), living docs synced, and PR ready to open against `main`.
 * **PR Link:** _Pending_

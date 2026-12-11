@@ -39,7 +39,7 @@ pub enum Commands {
         /// Optional alias for the initial recipient
         #[arg(long)]
         name: Option<String>,
-        /// Optional public key target (@username, .pub path, or key string)
+        /// Optional local public key (.pub file path or public key string)
         #[arg(long)]
         key: Option<String>,
         /// Skip interactive confirmation prompts
@@ -83,7 +83,7 @@ pub enum Commands {
         #[arg(short, long, default_value = "dev")]
         env: String,
         /// Explicit path to SSH or age private key
-        #[arg(short, long, env = "ENVLOCK_IDENTITY")]
+        #[arg(short, long, env = "ENVLOCK_IDENTITY", value_parser = IdentityPathParser)]
         identity: Option<PathBuf>,
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
@@ -98,6 +98,22 @@ pub enum Commands {
         #[arg(long)]
         ci: bool,
     },
+}
+
+#[derive(Clone, Debug)]
+struct IdentityPathParser;
+
+impl clap::builder::TypedValueParser for IdentityPathParser {
+    type Value = PathBuf;
+
+    fn parse_ref(
+        &self,
+        _cmd: &clap::Command,
+        _arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> std::result::Result<Self::Value, clap::Error> {
+        Ok(PathBuf::from(value))
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +234,16 @@ mod tests {
                 assert_eq!(env, "dev");
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
                 assert!(force);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unlock_allows_empty_identity_string_at_parse_time() {
+        match parse(&["envlock", "unlock", "--identity", ""]) {
+            Commands::Unlock { identity, .. } => {
+                assert_eq!(identity, Some(PathBuf::from("")));
             }
             other => panic!("unexpected {other:?}"),
         }

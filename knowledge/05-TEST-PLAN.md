@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `20 / 35` (`57%`)
+> **Test Cases Passed:** `30 / 35` (`86%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -94,9 +94,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-05-01` | Unit (`git.rs`) | Idempotent `.gitignore` updater (`INV-SEC-06`) | Run `ensure_gitignore_patterns` on missing, partial, CRLF, and complete `.gitignore` files twice | All 6 patterns present once, custom user entries preserved, second run produces zero diff | `PENDING` |
-| `TC-05-02` | Unit (`git.rs`) | LF-normalized pre-commit hook (`--hook`) | Install hook into temp `.git/hooks/pre-commit` | File contains zero `\r` bytes (strict LF), includes `.env`/`.env.*` block logic (allowing `.enc`/`.example`), and has `0o755` mode on Unix | `PENDING` |
-| `TC-05-03` | CLI (`assert_cmd`) | `envlock init --hook` | Run `envlock init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envlock.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PENDING` |
+| `TC-05-01` | Unit (`git.rs`) | Idempotent `.gitignore` updater (`INV-SEC-06`) | Run `ensure_gitignore_patterns` on missing, partial, CRLF, and complete `.gitignore` files twice | All 6 patterns present once, custom user entries preserved, second run produces zero diff | `PASSED` |
+| `TC-05-02` | Unit (`git.rs`) | LF-normalized pre-commit hook (`--hook`) | Install hook into temp `.git/hooks/pre-commit` | File contains zero `\r` bytes (strict LF), includes `.env`/`.env.*` block logic (allowing `.enc`/`.example`), and has `0o755` mode on Unix | `PASSED` |
+| `TC-05-03` | CLI (`assert_cmd`) | `envlock init --hook` | Run `envlock init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envlock.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PASSED` |
 
 ---
 
@@ -104,10 +104,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-06-01` | Unit (`github.rs`) | GitHub `.keys` parser & handle validation | Parse payload containing `ssh-ed25519`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, `ssh-rsa`; validate `@../evil` handles | Keeps `ed25519` & `rsa` with SHA-256 fingerprints, emits skip notices for `ecdsa`/`sk`, rejects malformed handles | `PENDING` |
-| `TC-06-02` | CLI (`assert_cmd`) | `envlock add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envlock.toml` + reminder to run `envlock lock`; declined confirmation leaves `.envlock.toml` untouched | `PENDING` |
-| `TC-06-03` | CLI (`assert_cmd`) | `envlock add` security rejection | Attempt `envlock add "age1plugin..." --yes` and `envlock add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envlock.toml` is not modified (`INV-SEC-02`) | `PENDING` |
-| `TC-06-04` | CLI (`assert_cmd`) | `envlock remove` & mandatory warning | Run `envlock remove teammate` and `envlock remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envlock lock` and (2) credential rotation | `PENDING` |
+| `TC-06-01` | Unit (`github.rs`) | GitHub `.keys` parser & handle validation | Parse payload containing `ssh-ed25519`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, `ssh-rsa`; validate `@../evil` handles | Keeps `ed25519` & `rsa` with SHA-256 fingerprints, emits skip notices for `ecdsa`/`sk`, rejects malformed handles | `PASSED` |
+| `TC-06-02` | CLI (`assert_cmd`) | `envlock add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envlock.toml` + reminder to run `envlock lock`; declined confirmation leaves `.envlock.toml` untouched | `PASSED` |
+| `TC-06-03` | CLI (`assert_cmd`) | `envlock add` security rejection | Attempt `envlock add "age1plugin..." --yes` and `envlock add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envlock.toml` is not modified (`INV-SEC-02`) | `PASSED` |
+| `TC-06-04` | CLI (`assert_cmd`) | `envlock remove` & mandatory warning | Run `envlock remove teammate` and `envlock remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envlock lock` and (2) credential rotation | `PASSED` |
 
 ---
 
@@ -115,9 +115,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-07-01` | CLI (`assert_cmd`) | `envlock lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envlock lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PENDING` |
-| `TC-07-02` | CLI (`assert_cmd`) | `envlock unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVLOCK_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PENDING` |
-| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envlock unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PENDING` |
+| `TC-07-01` | CLI (`assert_cmd`) | `envlock lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envlock lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PASSED` |
+| `TC-07-02` | CLI (`assert_cmd`) | `envlock unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVLOCK_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PASSED` |
+| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envlock unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PASSED` |
 
 ---
 
