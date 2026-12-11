@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-01-01` |
 | **Parent Feature ID** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
 | **Git Branch** | `feat/FEAT-01-project-scaffold-cli` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | `None` |
 | **Depends On (Tasks)** | `None` |
 | **Blocks** | [TASK-01-02](./TASK-01-02-clap-cli-subcommands.md), [TASK-01-03](./TASK-01-03-main-entrypoint-errors.md) |
@@ -17,18 +17,18 @@ Create `Cargo.toml` with Rust MSRV `1.80+`, metadata, and the exact pure-Rust cr
 
 ## 2. Implementation Checklist
 
-- [ ] Checkout branch `feat/FEAT-01-project-scaffold-cli` from `main` (initialize Git `main` baseline first if not yet initialized).
-- [ ] Author `Cargo.toml` (`version = "0.1.0"`, `license = "MIT OR Apache-2.0"`, `rust-version = "1.80"`) with `clap` (`derive`), `age` (`ssh`, `armor`), `serde` (`derive`), `toml`, `reqwest` (`default-features = false`, `blocking`, `rustls-tls`), `similar`, `owo-colors`, `anyhow`, `thiserror`, `dirs`, `rpassword`, `sha2`, `base64`.
-- [ ] Add `[dev-dependencies]`: `tempfile`, `assert_cmd`, `predicates`.
-- [ ] Create `src/lib.rs` declaring `pub mod cli; pub mod config; pub mod crypto; pub mod diff; pub mod env_parser; pub mod git; pub mod github;`.
+- [x] Checkout branch `feat/FEAT-01-project-scaffold-cli` from `main` (initialize Git `main` baseline first if not yet initialized).
+- [x] Author `Cargo.toml` (`version = "0.1.0"`, `license = "MIT OR Apache-2.0"`, `rust-version = "1.80"`) with `clap` (`derive`), `age` (`ssh`, `armor`), `serde` (`derive`), `toml`, `reqwest` (`default-features = false`, `blocking`, `rustls-tls`), `similar`, `owo-colors`, `anyhow`, `thiserror`, `dirs`, `rpassword`, `sha2`, `base64`.
+- [x] Add `[dev-dependencies]`: `tempfile`, `assert_cmd`, `predicates`.
+- [x] Create `src/lib.rs` declaring `pub mod cli; pub mod config; pub mod crypto; pub mod diff; pub mod env_parser; pub mod git; pub mod github;`.
 
 ## 3. Verification Criteria
 
-- [ ] `cargo check --all-targets` compiles cleanly with zero OpenSSL system requirement.
+- [x] `cargo check --all-targets` compiles cleanly with zero OpenSSL system requirement.
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
-* **Completed Items:** None yet.
-* **Next Exact Resume Step:** Create `feat/FEAT-01-project-scaffold-cli` branch from `main` and author `Cargo.toml` + module stubs.
-* **Last Updated:** `2026-12-11` (Initial planning baseline)
+* **Status:** `COMPLETED`
+* **Completed Items:** All checklist and verification items done; fmt, clippy and tests green.
+* **Next Exact Resume Step:** None — proceed to next FEAT-01 task.
+* **Last Updated:** `2026-12-11`

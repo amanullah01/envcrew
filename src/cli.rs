@@ -1,0 +1,231 @@
+//! `clap` command-line definitions for `envlock`.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "envlock",
+    version,
+    about = "Commit encrypted .env secrets to Git using your team's GitHub SSH keys — zero cloud, zero config."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+impl Cli {
+    /// Parse from an explicit argument iterator (used by tests).
+    pub fn try_parse_from_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        <Self as Parser>::try_parse_from(args)
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Initialize envlock in the current repository
+    Init {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Install a Git pre-commit hook blocking plaintext .env commits
+        #[arg(long)]
+        hook: bool,
+        /// Optional alias for the initial recipient
+        #[arg(long)]
+        name: Option<String>,
+        /// Optional public key target (@username, .pub path, or key string)
+        #[arg(long)]
+        key: Option<String>,
+        /// Skip interactive confirmation prompts
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Add a recipient's public key (@github_user, .pub path, or raw key)
+    Add {
+        /// @username, path to .pub file, or public key string
+        target: String,
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Custom alias for this recipient in .envlock.toml
+        #[arg(long)]
+        name: Option<String>,
+        /// Skip interactive fingerprint confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Remove a recipient's access from an environment (or all environments)
+    Remove {
+        /// Recipient alias in .envlock.toml
+        alias: String,
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Remove recipient across all environments and global [recipients]
+        #[arg(long)]
+        all: bool,
+    },
+    /// Encrypt local .env into .env.enc and sync .env.example
+    Lock {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+    },
+    /// Decrypt .env.enc into local .env
+    Unlock {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Explicit path to SSH or age private key
+        #[arg(short, long, env = "ENVLOCK_IDENTITY")]
+        identity: Option<PathBuf>,
+        /// Overwrite existing .env without prompting even if modified
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Detect missing or extra keys between .env and .env.example
+    Check {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Run in non-interactive CI mode
+        #[arg(long)]
+        ci: bool,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn parse(args: &[&str]) -> Commands {
+        Cli::try_parse_from_args(args).expect("valid args").command
+    }
+
+    #[test]
+    fn clap_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn init_defaults_and_flags() {
+        match parse(&["envlock", "init"]) {
+            Commands::Init {
+                env,
+                hook,
+                name,
+                key,
+                yes,
+            } => {
+                assert_eq!(env, "dev");
+                assert!(!hook && !yes);
+                assert!(name.is_none() && key.is_none());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&[
+            "envlock", "init", "-e", "prod", "--hook", "--name", "me", "--key", "@me", "--yes",
+        ]) {
+            Commands::Init {
+                env,
+                hook,
+                name,
+                key,
+                yes,
+            } => {
+                assert_eq!(env, "prod");
+                assert!(hook && yes);
+                assert_eq!(name.as_deref(), Some("me"));
+                assert_eq!(key.as_deref(), Some("@me"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn add_parses_target_and_flags() {
+        match parse(&["envlock", "add", "@alice"]) {
+            Commands::Add {
+                target,
+                env,
+                name,
+                yes,
+            } => {
+                assert_eq!(target, "@alice");
+                assert_eq!(env, "dev");
+                assert!(name.is_none() && !yes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&[
+            "envlock", "add", "age1abc", "--env", "prod", "--name", "prod-ci", "-y",
+        ]) {
+            Commands::Add { env, name, yes, .. } => {
+                assert_eq!(env, "prod");
+                assert_eq!(name.as_deref(), Some("prod-ci"));
+                assert!(yes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remove_parses_alias_and_all() {
+        match parse(&["envlock", "remove", "bob"]) {
+            Commands::Remove { alias, env, all } => {
+                assert_eq!(alias, "bob");
+                assert_eq!(env, "dev");
+                assert!(!all);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["envlock", "remove", "bob", "--all"]) {
+            Commands::Remove { all, .. } => assert!(all),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn lock_and_check_default_env() {
+        match parse(&["envlock", "lock"]) {
+            Commands::Lock { env } => assert_eq!(env, "dev"),
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["envlock", "check", "-e", "prod", "--ci"]) {
+            Commands::Check { env, ci } => {
+                assert_eq!(env, "prod");
+                assert!(ci);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unlock_parses_identity_and_force() {
+        match parse(&["envlock", "unlock", "-i", "/tmp/key", "--force"]) {
+            Commands::Unlock {
+                env,
+                identity,
+                force,
+            } => {
+                assert_eq!(env, "dev");
+                assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
+                assert!(force);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_subcommand_is_rejected() {
+        assert!(Cli::try_parse_from_args(["envlock", "bogus"]).is_err());
+        assert!(Cli::try_parse_from_args(["envlock"]).is_err());
+    }
+}
