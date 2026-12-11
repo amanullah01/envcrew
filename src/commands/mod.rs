@@ -2,4 +2,6 @@
 
 pub mod add;
 pub mod init;
+pub mod lock;
 pub mod remove;
+pub mod unlock;

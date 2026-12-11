@@ -34,8 +34,12 @@ pub fn run(cli: Cli) -> Result<()> {
             yes,
         } => commands::add::run(target, env, name, yes),
         Commands::Remove { alias, env, all } => commands::remove::run(alias, env, all),
-        Commands::Lock { .. } => not_implemented("lock"),
-        Commands::Unlock { .. } => not_implemented("unlock"),
+        Commands::Lock { env } => commands::lock::run(&env),
+        Commands::Unlock {
+            env,
+            identity,
+            force,
+        } => commands::unlock::run(&env, identity.as_deref(), force),
         Commands::Check { .. } => not_implemented("check"),
     }
 }
@@ -48,11 +52,16 @@ fn not_implemented(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ConfigError;
+    use tempfile::TempDir;
 
     #[test]
     fn unimplemented_commands_return_error() {
-        let cli = Cli::try_parse_from_args(["envlock", "lock"]).expect("parse");
-        let err = run(cli).expect_err("should not be implemented yet");
-        assert!(err.to_string().contains("lock"));
+        let dir = TempDir::new().expect("tempdir");
+        let err = commands::lock::run_in(dir.path(), "dev").expect_err("missing config");
+        assert!(matches!(
+            err.downcast_ref::<ConfigError>(),
+            Some(ConfigError::NotFound(_))
+        ));
     }
 }

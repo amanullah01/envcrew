@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `24 / 35` (`69%`)
+> **Test Cases Passed:** `27 / 35` (`77%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -115,9 +115,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-07-01` | CLI (`assert_cmd`) | `envlock lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envlock lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PENDING` |
-| `TC-07-02` | CLI (`assert_cmd`) | `envlock unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVLOCK_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PENDING` |
-| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envlock unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PENDING` |
+| `TC-07-01` | CLI (`assert_cmd`) | `envlock lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envlock lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PASSED` |
+| `TC-07-02` | CLI (`assert_cmd`) | `envlock unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVLOCK_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PASSED` |
+| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envlock unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PASSED` |
 
 ---
 

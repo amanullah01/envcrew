@@ -1,0 +1,925 @@
+//! Black-box CLI & library acceptance tests for `envlock lock` and `envlock unlock`
+//! (`FEAT-07`: `TC-07-01`, `TC-07-02`, `TC-07-03`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
+
+use age::secrecy::ExposeSecret;
+use assert_cmd::Command;
+use envlock::commands::unlock::run_in_with_home;
+use envlock::config::{EnvProfile, EnvlockConfig};
+use envlock::crypto;
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+fn envlock_cmd(repo_root: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+    cmd.current_dir(repo_root);
+    cmd.env_remove(crypto::ENVLOCK_IDENTITY_VAR);
+    cmd
+}
+
+fn generate_ssh_key(
+    dir: &Path,
+    name: &str,
+    key_type: &str,
+    bits: Option<&str>,
+) -> (PathBuf, String) {
+    let priv_path = dir.join(name);
+    let mut cmd = StdCommand::new("ssh-keygen");
+    cmd.args(["-q", "-t", key_type, "-N", "", "-C", name, "-f"]);
+    cmd.arg(&priv_path);
+    if let Some(b) = bits {
+        cmd.args(["-b", b]);
+    }
+    let output = cmd.output().expect("ssh-keygen must be available on PATH");
+    assert!(
+        output.status.success(),
+        "ssh-keygen failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let pub_path = dir.join(format!("{name}.pub"));
+    let pub_key = fs::read_to_string(&pub_path)
+        .expect("read generated .pub")
+        .trim()
+        .to_string();
+    (priv_path, pub_key)
+}
+
+fn write_age_key(dir: &Path, name: &str, id: &age::x25519::Identity) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("{}\n", id.to_string().expose_secret())).expect("write age key");
+    path
+}
+
+fn save_config(repo_root: &Path, env_name: &str, recipients: &[(&str, &str)]) {
+    let mut cfg = EnvlockConfig::default();
+    for (alias, pub_key) in recipients {
+        cfg.upsert_recipient(env_name, alias, pub_key)
+            .expect("upsert recipient");
+    }
+    cfg.save_to_dir(repo_root).expect("save .envlock.toml");
+}
+
+#[cfg(unix)]
+fn file_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+fn set_mode_0644(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+}
+
+#[test]
+fn tc_07_01_lock_crlf_env_writes_lf_enc_and_example_offline() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let (_ssh_priv, ssh_pub) = generate_ssh_key(keys.path(), "id_ed25519", "ed25519", None);
+
+    save_config(
+        repo.path(),
+        "dev",
+        &[("alice", &age_pub), ("bob", &ssh_pub)],
+    );
+
+    let raw_crlf = b"# Database & API configuration\r\n\r\nexport DATABASE_URL=postgres://admin:super_secret_pw@db.internal:5432/app?sslmode=require\r\nAPI_KEY=\"sk_live_very_secret_value\" # production token\r\nEMPTY_VAR=\r\n";
+    fs::write(repo.path().join(".env"), raw_crlf).expect("write CRLF .env");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Locked `dev`")
+                .and(predicate::str::contains("2 recipients"))
+                .and(predicate::str::contains("Synced example")),
+        );
+
+    let enc_bytes = fs::read(repo.path().join(".env.enc")).expect("read .env.enc");
+    let enc_str = std::str::from_utf8(&enc_bytes).expect(".env.enc is ASCII/UTF-8");
+    assert!(!enc_bytes.contains(&b'\r'), ".env.enc must be LF-only");
+    assert!(enc_str.starts_with("-----BEGIN AGE ENCRYPTED FILE-----\n"));
+    assert!(enc_str.ends_with("-----END AGE ENCRYPTED FILE-----\n"));
+
+    let example = fs::read_to_string(repo.path().join(".env.example")).expect("read .env.example");
+    assert!(!example.contains('\r'), ".env.example must be LF-only");
+    assert!(!example.contains("super_secret_pw"));
+    assert!(!example.contains("sk_live_very_secret_value"));
+    assert_eq!(
+        example,
+        "# Database & API configuration\n\nexport DATABASE_URL=\nAPI_KEY= # production token\nEMPTY_VAR=\n"
+    );
+
+    let decrypted = crypto::decrypt_bytes(&enc_bytes, &age_id).expect("decrypt with age key");
+    assert_eq!(decrypted, raw_crlf);
+}
+
+#[test]
+fn tc_07_01_lock_fails_when_zero_recipients_configured() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let mut cfg = EnvlockConfig::default();
+    cfg.env
+        .insert("dev".to_string(), EnvProfile::for_env("dev"));
+    cfg.save_to_dir(repo.path()).expect("save .envlock.toml");
+    fs::write(repo.path().join(".env"), "SECRET=keep_offline\n").expect("write .env");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("no recipients"));
+
+    assert!(!repo.path().join(".env.enc").exists());
+    assert!(!repo.path().join(".env.example").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_07_01_lock_refuses_symlinked_env_enc_and_example() {
+    use std::os::unix::fs::symlink;
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+
+    // 1. Symlinked .env
+    {
+        let repo = TempDir::new().expect("repo");
+        let outside = TempDir::new().expect("outside");
+        save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+        let outside_env = outside.path().join("outside.env");
+        fs::write(&outside_env, "SECRET=val\n").expect("write outside");
+        symlink(&outside_env, repo.path().join(".env")).expect("symlink .env");
+
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("symlink"));
+        assert!(!repo.path().join(".env.enc").exists());
+    }
+
+    // 2. Symlinked .env.enc
+    {
+        let repo = TempDir::new().expect("repo");
+        let outside = TempDir::new().expect("outside");
+        save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+        fs::write(repo.path().join(".env"), "SECRET=val\n").expect("write .env");
+        let outside_enc = outside.path().join("outside.enc");
+        fs::write(&outside_enc, "untouched").expect("write outside");
+        symlink(&outside_enc, repo.path().join(".env.enc")).expect("symlink .env.enc");
+
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("symlink"));
+        assert_eq!(fs::read_to_string(&outside_enc).expect("read"), "untouched");
+    }
+
+    // 3. Symlinked .env.example
+    {
+        let repo = TempDir::new().expect("repo");
+        let outside = TempDir::new().expect("outside");
+        save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+        fs::write(repo.path().join(".env"), "SECRET=val\n").expect("write .env");
+        let outside_ex = outside.path().join("outside.example");
+        fs::write(&outside_ex, "untouched").expect("write outside");
+        symlink(&outside_ex, repo.path().join(".env.example")).expect("symlink .env.example");
+
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("symlink"));
+        assert_eq!(fs::read_to_string(&outside_ex).expect("read"), "untouched");
+    }
+}
+
+#[test]
+fn tc_07_02_unlock_identity_flag_envlock_identity_and_unauthorized_key() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let age_key_path = write_age_key(keys.path(), "alice.age", &age_id);
+
+    let (ssh_priv, ssh_pub) = generate_ssh_key(keys.path(), "bob_ed25519", "ed25519", None);
+    let wrong_id = age::x25519::Identity::generate();
+    let wrong_key_path = write_age_key(keys.path(), "wrong.age", &wrong_id);
+
+    save_config(
+        repo.path(),
+        "dev",
+        &[("alice", &age_pub), ("bob", &ssh_pub)],
+    );
+
+    let raw_env = b"# Team secrets\r\nAPI_TOKEN=super_secret_token_xyz\r\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    // Step 1: --identity <age_key_file>
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&age_key_path)
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Step 1: --identity <ssh_ed25519_key_file>
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&ssh_priv)
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Step 2a: ENVLOCK_IDENTITY=<inline AGE-SECRET-KEY-1...>
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env(
+            crypto::ENVLOCK_IDENTITY_VAR,
+            age_id.to_string().expose_secret(),
+        )
+        .arg("unlock")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Step 2b: ENVLOCK_IDENTITY=<file path>
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env(crypto::ENVLOCK_IDENTITY_VAR, &ssh_priv)
+        .arg("unlock")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Explicit --identity "" and explicit missing --identity path MUST both fail
+    // at Step 1 without falling back to ENVLOCK_IDENTITY.
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env(
+            crypto::ENVLOCK_IDENTITY_VAR,
+            age_id.to_string().expose_secret(),
+        )
+        .args(["unlock", "--identity", ""])
+        .assert()
+        .code(1);
+    assert!(!repo.path().join(".env").exists());
+
+    let missing_key_path = keys.path().join("does-not-exist.key");
+    envlock_cmd(repo.path())
+        .env(
+            crypto::ENVLOCK_IDENTITY_VAR,
+            age_id.to_string().expose_secret(),
+        )
+        .args(["unlock", "--identity"])
+        .arg(&missing_key_path)
+        .assert()
+        .code(1);
+    assert!(!repo.path().join(".env").exists());
+
+    // Unauthorized key exits 1 without modifying or deleting existing .env
+    let preserved = b"LOCAL_CUSTOM=keep_intact\n";
+    fs::write(repo.path().join(".env"), preserved).expect("write preserved");
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&wrong_key_path)
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("error:")
+                .and(predicate::str::contains("super_secret_token_xyz").not())
+                .and(predicate::str::contains("AGE-SECRET-KEY-").not()),
+        );
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), preserved);
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_07_02_unlock_via_home_ssh_and_empty_env_fallback_unix() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let fake_home = TempDir::new().expect("fake home");
+    let fake_cfg = TempDir::new().expect("fake config");
+
+    let ssh_dir = fake_home.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).expect("mkdir .ssh");
+    let (_ssh_priv, ssh_pub) = generate_ssh_key(&ssh_dir, "id_ed25519", "ed25519", None);
+
+    save_config(repo.path(), "dev", &[("alice", &ssh_pub)]);
+
+    let raw_env = b"SECRET_KEY=home_ssh_secret\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    // Step 3: HOME/.ssh/id_ed25519 via binary spawn
+    envlock_cmd(repo.path())
+        .env("HOME", fake_home.path())
+        .env("XDG_CONFIG_HOME", fake_cfg.path())
+        .arg("unlock")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+    assert_eq!(file_mode(&repo.path().join(".env")), 0o600);
+
+    // Empty ENVLOCK_IDENTITY="" (with --identity omitted) falls through to Step 3
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env("HOME", fake_home.path())
+        .env("XDG_CONFIG_HOME", fake_cfg.path())
+        .env(crypto::ENVLOCK_IDENTITY_VAR, "")
+        .arg("unlock")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Explicit --identity "" and explicit missing --identity path do NOT fall back to HOME/.ssh/id_ed25519
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env("HOME", fake_home.path())
+        .env("XDG_CONFIG_HOME", fake_cfg.path())
+        .args(["unlock", "--identity", ""])
+        .assert()
+        .code(1);
+    assert!(!repo.path().join(".env").exists());
+
+    let missing_key_path = fake_home.path().join("missing_identity.key");
+    envlock_cmd(repo.path())
+        .env("HOME", fake_home.path())
+        .env("XDG_CONFIG_HOME", fake_cfg.path())
+        .args(["unlock", "--identity"])
+        .arg(&missing_key_path)
+        .assert()
+        .code(1);
+    assert!(!repo.path().join(".env").exists());
+}
+
+#[test]
+fn tc_07_02_run_in_with_home_discovers_ssh_and_config_identities() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let home_ed = TempDir::new().expect("home_ed");
+    let home_rsa = TempDir::new().expect("home_rsa");
+    let cfg_age = TempDir::new().expect("cfg_age");
+
+    fs::create_dir_all(home_ed.path().join(".ssh")).expect("mkdir");
+    fs::create_dir_all(home_rsa.path().join(".ssh")).expect("mkdir");
+    fs::create_dir_all(cfg_age.path().join("envlock")).expect("mkdir");
+
+    let (_ed_priv, ed_pub) =
+        generate_ssh_key(&home_ed.path().join(".ssh"), "id_ed25519", "ed25519", None);
+    let (_rsa_priv, rsa_pub) =
+        generate_ssh_key(&home_rsa.path().join(".ssh"), "id_rsa", "rsa", Some("2048"));
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    write_age_key(&cfg_age.path().join("envlock"), "key.txt", &age_id);
+
+    save_config(
+        repo.path(),
+        "dev",
+        &[("ed", &ed_pub), ("rsa", &rsa_pub), ("age", &age_pub)],
+    );
+
+    let raw_env = b"MULTI_KEY=discovered_cleanly\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+    envlock::commands::lock::run_in(repo.path(), "dev").expect("lock");
+
+    // Step 3: <home>/.ssh/id_ed25519
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    run_in_with_home(repo.path(), Some(home_ed.path()), None, "dev", None, false)
+        .expect("unlock via id_ed25519");
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Step 4: <home>/.ssh/id_rsa
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    run_in_with_home(repo.path(), Some(home_rsa.path()), None, "dev", None, false)
+        .expect("unlock via id_rsa");
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // Step 5: <config>/envlock/key.txt
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    run_in_with_home(repo.path(), None, Some(cfg_age.path()), "dev", None, false)
+        .expect("unlock via config/envlock/key.txt");
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+}
+
+#[test]
+fn tc_07_03_overwrite_protection_force_and_up_to_date() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let key_path = write_age_key(keys.path(), "alice.age", &age_id);
+
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    let raw_env = b"API_KEY=canonical_secret\n";
+    let modified_env = b"API_KEY=local_unsaved_edit\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+
+    // Modify local .env
+    fs::write(repo.path().join(".env"), modified_env).expect("write modified .env");
+
+    // 1. Declined prompt ('n') -> aborts (exit 1) and preserves modified .env
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&key_path)
+        .write_stdin("n\n")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("aborted"));
+    assert_eq!(
+        fs::read(repo.path().join(".env")).expect("read"),
+        modified_env
+    );
+
+    // 2. Non-TTY EOF (empty stdin) -> aborts (exit 1) and preserves modified .env
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&key_path)
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("aborted"));
+    assert_eq!(
+        fs::read(repo.path().join(".env")).expect("read"),
+        modified_env
+    );
+
+    // 3. Accepted prompt ('y') -> overwrites
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&key_path)
+        .write_stdin("y\n")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // 4. --force -> overwrites without prompting and enforces 0o600 on Unix
+    fs::write(repo.path().join(".env"), modified_env).expect("write modified .env");
+    #[cfg(unix)]
+    set_mode_0644(&repo.path().join(".env"));
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&key_path)
+        .write_stdin("")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+    #[cfg(unix)]
+    assert_eq!(file_mode(&repo.path().join(".env")), 0o600);
+
+    // 5. Up-to-date identical .env -> exits 0 without prompting & tightens 0o644 -> 0o600
+    #[cfg(unix)]
+    set_mode_0644(&repo.path().join(".env"));
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&key_path)
+        .write_stdin("")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already up to date"));
+    #[cfg(unix)]
+    assert_eq!(file_mode(&repo.path().join(".env")), 0o600);
+}
+
+#[test]
+fn tc_07_03_multi_env_prod_round_trip() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let alice_id = age::x25519::Identity::generate();
+    let alice_pub = alice_id.to_public().to_string();
+    let alice_key = write_age_key(keys.path(), "alice.age", &alice_id);
+
+    let (bob_priv, bob_pub) = generate_ssh_key(keys.path(), "bob_ed25519", "ed25519", None);
+
+    let mut cfg = EnvlockConfig::default();
+    cfg.upsert_recipient("dev", "alice", &alice_pub)
+        .expect("upsert dev");
+    cfg.upsert_recipient("prod", "bob", &bob_pub)
+        .expect("upsert prod");
+    cfg.save_to_dir(repo.path()).expect("save .envlock.toml");
+
+    let dev_env = b"APP_ENV=development\n";
+    let prod_env = b"APP_ENV=production\r\nSTRIPE_KEY=sk_live_prod_only\r\n";
+    fs::write(repo.path().join(".env"), dev_env).expect("write .env");
+    fs::write(repo.path().join(".env.prod"), prod_env).expect("write .env.prod");
+
+    envlock_cmd(repo.path())
+        .args(["lock", "--env", "prod"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Locked `prod`"));
+
+    assert!(repo.path().join(".env.prod.enc").exists());
+    assert!(!repo.path().join(".env.enc").exists());
+    assert!(!repo.path().join(".env.prod.example").exists());
+
+    let prod_enc = fs::read(repo.path().join(".env.prod.enc")).expect("read .env.prod.enc");
+    assert!(!prod_enc.contains(&b'\r'));
+
+    fs::remove_file(repo.path().join(".env.prod")).expect("remove .env.prod");
+
+    // Alice (dev only) cannot unlock prod
+    envlock_cmd(repo.path())
+        .args(["unlock", "--env", "prod", "--identity"])
+        .arg(&alice_key)
+        .assert()
+        .code(1);
+    assert!(!repo.path().join(".env.prod").exists());
+
+    // Bob unlocks prod cleanly without touching dev .env
+    envlock_cmd(repo.path())
+        .args(["unlock", "--env", "prod", "--identity"])
+        .arg(&bob_priv)
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read(repo.path().join(".env.prod")).expect("read"),
+        prod_env
+    );
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), dev_env);
+    #[cfg(unix)]
+    assert_eq!(file_mode(&repo.path().join(".env.prod")), 0o600);
+}
+
+#[test]
+fn challenge_non_utf8_env_lock_with_example_some_vs_none() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let age_key = write_age_key(keys.path(), "alice.age", &age_id);
+
+    let mut cfg = EnvlockConfig::default();
+    cfg.upsert_recipient("dev", "alice", &age_pub)
+        .expect("upsert dev");
+    cfg.upsert_recipient("prod", "alice", &age_pub)
+        .expect("upsert prod");
+    cfg.save_to_dir(repo.path()).expect("save .envlock.toml");
+
+    let non_utf8 = b"API_SECRET=NEVER_LEAK_NON_UTF8_SECRET_\xff\xfe\xfd\n";
+    fs::write(repo.path().join(".env"), non_utf8).expect("write non-utf8 .env");
+    fs::write(repo.path().join(".env.prod"), non_utf8).expect("write non-utf8 .env.prod");
+
+    // Pre-existing .env.enc and .env.example must stay untouched on failure.
+    fs::write(repo.path().join(".env.enc"), b"EXISTING_ENC").expect("write existing enc");
+    fs::write(repo.path().join(".env.example"), b"EXISTING_EX\n").expect("write existing example");
+
+    // 1. `dev` has `example = Some(".env.example")` -> must fail cleanly without leaking bytes
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("UTF-8")
+                .and(predicate::str::contains("NEVER_LEAK_NON_UTF8_SECRET").not()),
+        );
+    assert_eq!(
+        fs::read(repo.path().join(".env.enc")).expect("read"),
+        b"EXISTING_ENC"
+    );
+    assert_eq!(
+        fs::read(repo.path().join(".env.example")).expect("read"),
+        b"EXISTING_EX\n"
+    );
+    assert!(!repo.path().join(".env.enc.tmp").exists());
+    assert!(!repo.path().join(".env.example.tmp").exists());
+
+    // 2. `prod` has `example = None` -> must encrypt and round-trip exact non-UTF-8 bytes
+    envlock_cmd(repo.path())
+        .args(["lock", "--env", "prod"])
+        .assert()
+        .success();
+    assert!(repo.path().join(".env.prod.enc").exists());
+    assert!(!repo.path().join(".env.prod.enc.tmp").exists());
+
+    fs::remove_file(repo.path().join(".env.prod")).expect("remove .env.prod");
+    envlock_cmd(repo.path())
+        .args(["unlock", "--env", "prod", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read(repo.path().join(".env.prod")).expect("read"),
+        non_utf8
+    );
+}
+
+#[test]
+fn challenge_multi_recipient_all_types_and_tampered_ciphertext() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let age_key = write_age_key(keys.path(), "age.key", &age_id);
+    let (ed_priv, ed_pub) = generate_ssh_key(keys.path(), "id_ed25519", "ed25519", None);
+    let (rsa_priv, rsa_pub) = generate_ssh_key(keys.path(), "id_rsa", "rsa", Some("2048"));
+
+    save_config(
+        repo.path(),
+        "dev",
+        &[
+            ("age_user", &age_pub),
+            ("ed_user", &ed_pub),
+            ("rsa_user", &rsa_pub),
+        ],
+    );
+
+    let canonical = b"DB_PASS=multi_recipient_secret_777\n";
+    fs::write(repo.path().join(".env"), canonical).expect("write .env");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("3 recipients"));
+
+    // Every recipient (age1, ssh-ed25519, ssh-rsa) can unlock cleanly via CLI
+    for key_path in [&age_key, &ed_priv, &rsa_priv] {
+        fs::remove_file(repo.path().join(".env")).expect("remove .env");
+        envlock_cmd(repo.path())
+            .args(["unlock", "--identity"])
+            .arg(key_path)
+            .assert()
+            .success();
+        assert_eq!(fs::read(repo.path().join(".env")).expect("read"), canonical);
+    }
+
+    // Tampered / corrupt .env.enc must fail cleanly and never delete/corrupt local .env
+    let local_env = b"LOCAL_UNSAVED=must_survive_tamper\n";
+    fs::write(repo.path().join(".env"), local_env).expect("write local .env");
+
+    let original_enc = fs::read_to_string(repo.path().join(".env.enc")).expect("read .env.enc");
+    let mut lines: Vec<String> = original_enc.lines().map(str::to_string).collect();
+    let last_body_idx = lines.len().saturating_sub(2);
+    let corrupted_char = if lines[last_body_idx].starts_with('A') {
+        'B'
+    } else {
+        'A'
+    };
+    lines[last_body_idx].replace_range(0..1, &corrupted_char.to_string());
+    fs::write(
+        repo.path().join(".env.enc"),
+        format!("{}\n", lines.join("\n")),
+    )
+    .expect("write tampered .env.enc");
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("error:")
+                .and(predicate::str::contains("multi_recipient_secret_777").not()),
+        );
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), local_env);
+
+    // Completely garbage .env.enc also preserves local .env
+    fs::write(repo.path().join(".env.enc"), "not-an-age-file\n").expect("write garbage .env.enc");
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .code(1);
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), local_env);
+}
+
+#[cfg(unix)]
+#[test]
+fn challenge_unlock_refuses_symlinks_and_dangling_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let repo = TempDir::new().expect("repo tempdir");
+    let outside = TempDir::new().expect("outside tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let age_key = write_age_key(keys.path(), "alice.age", &age_id);
+
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+    fs::write(repo.path().join(".env"), b"KEY=val\n").expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    // 1. Existing symlinked .env (even with --force)
+    let outside_target = outside.path().join("victim.env");
+    fs::write(&outside_target, b"VICTIM=keep\n").expect("write victim");
+    symlink(&outside_target, repo.path().join(".env")).expect("symlink .env");
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+    assert_eq!(fs::read(&outside_target).expect("read"), b"VICTIM=keep\n");
+
+    // 2. Dangling symlinked .env
+    fs::remove_file(repo.path().join(".env")).expect("remove symlink");
+    let missing_outside = outside.path().join("does_not_exist.env");
+    symlink(&missing_outside, repo.path().join(".env")).expect("dangling symlink .env");
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+    assert!(!missing_outside.exists());
+}
+
+#[test]
+fn challenge_envlock_identity_invalid_paths_and_cli_override() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+    let fake_home = TempDir::new().expect("fake home");
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let age_key = write_age_key(keys.path(), "alice.age", &age_id);
+
+    fs::create_dir_all(fake_home.path().join(".ssh")).expect("mkdir .ssh");
+    let (_ed_priv, ed_pub) = generate_ssh_key(
+        &fake_home.path().join(".ssh"),
+        "id_ed25519",
+        "ed25519",
+        None,
+    );
+
+    save_config(repo.path(), "dev", &[("alice", &age_pub), ("ed", &ed_pub)]);
+    let raw_env = b"TOKEN=identity_precedence_secret\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    // 1. ENVLOCK_IDENTITY set to invalid file path must fail without falling back to HOME/.ssh
+    let missing_env_key = keys.path().join("missing_from_env.key");
+    let err = run_in_with_home(
+        repo.path(),
+        Some(fake_home.path()),
+        None,
+        "dev",
+        None,
+        false,
+    );
+    assert!(
+        err.is_ok(),
+        "sanity check: HOME/.ssh/id_ed25519 works without ENVLOCK_IDENTITY"
+    );
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    let mut cmd = envlock_cmd(repo.path());
+    cmd.env(crypto::ENVLOCK_IDENTITY_VAR, &missing_env_key)
+        .arg("unlock");
+    #[cfg(unix)]
+    cmd.env("HOME", fake_home.path());
+    cmd.assert()
+        .code(1)
+        .stderr(predicate::str::contains("error:"));
+    assert!(!repo.path().join(".env").exists());
+
+    // 2. ENVLOCK_IDENTITY set to malformed inline AGE-SECRET-KEY-1... fails without leaking value
+    let bogus_inline = "AGE-SECRET-KEY-1INVALIDSECRETKEYSHOULDNOTLEAK";
+    envlock_cmd(repo.path())
+        .env(crypto::ENVLOCK_IDENTITY_VAR, bogus_inline)
+        .arg("unlock")
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("error:").and(predicate::str::contains(bogus_inline).not()),
+        );
+
+    // 3. Explicit --identity <valid_key> overrides invalid/wrong ENVLOCK_IDENTITY
+    envlock_cmd(repo.path())
+        .env(crypto::ENVLOCK_IDENTITY_VAR, &missing_env_key)
+        .args(["unlock", "--identity"])
+        .arg(&age_key)
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+
+    // 4. ENVLOCK_IDENTITY="" (empty) falls back cleanly to HOME/.ssh via run_in_with_home
+    // (tested via CLI on Unix in tc_07_02_unlock_via_home_ssh_and_empty_env_fallback_unix)
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+    envlock_cmd(repo.path())
+        .env(
+            crypto::ENVLOCK_IDENTITY_VAR,
+            age_id.to_string().expose_secret(),
+        )
+        .arg("unlock")
+        .assert()
+        .success();
+    assert_eq!(fs::read(repo.path().join(".env")).expect("read"), raw_env);
+}
+
+#[test]
+fn challenge_lock_malformed_env_syntax_no_leak_and_tmp_cleanup() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    // Pre-existing .env.enc and .env.example must remain intact when syntax fails
+    fs::write(repo.path().join(".env.enc"), b"OLD_ENC").expect("write old enc");
+    fs::write(repo.path().join(".env.example"), b"OLD_EX=\n").expect("write old ex");
+
+    let secret = "SUPER_SECRET_SHOULD_NEVER_LEAK_ON_PARSE_ERROR";
+    for bad_env in [
+        format!("API_KEY=\"{secret}\n"),
+        format!("MISSING_EQUALS_{secret}\n"),
+        format!("123BAD={secret}\n"),
+        format!("={secret}\n"),
+    ] {
+        fs::write(repo.path().join(".env"), bad_env).expect("write bad .env");
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("line 1").and(predicate::str::contains(secret).not()));
+
+        assert_eq!(
+            fs::read(repo.path().join(".env.enc")).expect("read"),
+            b"OLD_ENC"
+        );
+        assert_eq!(
+            fs::read(repo.path().join(".env.example")).expect("read"),
+            b"OLD_EX=\n"
+        );
+        assert!(!repo.path().join(".env.enc.tmp").exists());
+        assert!(!repo.path().join(".env.example.tmp").exists());
+    }
+}
+
+#[test]
+fn challenge_lock_rejects_tampered_config_disallowed_recipient() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let bad_toml = "\
+version = 1
+
+[recipients]
+evil = \"age1plugin1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw\"
+
+[env.dev]
+file = \".env\"
+encrypted = \".env.enc\"
+example = \".env.example\"
+recipients = [\"evil\"]
+";
+    fs::write(repo.path().join(".envlock.toml"), bad_toml).expect("write bad toml");
+    fs::write(repo.path().join(".env"), b"KEY=val\n").expect("write .env");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("error:"));
+    assert!(!repo.path().join(".env.enc").exists());
+    assert!(!repo.path().join(".env.enc.tmp").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn challenge_lock_refuses_symlinked_tmp_file() {
+    use std::os::unix::fs::symlink;
+
+    let repo = TempDir::new().expect("repo tempdir");
+    let outside = TempDir::new().expect("outside tempdir");
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    fs::write(repo.path().join(".env"), b"KEY=secret\n").expect("write .env");
+    let victim = outside.path().join("victim_tmp");
+    fs::write(&victim, b"UNTOUCHED").expect("write victim");
+    symlink(&victim, repo.path().join(".env.enc.tmp")).expect("symlink .env.enc.tmp");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+    assert_eq!(fs::read(&victim).expect("read victim"), b"UNTOUCHED");
+    assert!(!repo.path().join(".env.enc").exists());
+}
