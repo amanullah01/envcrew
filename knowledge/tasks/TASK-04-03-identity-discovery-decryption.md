@@ -32,3 +32,5 @@ Implement the 5-step private identity locator (`--identity` -> `ENVLOCK_IDENTITY
 * **Completed Items:** None yet.
 * **Next Exact Resume Step:** Implement identity discovery, decryption, and `0o600` writer after `TASK-04-02`.
 * **Last Updated:** `2026-12-11`
+
+> **Security carry-over from FEAT-02 audit:** the config path check is lexical only. When writing `file`/`encrypted`/`example`, refuse symlinks (`symlink_metadata`/`O_NOFOLLOW`) or verify the canonical parent stays inside the repo root. Also enforce the recipient allowlist (`INV-SEC-02`) before any key is used; `config.rs` accepts any key string.

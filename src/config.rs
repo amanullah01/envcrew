@@ -7,8 +7,9 @@
 //! This module performs **no network access** (`INV-SEC-03`) and never holds
 //! secret values — only public keys and file paths (`INV-SEC-08`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,13 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 /// Environment name that maps to the unsuffixed `.env` files.
 pub const DEFAULT_ENV_NAME: &str = "dev";
 
+/// Env names whose default file names (`.env.enc`, `.env.example`) would
+/// collide with the `dev` profile's encrypted/example files.
+const RESERVED_ENV_NAMES: [&str; 2] = ["enc", "example"];
+/// Path components a config must never point at: writing decrypted output
+/// there could alter Git behaviour or CI.
+const PROTECTED_COMPONENTS: [&str; 2] = [".git", ".github"];
+
 /// Typed errors for config parsing, validation and mutation.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -30,18 +38,21 @@ pub enum ConfigError {
         "unsupported `.envlock.toml` version {found} (this envlock supports version {expected})"
     )]
     UnsupportedVersion { found: u32, expected: u32 },
-    #[error("environment `{0}` is not defined in `.envlock.toml`")]
+    #[error("environment {0:?} is not defined in `.envlock.toml`")]
     EnvironmentNotFound(String),
-    #[error("environment `{env}` references unknown recipient alias `{alias}`")]
+    #[error("environment {env:?} references unknown recipient alias {alias:?}")]
     UnknownRecipientAlias { env: String, alias: String },
-    #[error("environment `{0}` has no recipients configured — run `envlock add` first")]
+    #[error("environment {0:?} has no recipients configured — run `envlock add` first")]
     NoRecipientsConfigured(String),
-    #[error("invalid environment name `{0}` (use letters, digits, `-` or `_`)")]
+    #[error("invalid environment name {0:?} (use letters, digits, `-` or `_`; `enc` and `example` are reserved)")]
     InvalidEnvName(String),
-    #[error("environment `{env}` uses an unsafe path `{}` (must be relative, without `..`)", .path.display())]
+    #[error("environment {env:?} uses an unsafe or duplicate path {path:?} (must be a unique relative path inside the repo, not `.git`, `.github` or `.envlock.toml`)")]
     InvalidPath { env: String, path: PathBuf },
-    #[error("failed to parse `.envlock.toml`: {0}")]
-    ParseError(#[from] toml::de::Error),
+    /// Location only — never the offending source line or value (serde
+    /// messages quote values), which could be a secret if the file is not
+    /// really a config.
+    #[error("failed to parse `.envlock.toml` at line {line}, column {column} (invalid TOML or unexpected value)")]
+    ParseError { line: usize, column: usize },
     #[error("failed to serialize `.envlock.toml`: {0}")]
     SerializeError(#[from] toml::ser::Error),
     #[error("I/O error on `.envlock.toml`: {0}")]
@@ -128,14 +139,14 @@ impl EnvlockConfig {
     /// Parse and validate config text (LF or CRLF).
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
         let text = normalize_lf(text);
-        let probe: VersionProbe = toml::from_str(&text)?;
+        let probe: VersionProbe = toml::from_str(&text).map_err(|e| parse_error(&text, &e))?;
         if probe.version != CURRENT_SCHEMA_VERSION {
             return Err(ConfigError::UnsupportedVersion {
                 found: probe.version,
                 expected: CURRENT_SCHEMA_VERSION,
             });
         }
-        let config: Self = toml::from_str(&text)?;
+        let config: Self = toml::from_str(&text).map_err(|e| parse_error(&text, &e))?;
         config.validate()?;
         Ok(config)
     }
@@ -165,12 +176,40 @@ impl EnvlockConfig {
     /// Save `.envlock.toml` into `repo_root` with LF line endings.
     pub fn save_to_dir(&self, repo_root: &Path) -> Result<(), ConfigError> {
         let text = self.to_toml_string()?;
-        fs::write(Self::path_in(repo_root), text.as_bytes())?;
+        let path = Self::path_in(repo_root);
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() {
+                return Err(ConfigError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "`.envlock.toml` is a symlink; refusing to write through it",
+                )));
+            }
+        }
+        // Write a sibling temp file then rename, so a crash never leaves a
+        // truncated config (it holds the pinned TOFU keys).
+        let tmp = repo_root.join(format!("{CONFIG_FILE_NAME}.tmp"));
+        if fs::symlink_metadata(&tmp).is_ok() {
+            fs::remove_file(&tmp)?;
+        }
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if let Err(err) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(ConfigError::Io(err));
+        }
         Ok(())
     }
 
-    /// Reject env names and paths that could escape the repository root.
+    /// Reject env names and paths that could escape the repository root,
+    /// target Git/CI internals or the config itself, or collide with each
+    /// other (case-insensitively).
     fn validate(&self) -> Result<(), ConfigError> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         for (name, profile) in &self.env {
             validate_env_name(name)?;
             let paths = [
@@ -179,7 +218,7 @@ impl EnvlockConfig {
                 profile.example.as_ref(),
             ];
             for path in paths.into_iter().flatten() {
-                if !is_safe_relative(path) {
+                if !is_safe_relative(path) || !seen.insert(path_key(path)) {
                     return Err(ConfigError::InvalidPath {
                         env: name.clone(),
                         path: path.clone(),
@@ -320,6 +359,7 @@ fn normalize_lf(text: &str) -> String {
 /// Env names become part of file names, so keep them to a safe alphabet.
 fn validate_env_name(name: &str) -> Result<(), ConfigError> {
     let ok = !name.is_empty()
+        && !RESERVED_ENV_NAMES.contains(&name)
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
@@ -330,12 +370,50 @@ fn validate_env_name(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-/// A path is safe if it is relative and only descends (`a/b`, no `..`).
+/// Case-insensitive, `.`-normalized identity of a path, for collision checks.
+fn path_key(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A path is safe if it only descends from the repo root (no `..`, root or
+/// drive prefix), names at least one real component, avoids `.git`,
+/// `.github`, alternate-data-stream `:` names, and is not the config itself.
 fn is_safe_relative(path: &Path) -> bool {
-    !path.as_os_str().is_empty()
-        && path
-            .components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => {
+                let name = name.to_string_lossy().to_lowercase();
+                if name.contains(':') || PROTECTED_COMPONENTS.contains(&name.as_str()) {
+                    return false;
+                }
+                has_normal = true;
+            }
+            Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    has_normal && path_key(path) != CONFIG_FILE_NAME
+}
+
+/// Build a `ParseError` from a TOML error without echoing source text.
+fn parse_error(text: &str, err: &toml::de::Error) -> ConfigError {
+    let (line, column) = err
+        .span()
+        .and_then(|span| text.get(..span.start))
+        .map(|before| {
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+            (line, column)
+        })
+        .unwrap_or((1, 1));
+    ConfigError::ParseError { line, column }
 }
 
 #[cfg(test)]
@@ -556,8 +634,91 @@ recipients = ["aman", "prod-ci"]
     fn malformed_toml_is_parse_error() {
         assert!(matches!(
             EnvlockConfig::from_toml_str("version = "),
-            Err(ConfigError::ParseError(_))
+            Err(ConfigError::ParseError { .. })
         ));
+    }
+
+    #[test]
+    fn parse_errors_do_not_echo_secret_values() {
+        for text in [
+            "DB_PASSWORD=hunter2secret\n",
+            "version = \"hunter2secret\"\n",
+            "version = 1\n[env.dev]\nfile = hunter2secret\n",
+        ] {
+            let msg = EnvlockConfig::from_toml_str(text)
+                .expect_err("must fail")
+                .to_string();
+            assert!(!msg.contains("hunter2secret"), "leaked: {msg}");
+            assert!(msg.contains("line"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn protected_and_colliding_paths_are_rejected() {
+        let cases = [
+            ("file", ".git/config"),
+            ("file", ".GIT/hooks/pre-commit"),
+            ("file", ".github/workflows/ci.yml"),
+            ("file", ".envlock.toml"),
+            ("file", "./.EnvLock.toml"),
+            ("file", "."),
+            ("file", "./"),
+            ("file", "C:stream"),
+            ("file", ".env.enc"), // collides with encrypted
+        ];
+        for (_, bad) in cases {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \"{bad}\"\nencrypted = \".env.enc\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn two_envs_sharing_a_path_are_rejected() {
+        let text = "version = 1\n\
+            [env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\nrecipients = []\n\
+            [env.prod]\nfile = \".ENV\"\nencrypted = \".env.prod.enc\"\nrecipients = []\n";
+        assert!(matches!(
+            EnvlockConfig::from_toml_str(text),
+            Err(ConfigError::InvalidPath { .. })
+        ));
+    }
+
+    #[test]
+    fn reserved_env_names_are_rejected() {
+        let mut config = EnvlockConfig::default();
+        for bad in ["enc", "example"] {
+            assert!(matches!(
+                config.upsert_recipient(bad, "aman", "k"),
+                Err(ConfigError::InvalidEnvName(_))
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_symlink_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("victim.txt");
+        fs::write(&target, "keep").expect("write victim");
+        std::os::unix::fs::symlink(&target, EnvlockConfig::path_in(dir.path())).expect("symlink");
+        assert!(matches!(
+            sample().save_to_dir(dir.path()),
+            Err(ConfigError::Io(_))
+        ));
+        assert_eq!(fs::read_to_string(&target).expect("read"), "keep");
+
+        let clean = tempfile::tempdir().expect("tempdir");
+        sample().save_to_dir(clean.path()).expect("save");
+        sample().save_to_dir(clean.path()).expect("overwrite");
+        assert!(!clean.path().join(".envlock.toml.tmp").exists());
     }
 
     // Security hardening: a hostile config must not point outside the repo.

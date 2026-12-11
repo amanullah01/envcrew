@@ -43,4 +43,4 @@ Implement `src/config.rs` to parse, validate, mutate, and deterministically seri
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** `TASK-02-01..03` COMPLETED; `TASK-02-04` TESTING — all `TC-02-*` PASSED, awaiting CI + merge.
-* **PR Link:** _Pending_
+* **PR Link:** [#4](https://github.com/amanullah01/envlock/pull/4)

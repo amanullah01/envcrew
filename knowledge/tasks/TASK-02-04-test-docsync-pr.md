@@ -29,6 +29,6 @@ Run full unit tests and static analysis for `src/config.rs`, synchronize all aff
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `TESTING`
-* **Completed Items:** fmt, clippy (`-D warnings`) and `cargo test` green (27 unit + 4 CLI smoke); `TC-02-01..04` PASSED; docs synced; branch pushed and PR opened.
+* **Completed Items:** fmt, clippy (`-D warnings`) and `cargo test` green (27 unit + 4 CLI smoke); `TC-02-01..04` PASSED; docs synced; PR #4 open. Gates run: code-simplifier (no change), security-check (4 findings fixed in-branch, 32 unit tests now), build-validator (PASS on Linux).
 * **Next Exact Resume Step:** Wait for multi-OS CI + merger manual checks; after merge flip FEAT-02/TASK-02-04 to `COMPLETED` via a `docs(status)` commit on `main`.
 * **Last Updated:** `2026-12-11`
