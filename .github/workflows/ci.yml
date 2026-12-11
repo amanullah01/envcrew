@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+    types: [opened, edited, synchronize, reopened]
     branches:
       - main
 
@@ -52,6 +53,33 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Validate Pull Request title and mandatory description sections
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if ! printf '%s\n' "$PR_TITLE" | grep -Eq '^(feat|fix|docs|chore|refactor|test)(\([A-Za-z0-9_./-]+\))?!?: .+'; then
+            echo "::error::Invalid PR Title '$PR_TITLE'. Must follow Conventional Commits (e.g., 'feat(FEAT-01): ...')."
+            exit 1
+          fi
+          required_sections=(
+            "What Was Done, Changed & Updated"
+            "Automated Test Cases Checked"
+            "Manual Verification Required Before Merging"
+          )
+          for section in "${required_sections[@]}"; do
+            if ! printf '%s\n' "$PR_BODY" | grep -Fq "$section"; then
+              echo "::error::PR description is missing mandatory section: '$section' (see .github/pull_request_template.md)"
+              exit 1
+            fi
+          done
+          stripped_body=$(python3 -c 'import os, re; print(re.sub(r"<!--.*?-->", "", os.environ.get("PR_BODY", ""), flags=re.S))')
+          if printf '%s\n' "$stripped_body" | grep -Eq 'FEAT-XX|TASK-XX-|TC-XX-'; then
+            echo "::error::PR description still contains unedited template placeholders (FEAT-XX / TASK-XX- / TC-XX-)."
+            exit 1
+          fi
 
       - name: Detect presence of Cargo.toml
         id: cargo_present

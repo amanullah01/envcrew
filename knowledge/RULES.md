@@ -34,10 +34,14 @@
    * `refactor: <summary>` — internal refactoring without behavior change
    * `test: <summary>` — adding or updating tests
    * Breaking changes: append `!` (e.g., `feat!: ...`) and explain migration in the commit body.
-5. **Pull Request Requirement:** Once all tasks in a feature are implemented, feature tests pass, and `knowledge/` docs are synchronized:
+5. **Pull Request Title, Description & Merger Manual-Check Standard:** Once all tasks in a feature are implemented, 100% of `TC-XX-*` tests pass, and `README.md` + `knowledge/` docs are synchronized:
    * Push `feat/FEAT-XX-<slug>` to remote origin.
-   * Open a Git Pull Request targeting `main` (using [pull_request_template.md](../.github/pull_request_template.md) / `gh pr create`).
-   * Verify GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml)) passes across Linux, macOS, and Windows before merging to `main`.
+   * Open a Git Pull Request targeting `main` by completely filling out [pull_request_template.md](../.github/pull_request_template.md) (enforced by CI — never leave empty placeholders):
+     1. **Proper PR Title:** Must follow Conventional Commits with Feature/module scope, e.g. `feat(FEAT-03): implement lossless LF/CRLF .env parser and .env.example generator`.
+     2. **What Was Done, Changed & Updated:** Detailed breakdown of completed `FEAT-XX` / `TASK-XX-YY` items, changed/updated Rust modules, flags, or schemas, and updated `README.md` + `knowledge/` documents.
+     3. **Automated Test Cases Checked:** Explicit table of every `TC-XX-YY` test case from [05-TEST-PLAN.md](./05-TEST-PLAN.md) verified `PASSED`, exact `fmt`/`clippy`/`test` results, and any defects auto-fixed during the self-healing loop.
+     4. **Manual Verification Checklist for Merger:** Explicit step-by-step CLI commands and manual checks for the human who will merge the PR (e.g., interactive prompts, live GitHub `@username` key fetch, terminal colors, OS file modes, and multi-OS CI green verification).
+   * Merge to `main` only after GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml)) passes across Linux, macOS, and Windows and the merger's manual checks pass.
 
 ---
 

@@ -41,7 +41,7 @@
 | **Mermaid Code (`WF-03`)** | [workflows/03-crypto-key-lifecycle.mmd](./workflows/03-crypto-key-lifecycle.mmd) | Sequence diagram for TOFU GitHub key pinning, offline encryption, and 5-step key discovery. |
 | **Mermaid Code (`WF-04`)** | [workflows/04-feature-task-dependency-dag.mmd](./workflows/04-feature-task-dependency-dag.mmd) | Wave 1–4 Feature & Task execution dependency DAG. |
 | **Mermaid Code (`WF-05`)** | [workflows/05-git-branch-test-pr-ci-workflow.mmd](./workflows/05-git-branch-test-pr-ci-workflow.mmd) | Branching, checkpointing, feature testing, doc-sync, GitHub CI, and PR workflow. |
-| **CI & PR Automation** | [.github/workflows/ci.yml](../.github/workflows/ci.yml) \| [pull_request_template.md](../.github/pull_request_template.md) | Multi-OS (`Linux`, `macOS`, `Windows`) CI verification & PR checklist template. |
+| **CI & PR Automation** | [.github/workflows/ci.yml](../.github/workflows/ci.yml) \| [pull_request_template.md](../.github/pull_request_template.md) | Multi-OS (`Linux`, `macOS`, `Windows`) CI + automated PR title/body validator & mandatory PR template (Done/Changed, Checked `TC-XX-*`, Merger Manual Checks). |
 
 ---
 
@@ -117,4 +117,4 @@ For every feature `FEAT-XX`:
    * Keep the feature status as `TESTING` (**undone**) while executing all `TC-XX-*` test cases, `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features`.
    * **If any test or lint fails:** Automatically diagnose, fix the code defect, and re-run all checks until 100% pass—never mark a feature `COMPLETED` while any test fails.
 5. **Synchronize Living Docs (`README.md` + `knowledge/`):** Once 100% of tests pass, mark `TC-XX-*` as `PASSED` in `05-TEST-PLAN.md` and update `README.md`, `01-BRD.md`, `02-PRD.md`, `03-SYSTEM-ARCHITECTURE.md`, `04-DESIGN.md`, `workflows/*.mmd`, `features/FEAT-XX-*.md`, `tasks/TASK-XX-YY-*.md`, and `OVERVIEW.md`.
-6. **Open Pull Request & Pass CI:** Push `feat/FEAT-XX-<slug>`, create a Git PR targeting `main`, and verify multi-OS GitHub Actions CI passes before merging.
+6. **Open Detailed Pull Request, Pass CI & Complete Merger Manual Checks:** Push `feat/FEAT-XX-<slug>` and create a Git PR targeting `main` using [pull_request_template.md](../.github/pull_request_template.md) with: (a) Conventional Commit PR title, (b) full list of features/files done, changed, and updated, (c) table of checked `TC-XX-*` test cases, and (d) explicit manual verification steps for the person merging the PR. Merge only after Linux/macOS/Windows CI and manual checks pass.

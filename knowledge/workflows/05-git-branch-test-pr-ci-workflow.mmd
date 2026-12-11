@@ -17,9 +17,10 @@ flowchart TD
 
     GatePass -->|"Yes"| DocSync["10. Mark TC-XX-* PASSED in 05-TEST-PLAN.md & Sync README.md, BRD, PRD, Arch, Design, Feature, Task, OVERVIEW.md"]
     DocSync --> PushBranch["11. Commit & Push Branch: git push -u origin feat/FEAT-XX-<slug>"]
-    PushBranch --> OpenPR["12. Create Pull Request to main (Reference FEAT-XX, TASK-XX-YY & TC-XX-* IDs)"]
-    OpenPR --> GitHubCI["13. GitHub Actions Multi-OS CI (Linux, macOS, Windows)"]
+    PushBranch --> OpenPR["12. Open PR with Conventional Title, Done/Changed Summary, Checked TC-XX-* Table & Merger Manual Checklist"]
+    OpenPR --> GitHubCI["13. GitHub Actions CI: PR Title/Body Check + Multi-OS Tests (Linux, macOS, Windows)"]
 
     GitHubCI --> CIPass{"14. CI Green Across All OSes?"}
     CIPass -->|"No (Keep Feature Undone)"| FixIssues
-    CIPass -->|"Yes"| MergeMain["15. Mark FEAT-XX COMPLETED, Merge PR into main & Advance OVERVIEW.md Resume Pointer"]
+    CIPass -->|"Yes"| ManualReview["15. Merger Runs Manual Verification Checklist on PR"]
+    ManualReview --> MergeMain["16. Mark FEAT-XX COMPLETED, Merge PR into main & Delete Feature Branch"]

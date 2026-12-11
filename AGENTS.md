@@ -57,7 +57,12 @@ Every feature **must** pass all assigned test cases in [`knowledge/05-TEST-PLAN.
   - Bug fixes: `fix/<slug>`
   - Documentation: `docs/<slug>`
   - Tooling / CI / Dependencies: `chore/<slug>`
-- **Pull Request & CI Gate:** After completing all tasks in a feature, passing local verification (Section 2), and syncing `knowledge/` docs (Section 1), push the branch and open a Pull Request to `main` using [`.github/pull_request_template.md`](./.github/pull_request_template.md). Merge only after GitHub Actions CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) passes on Linux, macOS, and Windows. Delete short-lived branches after merging.
+- **Pull Request Standard & CI Gate (Mandatory Content on Every PR):** After completing all tasks in a feature, passing 100% of assigned tests (Section 2), and syncing `README.md` + `knowledge/` docs (Section 1), push the branch and open a Pull Request to `main` completely filling out [`.github/pull_request_template.md`](./.github/pull_request_template.md) (never leave blank placeholders):
+  1. **Proper PR Title (Conventional Commits):** e.g., `feat(FEAT-XX): <clear summary of capability>`, `fix(<scope>): <summary>`, `docs(<scope>): <summary>`, or `chore(<scope>): <summary>`.
+  2. **Features & Files Done / Changed / Updated:** Explicitly list which `FEAT-XX` and `TASK-XX-YY` items were completed, which modules/flags/schemas changed, and which `README.md` + `knowledge/` files were updated.
+  3. **Automated Test Cases Checked:** Explicitly list every `TC-XX-*` test case from [`knowledge/05-TEST-PLAN.md`](./knowledge/05-TEST-PLAN.md) and verification command (`fmt`, `clippy`, `cargo test`) checked by the agent, including any failures caught and auto-fixed.
+  4. **Manual Verification Checklist for Merger:** Provide concrete, copy-pasteable commands and specific checks (e.g., interactive terminal prompts, live `@github_user` fetch, colored output, OS file permissions, and multi-OS CI status) that the human reviewer must manually verify before merging.
+  - Merge only after GitHub Actions CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) passes on Linux, macOS, and Windows and manual merger checks are satisfied. Delete short-lived branches after merging.
 - **No version branches:** Do not create `v1` or `v2` branches unless explicitly maintaining an older major release line.
 - **Protected history:** Never force-push to `main` or rewrite published history.
 
