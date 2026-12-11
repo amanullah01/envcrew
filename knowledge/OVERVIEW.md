@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 2 in progress — FEAT-02 PR open (all tests green); FEAT-03/FEAT-04 unblocked` |
-| **Features Completed** | `1 / 9` (`11%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
-| **Tasks Completed** | `7 / 32` (`22%`) |
+| **Current Phase** | `Wave 2 in progress — FEAT-02 merged; FEAT-03/FEAT-04 unblocked` |
+| **Features Completed** | `2 / 9` (`22%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
+| **Tasks Completed** | `8 / 32` (`25%`) |
 | **Test Cases Passed** | `8 / 35` (`23%`) — `TC-01-01..04`, `TC-02-01..04` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-02 — Config Schema & Env Resolution](./features/FEAT-02-config-schema-management.md) is in review (`TESTING`, PR open); next unstarted: [FEAT-03](./features/FEAT-03-lossless-env-parser.md) / [FEAT-04](./features/FEAT-04-age-crypto-engine.md) *(unblocked, can run in parallel)* |
-| **Recommended Model Tier (Next Feature)** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet — select in a fresh session; do not switch mid-feature)* |
-| **Current / Next Task to Resume** | [TASK-02-04 — tests, doc sync & PR](./tasks/TASK-02-04-test-docsync-pr.md) (await CI + merge), then [TASK-03-01](./tasks/TASK-03-01-lossless-env-lexer.md) / [TASK-04-01](./tasks/TASK-04-01-recipient-validation-fingerprints.md) |
-| **Required Feature Branch** | `feat/FEAT-02-config-schema` (branch off up-to-date `main` — never code features directly on `main`) |
-| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged to `main` via PR #1. `FEAT-02` implemented on `feat/FEAT-02-config-schema`; after merge flip FEAT-02/TASK-02-04 to `COMPLETED` via `docs(status)`. |
+| **Current / Next Feature to Start** | [FEAT-03 — Lossless `.env` Parser](./features/FEAT-03-lossless-env-parser.md) or [FEAT-04 — `age` Crypto Engine](./features/FEAT-04-age-crypto-engine.md) *(both unblocked; can run in parallel)* |
+| **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(FEAT-03 and FEAT-04 — select in a fresh session; do not switch mid-feature)* |
+| **Current / Next Task to Resume** | [TASK-03-01](./tasks/TASK-03-01-lossless-env-lexer.md) (FEAT-03) or [TASK-04-01](./tasks/TASK-04-01-recipient-validation-fingerprints.md) (FEAT-04) |
+| **Required Feature Branch** | `feat/FEAT-03-lossless-env-parser` or `feat/FEAT-04-age-crypto-engine` (branch off up-to-date `main` — never code features directly on `main`) |
+| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged to `main` via PR #1. `FEAT-02` merged via PR #4. |
 | **Last Updated** | `2026-12-11` |
 
 ---
@@ -55,7 +55,7 @@
 | Wave | Feature ID | Feature Name | Recommended Model Tier | Dedicated Git Branch | Depends On | Blocks | Tasks | Test Cases ([05-TEST-PLAN](./05-TEST-PLAN.md)) | Status | PR |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
 | **1** | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & CLI Foundation | `Fast / Efficient` | `feat/FEAT-01-project-scaffold-cli` | `None` | `FEAT-02..04` | 4 | `TC-01-01..04` (4) | `COMPLETED` | [#1](https://github.com/amanullah01/envlock/pull/1) |
-| **2** | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Config Schema & Env Resolution | `Balanced Coding` | `feat/FEAT-02-config-schema` | `FEAT-01` | `FEAT-05..08` | 4 | `TC-02-01..04` (4) | `TESTING` | PR open |
+| **2** | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Config Schema & Env Resolution | `Balanced Coding` | `feat/FEAT-02-config-schema` | `FEAT-01` | `FEAT-05..08` | 4 | `TC-02-01..04` (4) | `COMPLETED` | [#4](https://github.com/amanullah01/envlock/pull/4) |
 | **2** | [FEAT-03](./features/FEAT-03-lossless-env-parser.md) | Lossless `.env` Parser & Example Generator | `High-Reasoning` | `feat/FEAT-03-lossless-env-parser` | `FEAT-01` | `FEAT-07..08` | 3 | `TC-03-01..04` (4) | `NOT_STARTED` | `-` |
 | **2** | [FEAT-04](./features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto & Key Validation | `High-Reasoning` | `feat/FEAT-04-age-crypto-engine` | `FEAT-01` | `FEAT-05..07` | 4 | `TC-04-01..05` (5) | `NOT_STARTED` | `-` |
 | **3** | [FEAT-05](./features/FEAT-05-init-git-guardrails.md) | Repo Initialization & Git Guardrails (`init`) | `Balanced Coding` | `feat/FEAT-05-init-git-guardrails` | `FEAT-02`, `FEAT-04` | `FEAT-09` | 4 | `TC-05-01..03` (3) | `NOT_STARTED` | `-` |
@@ -79,7 +79,7 @@
 | [TASK-02-01](./tasks/TASK-02-01-toml-schema-models.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Define `.envlock.toml` serde models & deterministic `BTreeMap` | `TASK-01-04` (`FEAT-01`) | `TASK-02-02`, `TASK-02-03` | `COMPLETED` | Done on feat/FEAT-02-config-schema |
 | [TASK-02-02](./tasks/TASK-02-02-config-io-env-resolution.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Implement config load/save, LF output, env paths & `ConfigError` | `TASK-02-01` | `TASK-02-03`, `TASK-02-04` | `COMPLETED` | Done on feat/FEAT-02-config-schema |
 | [TASK-02-03](./tasks/TASK-02-03-recipient-pin-remove-ops.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Implement recipient lookup, pinning & single-env/`--all` removal | `TASK-02-02` | `TASK-02-04` | `COMPLETED` | Done on feat/FEAT-02-config-schema |
-| [TASK-02-04](./tasks/TASK-02-04-test-docsync-pr.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Unit tests for `src/config.rs`, doc sync & Git PR (`FEAT-02`) | `TASK-02-03` | `FEAT-05`, `FEAT-06`, `FEAT-07`, `FEAT-08` | `TESTING` | Gate green; PR open, awaiting CI + merge |
+| [TASK-02-04](./tasks/TASK-02-04-test-docsync-pr.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Unit tests for `src/config.rs`, doc sync & Git PR (`FEAT-02`) | `TASK-02-03` | `FEAT-05`, `FEAT-06`, `FEAT-07`, `FEAT-08` | `COMPLETED` | Merged to `main` via PR #4 |
 | [TASK-03-01](./tasks/TASK-03-01-lossless-env-lexer.md) | [FEAT-03](./features/FEAT-03-lossless-env-parser.md) | Implement LF/CRLF-tolerant lossless `.env` lexer & key extractor | `TASK-01-04` (`FEAT-01`) | `TASK-03-02` | `NOT_STARTED` | Ready — `FEAT-01` merged |
 | [TASK-03-02](./tasks/TASK-03-02-env-example-generator.md) | [FEAT-03](./features/FEAT-03-lossless-env-parser.md) | Implement `.env.example` value stripper with LF normalization | `TASK-03-01` | `TASK-03-03` | `NOT_STARTED` | Waiting on `TASK-03-01` |
 | [TASK-03-03](./tasks/TASK-03-03-test-docsync-pr.md) | [FEAT-03](./features/FEAT-03-lossless-env-parser.md) | Edge-case `.env` parser tests, doc sync & Git PR (`FEAT-03`) | `TASK-03-02` | `FEAT-07`, `FEAT-08` | `NOT_STARTED` | Mandatory `FEAT-03` PR gate |

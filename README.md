@@ -13,12 +13,12 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Specification, Architecture & CI Baseline (`1 / 9` features merged; `FEAT-02` in review). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** Specification, Architecture & CI Baseline (`2 / 9` features merged). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
 | [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `Done` |
-| [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `In Review` |
+| [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Done` |
 | [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Planned` |
 | [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Planned` |
 | [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Planned` |
