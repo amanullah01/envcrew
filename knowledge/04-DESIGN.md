@@ -202,7 +202,14 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envloc
      * `Comment(c)` -> `"{c}"`
      * `Entry` -> `"{leading_ws}{export_prefix}{key}={optional_inline_comment}"`
 5. **Ordered Key Extraction (`extract_keys`):**
-   * Returns ordered deduplicated keys (preserving first/last occurrence cleanly via `IndexSet`-style `Vec<String>` + `HashSet`) for `diff.rs`.
+   * Returns ordered deduplicated keys (preserving first occurrence cleanly via `Vec<String>` + `HashSet`) for `diff.rs`.
+
+### 3.2 `src/env_parser.rs` API & `EnvParseError` (as implemented)
+
+* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` to `\n`, and parses into `ParsedEnv { items, trailing_newline }`.
+* `ParsedEnv::items()`, `ParsedEnv::has_trailing_newline()`, `ParsedEnv::keys()`, `ParsedEnv::to_example_string()`.
+* Convenience functions: `extract_keys(input: &str) -> Result<Vec<String>, EnvParseError>` and `generate_example(input: &str) -> Result<String, EnvParseError>`.
+* `EnvParseError` (`thiserror`): `MissingEquals { line }`, `EmptyKey { line }`, `InvalidKey { line }`, `UnclosedQuote { line, quote }`, `UnexpectedTrailingContent { line }` — stores only 1-based line numbers and quote delimiter (never raw lines or secret values; `INV-SEC-08`).
 
 ---
 

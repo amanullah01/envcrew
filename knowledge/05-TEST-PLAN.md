@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `8 / 35` (`23%`)
+> **Test Cases Passed:** `12 / 35` (`34%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -71,10 +71,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-03-01` | Unit (`env_parser.rs`) | Structural preservation | Parse `.env` with `# comments`, blank lines, `export KEY=VAL`, `=` inside URLs (`postgres://u:p@h/db?sslmode=require`), and empty `EMPTY=` | Exact comment text, blank lines, `export` prefixes, and key sequence are preserved in order | `PENDING` |
-| `TC-03-02` | Unit (`env_parser.rs`) | Quoted & multiline values | Parse single-quoted `'a\nb'`, double-quoted `"line1\nline2\"escaped\""`, and inline comments `PORT=8080 # http` | Multiline secret values collapse cleanly to `KEY=` in `.env.example` without corrupting subsequent keys | `PENDING` |
-| `TC-03-03` | Unit (`env_parser.rs`) | Windows CRLF vs Unix LF parity | Feed identical `.env` content with `\r\n` vs `\n` to `extract_keys` and `generate_example` | Extracted keys are identical; generated `.env.example` strictly uses LF (`\n`) with zero `\r` and zero secret substrings (`INV-SEC-08`) | `PENDING` |
-| `TC-03-04` | Unit (`env_parser.rs`) | Secret-safe syntax error reporting | Feed malformed `.env` (e.g., unclosed quote containing `SUPER_SECRET_TOKEN_12345`) | `EnvParseError` Display/Debug contains line number & syntax reason, and **does not** contain `SUPER_SECRET_TOKEN_12345` (`INV-SEC-08`) | `PENDING` |
+| `TC-03-01` | Unit (`env_parser.rs`) | Structural preservation | Parse `.env` with `# comments`, blank lines, `export KEY=VAL`, `=` inside URLs (`postgres://u:p@h/db?sslmode=require`), and empty `EMPTY=` | Exact comment text, blank lines, `export` prefixes, and key sequence are preserved in order | `PASSED` |
+| `TC-03-02` | Unit (`env_parser.rs`) | Quoted & multiline values | Parse single-quoted `'a\nb'`, double-quoted `"line1\nline2\"escaped\""`, and inline comments `PORT=8080 # http` | Multiline secret values collapse cleanly to `KEY=` in `.env.example` without corrupting subsequent keys | `PASSED` |
+| `TC-03-03` | Unit (`env_parser.rs`) | Windows CRLF vs Unix LF parity | Feed identical `.env` content with `\r\n` vs `\n` to `extract_keys` and `generate_example` | Extracted keys are identical; generated `.env.example` strictly uses LF (`\n`) with zero `\r` and zero secret substrings (`INV-SEC-08`) | `PASSED` |
+| `TC-03-04` | Unit (`env_parser.rs`) | Secret-safe syntax error reporting | Feed malformed `.env` (e.g., unclosed quote containing `SUPER_SECRET_TOKEN_12345`) | `EnvParseError` Display/Debug contains line number & syntax reason, and **does not** contain `SUPER_SECRET_TOKEN_12345` (`INV-SEC-08`) | `PASSED` |
 
 ---
 
