@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-03-02` |
 | **Parent Feature ID** | [FEAT-03](../features/FEAT-03-lossless-env-parser.md) |
 | **Git Branch** | `feat/FEAT-03-lossless-env-parser` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
 | **Depends On (Tasks)** | [TASK-03-01](./TASK-03-01-lossless-env-lexer.md) |
 | **Blocks** | [TASK-03-03](./TASK-03-03-test-docsync-pr.md) |
@@ -17,17 +17,17 @@ Implement `generate_example(input: &str) -> Result<String, EnvParseError>` in `s
 
 ## 2. Implementation Checklist
 
-- [ ] Implement `ParsedEnv::to_example_string(&self) -> String` and convenience `generate_example(&str)`.
-- [ ] Preserve `export KEY=...` -> `export KEY=`, `# comments`, blank lines, and trailing newline consistency.
-- [ ] Guarantee output contains zero `\r` characters even when input `.env` uses Windows `\r\n`.
+- [x] Implement `ParsedEnv::to_example_string(&self) -> String` and convenience `generate_example(&str)`.
+- [x] Preserve `export KEY=...` -> `export KEY=`, `# comments`, blank lines, and trailing newline consistency.
+- [x] Guarantee output contains zero `\r` characters even when input `.env` uses Windows `\r\n`.
 
 ## 3. Verification Criteria
 
-- [ ] Unit tests confirm `DATABASE_URL=postgres://user:secret@host/db` becomes `DATABASE_URL=` and multiline quoted PEM secrets collapse cleanly to `PRIVATE_KEY=` with zero secret bytes leaked.
+- [x] Unit tests confirm `DATABASE_URL=postgres://user:secret@host/db` becomes `DATABASE_URL=` and multiline quoted PEM secrets collapse cleanly to `PRIVATE_KEY=` with zero secret bytes leaked.
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
-* **Completed Items:** None yet.
-* **Next Exact Resume Step:** Implement `.env.example` renderer in `src/env_parser.rs` after `TASK-03-01`.
+* **Status:** `COMPLETED`
+* **Completed Items:** Implemented `ParsedEnv::to_example_string` and `generate_example` in `src/env_parser.rs` with strict LF normalization, idempotent inline comment rendering, and zero secret retention (`INV-SEC-08`).
+* **Next Exact Resume Step:** Proceed to `TASK-03-03` (completed on same branch).
 * **Last Updated:** `2026-12-11`
