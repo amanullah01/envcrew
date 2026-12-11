@@ -60,10 +60,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-02-01` | Unit (`config.rs`) | `.envlock.toml` schema round-trip | Parse BRD §3.2 `.envlock.toml` (`version = 1`, `[recipients]`, `[env.dev]`, `[env.prod]`) and re-serialize twice | Both serialized strings are byte-for-byte identical (`BTreeMap` deterministic order) and contain zero `\r` bytes (LF only) | `PENDING` |
-| `TC-02-02` | Unit (`config.rs`) | Default env path conventions | Resolve `EnvProfile::for_env("dev")` vs `EnvProfile::for_env("prod")` | `dev` -> `.env`, `.env.enc`, `Some(.env.example)`; `prod` -> `.env.prod`, `.env.prod.enc`, `None` | `PENDING` |
-| `TC-02-03` | Unit (`config.rs`) | Recipient pin & removal mutations | Upsert recipients across `dev` and `prod`, remove from `dev` only, then remove with `--all` | Shared global `[recipients]` entry survives single-env removal if used by `prod`, and is pruned cleanly when unreferenced or `--all` is passed | `PENDING` |
-| `TC-02-04` | Unit (`config.rs`) | `ConfigError` validation | Load missing `.envlock.toml`, unsupported `version = 2`, `0` recipients in `[env.dev]`, and dangling recipient alias | Returns typed `ConfigError::{NotFound, UnsupportedVersion, NoRecipientsConfigured, UnknownRecipientAlias}` | `PENDING` |
+| `TC-02-01` | Unit (`config.rs`) | `.envlock.toml` schema round-trip | Parse BRD §3.2 `.envlock.toml` (`version = 1`, `[recipients]`, `[env.dev]`, `[env.prod]`) and re-serialize twice | Both serialized strings are byte-for-byte identical (`BTreeMap` deterministic order) and contain zero `\r` bytes (LF only) | `PASSED` |
+| `TC-02-02` | Unit (`config.rs`) | Default env path conventions | Resolve `EnvProfile::for_env("dev")` vs `EnvProfile::for_env("prod")` | `dev` -> `.env`, `.env.enc`, `Some(.env.example)`; `prod` -> `.env.prod`, `.env.prod.enc`, `None` | `PASSED` |
+| `TC-02-03` | Unit (`config.rs`) | Recipient pin & removal mutations | Upsert recipients across `dev` and `prod`, remove from `dev` only, then remove with `--all` | Shared global `[recipients]` entry survives single-env removal if used by `prod`, and is pruned cleanly when unreferenced or `--all` is passed | `PASSED` |
+| `TC-02-04` | Unit (`config.rs`) | `ConfigError` validation | Load missing `.envlock.toml`, unsupported `version = 2`, `0` recipients in `[env.dev]`, and dangling recipient alias | Returns typed `ConfigError::{NotFound, UnsupportedVersion, NoRecipientsConfigured, UnknownRecipientAlias}` | `PASSED` |
 
 ---
 

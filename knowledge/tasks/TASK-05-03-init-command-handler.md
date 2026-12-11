@@ -32,3 +32,5 @@ Implement the `envlock init` subcommand orchestrating local SSH `.pub` auto-dete
 * **Completed Items:** None yet.
 * **Next Exact Resume Step:** Wire `envlock init` handler after `TASK-05-01` and `TASK-05-02`.
 * **Last Updated:** `2026-12-11`
+
+> **Security carry-over from FEAT-02 audit:** `init`/`lock` must refuse to write through symlinked `.env*`, `.env.example` or `.gitignore` targets (config validation is lexical only).
