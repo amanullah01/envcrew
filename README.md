@@ -11,24 +11,6 @@
 
 ---
 
-## Project Status (`v0.1.0` MVP Roadmap)
-
-> **Current Stage:** `v0.1.0` MVP feature-complete (`9 / 9` features implemented, E2E + security audit green), pending release tag. See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for task-by-task progress.
-
-| Feature ID | Capability | Status |
-| :--- | :--- | :--- |
-| [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `Done` |
-| [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Done` |
-| [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Done` |
-| [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Done` |
-| [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Done` |
-| [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Done` |
-| [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Done` |
-| [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Done` |
-| [`FEAT-09`](./knowledge/features/FEAT-09-e2e-quality-release-docs.md) | End-to-End Integration Suite, Security Audit & `v0.1.0` Release | `Done` |
-
----
-
 ## Why `envlock`?
 
 Small engineering teams (2–20 developers) often skip heavy enterprise secret managers and paste `.env` files over Slack or WhatsApp—leading to leaked API keys and broken local builds whenever `.env.example` drifts out of sync.
@@ -299,13 +281,17 @@ The suite includes black-box CLI tests per command, an end-to-end team lifecycle
 
 ---
 
+## Author
+
+Created and maintained by **Amanullah Aman** ([@amanullah01](https://github.com/amanullah01) · `amancse.aiub@gmail.com`).
+
+---
+
 ## License
 
-Dual-licensed under either of:
+You may use `envlock` under either of the following licenses, whichever you prefer:
 
 * **MIT License** ([`LICENSE-MIT`](./LICENSE-MIT) or https://opensource.org/licenses/MIT)
 * **Apache License, Version 2.0** ([`LICENSE-APACHE`](./LICENSE-APACHE) or https://www.apache.org/licenses/LICENSE-2.0)
 
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
