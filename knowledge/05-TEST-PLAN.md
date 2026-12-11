@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `20 / 35` (`57%`)
+> **Test Cases Passed:** `24 / 35` (`69%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -104,10 +104,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-06-01` | Unit (`github.rs`) | GitHub `.keys` parser & handle validation | Parse payload containing `ssh-ed25519`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, `ssh-rsa`; validate `@../evil` handles | Keeps `ed25519` & `rsa` with SHA-256 fingerprints, emits skip notices for `ecdsa`/`sk`, rejects malformed handles | `PENDING` |
-| `TC-06-02` | CLI (`assert_cmd`) | `envlock add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envlock.toml` + reminder to run `envlock lock`; declined confirmation leaves `.envlock.toml` untouched | `PENDING` |
-| `TC-06-03` | CLI (`assert_cmd`) | `envlock add` security rejection | Attempt `envlock add "age1plugin..." --yes` and `envlock add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envlock.toml` is not modified (`INV-SEC-02`) | `PENDING` |
-| `TC-06-04` | CLI (`assert_cmd`) | `envlock remove` & mandatory warning | Run `envlock remove teammate` and `envlock remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envlock lock` and (2) credential rotation | `PENDING` |
+| `TC-06-01` | Unit (`github.rs`) | GitHub `.keys` parser & handle validation | Parse payload containing `ssh-ed25519`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, `ssh-rsa`; validate `@../evil` handles | Keeps `ed25519` & `rsa` with SHA-256 fingerprints, emits skip notices for `ecdsa`/`sk`, rejects malformed handles | `PASSED` |
+| `TC-06-02` | CLI (`assert_cmd`) | `envlock add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envlock.toml` + reminder to run `envlock lock`; declined confirmation leaves `.envlock.toml` untouched | `PASSED` |
+| `TC-06-03` | CLI (`assert_cmd`) | `envlock add` security rejection | Attempt `envlock add "age1plugin..." --yes` and `envlock add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envlock.toml` is not modified (`INV-SEC-02`) | `PASSED` |
+| `TC-06-04` | CLI (`assert_cmd`) | `envlock remove` & mandatory warning | Run `envlock remove teammate` and `envlock remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envlock lock` and (2) credential rotation | `PASSED` |
 
 ---
 

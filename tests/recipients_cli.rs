@@ -1,0 +1,721 @@
+//! Offline integration & black-box CLI acceptance tests for `FEAT-06`
+//! (`TC-06-01`..`TC-06-04`): GitHub `.keys` parsing/validation, `envlock add`
+//! (with `.pub` files, inline keys, TOFU confirmation, and `INV-SEC-02`
+//! rejections), and `envlock remove` (scoping, pruning, and security warnings).
+//!
+//! 100% offline: uses `github::parse_github_keys_body`, `.pub` files, inline
+//! keys, and ephemeral `age` + `ssh-keygen` keys inside isolated `TempDir`s.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
+
+use assert_cmd::Command;
+use envlock::config::EnvlockConfig;
+use envlock::crypto::compute_fingerprint;
+use envlock::github::{parse_github_keys_body, validate_github_username, GitHubError};
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+const SAMPLE_ECDSA: &str =
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@phone";
+const SAMPLE_SK: &str =
+    "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJlAAAABHNzaDo= alice@yubikey";
+const SAMPLE_AGE_PLUGIN: &str = "age1pluginyubikey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+
+fn envlock_in(dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+    cmd.current_dir(dir);
+    cmd
+}
+
+fn init_empty_config(dir: &Path) -> String {
+    let cfg = EnvlockConfig::default();
+    cfg.save_to_dir(dir).expect("save empty config");
+    fs::read_to_string(EnvlockConfig::path_in(dir)).expect("read saved config")
+}
+
+fn generate_ephemeral_ssh_pub(
+    dir: &Path,
+    name: &str,
+    key_type: &str,
+    bits: Option<&str>,
+) -> String {
+    let priv_path = dir.join(name);
+    let mut cmd = StdCommand::new("ssh-keygen");
+    cmd.args([
+        "-q",
+        "-t",
+        key_type,
+        "-N",
+        "",
+        "-C",
+        &format!("{name}@test"),
+        "-f",
+    ]);
+    cmd.arg(&priv_path);
+    if let Some(b) = bits {
+        cmd.args(["-b", b]);
+    }
+    let out = cmd.output().expect("ssh-keygen must be available on PATH");
+    assert!(
+        out.status.success(),
+        "ssh-keygen failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pub_path = dir.join(format!("{name}.pub"));
+    fs::read_to_string(pub_path)
+        .expect("read generated .pub")
+        .trim()
+        .to_string()
+}
+
+fn ssh_keygen_lf_fingerprint(pub_path: &Path) -> String {
+    let out = StdCommand::new("ssh-keygen")
+        .args(["-lf"])
+        .arg(pub_path)
+        .output()
+        .expect("ssh-keygen -lf");
+    assert!(
+        out.status.success(),
+        "ssh-keygen -lf failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf8");
+    stdout
+        .split_whitespace()
+        .nth(1)
+        .expect("fingerprint field")
+        .to_string()
+}
+
+fn generate_ephemeral_age_pub() -> String {
+    age::x25519::Identity::generate().to_public().to_string()
+}
+
+#[test]
+fn tc_06_01_github_keys_parser_and_username_validation() {
+    let key_dir = TempDir::new().expect("tempdir");
+    let ed_pub = generate_ephemeral_ssh_pub(key_dir.path(), "alice_ed", "ed25519", None);
+    let rsa_pub = generate_ephemeral_ssh_pub(key_dir.path(), "alice_rsa", "rsa", Some("2048"));
+
+    let expected_ed_fp = ssh_keygen_lf_fingerprint(&key_dir.path().join("alice_ed.pub"));
+    let expected_rsa_fp = ssh_keygen_lf_fingerprint(&key_dir.path().join("alice_rsa.pub"));
+
+    let payload = format!(
+        "# GitHub keys export\r\n\
+         {ed_pub}\r\n\
+         {SAMPLE_ECDSA}\r\n\
+         {SAMPLE_SK}\r\n\
+         {rsa_pub}\r\n"
+    );
+
+    let report = parse_github_keys_body("alice-dev", &payload).expect("valid mixed keys");
+    assert_eq!(report.username, "alice-dev");
+    assert_eq!(report.keys.len(), 2);
+
+    assert_eq!(report.keys[0].key_type, "ssh-ed25519");
+    assert_eq!(report.keys[0].raw_key, ed_pub);
+    assert_eq!(report.keys[0].fingerprint, expected_ed_fp);
+    assert_eq!(
+        report.keys[0].fingerprint,
+        compute_fingerprint(&ed_pub).expect("ed fp")
+    );
+
+    assert_eq!(report.keys[1].key_type, "ssh-rsa");
+    assert_eq!(report.keys[1].raw_key, rsa_pub);
+    assert_eq!(report.keys[1].fingerprint, expected_rsa_fp);
+    assert_eq!(
+        report.keys[1].fingerprint,
+        compute_fingerprint(&rsa_pub).expect("rsa fp")
+    );
+
+    assert_eq!(report.skipped_notices.len(), 2);
+    assert!(report.skipped_notices[0].contains("ecdsa-sha2-nistp256"));
+    assert!(report.skipped_notices[1].contains("sk-ssh-ed25519@openssh.com"));
+
+    // Reject malformed handles (including @../evil, leading/trailing '-', >39 chars, query strings)
+    let too_long = "a".repeat(40);
+    for bad_handle in [
+        "@../evil",
+        "../evil",
+        "-alice",
+        "alice-",
+        too_long.as_str(),
+        "alice?tab=keys",
+        "alice/bob",
+        "alice#frag",
+        "",
+    ] {
+        let err = validate_github_username(bad_handle).expect_err("must reject invalid handle");
+        assert!(
+            matches!(err, GitHubError::InvalidUsername(_)),
+            "expected InvalidUsername for {bad_handle:?}, got {err:?}"
+        );
+    }
+
+    // Reject payloads with 0 compatible keys
+    let zero_compat_err = parse_github_keys_body("bob", &format!("{SAMPLE_ECDSA}\n{SAMPLE_SK}\n"))
+        .expect_err("must reject 0 compatible keys");
+    assert!(matches!(
+        zero_compat_err,
+        GitHubError::NoCompatibleKeys {
+            ref skipped_types,
+            ..
+        } if skipped_types == &vec![
+            "ecdsa-sha2-nistp256".to_string(),
+            "sk-ssh-ed25519@openssh.com".to_string()
+        ]
+    ));
+
+    let empty_err = parse_github_keys_body("bob", "\n# empty\n").expect_err("empty must fail");
+    assert!(matches!(
+        empty_err,
+        GitHubError::NoCompatibleKeys {
+            ref skipped_types,
+            ..
+        } if skipped_types.is_empty()
+    ));
+
+    // CLI offline rejection of malformed @handle before any network call
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    envlock_in(repo.path())
+        .args(["add", "@../evil", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid GitHub username"));
+}
+
+#[test]
+fn tc_06_02_add_pub_files_inline_keys_multi_key_and_tofu_confirmation() {
+    let repo = TempDir::new().expect("repo");
+    let keys = TempDir::new().expect("keys");
+    init_empty_config(repo.path());
+
+    let ed_pub = generate_ephemeral_ssh_pub(keys.path(), "teammate", "ed25519", None);
+    let rsa_pub = generate_ephemeral_ssh_pub(keys.path(), "backup", "rsa", Some("2048"));
+    let age_pub_ci = generate_ephemeral_age_pub();
+    let age_pub_inline = generate_ephemeral_age_pub();
+
+    // 1. Spaced .pub filename with --yes
+    let spaced_pub_path = repo.path().join("alice key.pub");
+    fs::write(&spaced_pub_path, format!("{ed_pub}\n")).expect("write spaced pub");
+    envlock_in(repo.path())
+        .args(["add", "alice key.pub", "--yes"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("SHA256:")
+                .and(predicate::str::contains("alice-key"))
+                .and(predicate::str::contains("Run 'envlock lock'")),
+        );
+
+    // 2. Filename starting with `age1` (`age1_ci.pub`) must resolve as file, not inline key
+    let age_file_path = repo.path().join("age1_ci.pub");
+    fs::write(&age_file_path, format!("{age_pub_ci}\r\n")).expect("write age1_ci.pub");
+    envlock_in(repo.path())
+        .args(["add", "age1_ci.pub", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("age1_ci"));
+
+    // 3. Inline age1... key with `--env prod --name prod-ci --yes`
+    envlock_in(repo.path())
+        .args([
+            "add",
+            &age_pub_inline,
+            "--env",
+            "prod",
+            "--name",
+            "prod-ci",
+            "--yes",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("prod-ci")
+                .and(predicate::str::contains("Run 'envlock lock --env prod'")),
+        );
+
+    // 4. Inline ssh-ed25519 key with interactive `y\n` TOFU confirmation
+    let interactive_ed = generate_ephemeral_ssh_pub(keys.path(), "carol", "ed25519", None);
+    envlock_in(repo.path())
+        .args(["add", &interactive_ed, "--name", "carol"])
+        .write_stdin("y\n")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("[y/N]:")
+                .and(predicate::str::contains("carol"))
+                .and(predicate::str::contains("Run 'envlock lock'")),
+        );
+
+    // 5. Declined `n\n` and EOF leave `.envlock.toml` byte-for-byte untouched
+    let before_decline =
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config before");
+    let declined_age = generate_ephemeral_age_pub();
+
+    envlock_in(repo.path())
+        .args(["add", &declined_age, "--name", "declined"])
+        .write_stdin("n\n")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cancelled"));
+
+    envlock_in(repo.path())
+        .args(["add", &declined_age, "--name", "eof-declined"])
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cancelled"));
+
+    let after_decline =
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config after");
+    assert_eq!(before_decline, after_decline);
+
+    // 6. Multi-key `.pub` file produces `<base>` and `<base>-2`
+    let multi_pub_path = repo.path().join("team.pub");
+    fs::write(
+        &multi_pub_path,
+        format!("# team keys\n{ed_pub}\n{SAMPLE_ECDSA}\n{rsa_pub}\n"),
+    )
+    .expect("write multi pub");
+    envlock_in(repo.path())
+        .args(["add", "team.pub", "--yes"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("ecdsa-sha2-nistp256"))
+        .stdout(predicate::str::contains("team").and(predicate::str::contains("team-2")));
+
+    let raw_toml =
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read final config");
+    assert!(!raw_toml.contains('\r'), ".envlock.toml must use LF only");
+
+    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load final config");
+    assert_eq!(cfg.recipients.get("alice-key"), Some(&ed_pub));
+    assert_eq!(cfg.recipients.get("age1_ci"), Some(&age_pub_ci));
+    assert_eq!(cfg.recipients.get("prod-ci"), Some(&age_pub_inline));
+    assert_eq!(cfg.recipients.get("carol"), Some(&interactive_ed));
+    assert_eq!(cfg.recipients.get("team"), Some(&ed_pub));
+    assert_eq!(cfg.recipients.get("team-2"), Some(&rsa_pub));
+    assert!(!cfg.recipients.contains_key("declined"));
+    assert!(!cfg.recipients.contains_key("eof-declined"));
+    assert_eq!(cfg.env["prod"].recipients, vec!["prod-ci"]);
+    assert!(cfg.env["dev"].recipients.contains(&"team".to_string()));
+    assert!(cfg.env["dev"].recipients.contains(&"team-2".to_string()));
+}
+
+#[test]
+fn tc_06_03_add_security_rejections_and_missing_files() {
+    // 1. Missing `.envlock.toml` fails cleanly without creating one
+    let no_cfg_dir = TempDir::new().expect("no_cfg_dir");
+    let valid_age = generate_ephemeral_age_pub();
+    envlock_in(no_cfg_dir.path())
+        .args(["add", &valid_age, "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(".envlock.toml"));
+    assert!(!EnvlockConfig::path_in(no_cfg_dir.path()).exists());
+
+    // 2. Unsupported key formats (`INV-SEC-02`) and missing `.pub` file leave `.envlock.toml` untouched
+    let repo = TempDir::new().expect("repo");
+    let before = init_empty_config(repo.path());
+
+    for bad_inline in [SAMPLE_AGE_PLUGIN, SAMPLE_ECDSA, SAMPLE_SK] {
+        envlock_in(repo.path())
+            .args(["add", bad_inline, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("error:"));
+    }
+
+    // Single-key `.pub` containing unsupported SSH key or plugin key must also be rejected
+    let plugin_pub = repo.path().join("plugin.pub");
+    fs::write(&plugin_pub, format!("{SAMPLE_AGE_PLUGIN}\n")).expect("write plugin.pub");
+    envlock_in(repo.path())
+        .args(["add", "plugin.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("age plugins are disabled"));
+
+    let ecdsa_pub = repo.path().join("ecdsa.pub");
+    fs::write(&ecdsa_pub, format!("{SAMPLE_ECDSA}\n")).expect("write ecdsa.pub");
+    envlock_in(repo.path())
+        .args(["add", "ecdsa.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ecdsa-sha2-nistp256"));
+
+    // Missing `.pub` file must report file error rather than InvalidRecipientFormat
+    let missing_path: PathBuf = repo.path().join("missing.pub");
+    assert!(!missing_path.exists());
+    envlock_in(repo.path())
+        .args(["add", "missing.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("failed to read public key file")
+                .and(predicate::str::contains("invalid recipient public key format").not()),
+        );
+
+    let after = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config after");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn tc_06_04_remove_scoping_pruning_and_mandatory_warnings() {
+    let repo = TempDir::new().expect("repo");
+    let alice_key = generate_ephemeral_age_pub();
+    let teammate_key = generate_ephemeral_age_pub();
+    let dev_only_key = generate_ephemeral_age_pub();
+
+    let mut cfg = EnvlockConfig::default();
+    cfg.upsert_recipient("dev", "alice", &alice_key)
+        .expect("alice dev");
+    cfg.upsert_recipient("dev", "teammate", &teammate_key)
+        .expect("teammate dev");
+    cfg.upsert_recipient("prod", "teammate", &teammate_key)
+        .expect("teammate prod");
+    cfg.upsert_recipient("dev", "dev-only", &dev_only_key)
+        .expect("dev-only");
+    cfg.save_to_dir(repo.path()).expect("save config");
+
+    // 1. Single-env removal (`dev`) preserves global `[recipients].teammate` since `prod` still uses it
+    envlock_in(repo.path())
+        .args(["remove", "teammate"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Removed recipient `teammate`"))
+        .stderr(
+            predicate::str::contains("envlock lock")
+                .and(predicate::str::is_match("(?i)rotate").expect("regex"))
+                .and(predicate::str::contains("Git history")),
+        );
+
+    let after_single = EnvlockConfig::load_from_dir(repo.path()).expect("load after single");
+    assert!(!after_single.env["dev"]
+        .recipients
+        .contains(&"teammate".to_string()));
+    assert!(after_single.env["prod"]
+        .recipients
+        .contains(&"teammate".to_string()));
+    assert_eq!(after_single.recipients.get("teammate"), Some(&teammate_key));
+
+    // 2. Single-env removal of `dev-only` prunes global `[recipients]` since unreferenced
+    envlock_in(repo.path())
+        .args(["remove", "dev-only", "--env", "dev"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Removed recipient `dev-only`"))
+        .stderr(
+            predicate::str::contains("envlock lock")
+                .and(predicate::str::is_match("(?i)rotate").expect("regex")),
+        );
+
+    let after_prune = EnvlockConfig::load_from_dir(repo.path()).expect("load after prune");
+    assert!(!after_prune.recipients.contains_key("dev-only"));
+
+    // 3. `envlock remove teammate --all` removes across all environments and prunes `[recipients]`
+    envlock_in(repo.path())
+        .args(["remove", "teammate", "--all"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Removed recipient `teammate`")
+                .and(predicate::str::contains("all environments")),
+        )
+        .stderr(
+            predicate::str::contains("envlock lock")
+                .and(predicate::str::is_match("(?i)rotate").expect("regex"))
+                .and(predicate::str::contains("Git history")),
+        );
+
+    let after_all = EnvlockConfig::load_from_dir(repo.path()).expect("load after all");
+    assert!(!after_all.recipients.contains_key("teammate"));
+    assert!(!after_all.env["prod"]
+        .recipients
+        .contains(&"teammate".to_string()));
+    assert_eq!(after_all.recipients.get("alice"), Some(&alice_key));
+
+    // 4. Removing an absent alias exits `1` without modifying `.envlock.toml`
+    let before_absent =
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read before absent");
+    envlock_in(repo.path())
+        .args(["remove", "absent-alias"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("error:"));
+    envlock_in(repo.path())
+        .args(["remove", "absent-alias", "--all"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("error:"));
+    let after_absent =
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read after absent");
+    assert_eq!(before_absent, after_absent);
+}
+
+#[test]
+fn boundary_github_handles_and_keys_body_edge_cases() {
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+
+    // Bare `@` and invalid handles must fail offline before any HTTP request.
+    let too_long_handle = format!("@{}", "a".repeat(40));
+    for bad_cli_handle in [
+        "@",
+        "@alice/keys",
+        "@../evil",
+        "@-alice",
+        "@alice-",
+        too_long_handle.as_str(),
+        "@alice?x=1",
+        "@alice#frag",
+        "@@alice",
+    ] {
+        envlock_in(repo.path())
+            .args(["add", bad_cli_handle, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("invalid GitHub username"));
+    }
+
+    // Consecutive hyphens (`a--b`) match SPEC §3.3 rule (1..=39 ASCII alphanumeric or `-`,
+    // alphanumeric edges).
+    assert_eq!(
+        validate_github_username("a--b").expect("double hyphen allowed per spec"),
+        "a--b"
+    );
+
+    // `parse_github_keys_body` with CRLF, trailing comments, age1plugin*, and native age1...
+    let key_dir = TempDir::new().expect("keys");
+    let ed_pub = generate_ephemeral_ssh_pub(key_dir.path(), "ed_comment", "ed25519", None);
+    let ed_with_extra_comment = format!("{ed_pub} extra trailing comment");
+    let expected_ed_fp = ssh_keygen_lf_fingerprint(&key_dir.path().join("ed_comment.pub"));
+    let age_pub = generate_ephemeral_age_pub();
+
+    let mixed_body = format!(
+        "# header\r\n{ed_with_extra_comment}\r\n{SAMPLE_AGE_PLUGIN}\r\n{age_pub}\r\n{SAMPLE_ECDSA}\r\n"
+    );
+    let report = parse_github_keys_body("alice", &mixed_body).expect("should keep valid ssh key");
+    assert_eq!(report.keys.len(), 1);
+    assert_eq!(report.keys[0].fingerprint, expected_ed_fp);
+    assert_eq!(report.skipped_notices.len(), 3);
+    assert!(report.skipped_notices[0].contains("age plugins are disabled"));
+    assert!(report.skipped_notices[1].contains("native age key"));
+    assert!(report.skipped_notices[2].contains("ecdsa-sha2-nistp256"));
+
+    // Body containing only age1plugin* fails with NoCompatibleKeys
+    let plugin_only_err =
+        parse_github_keys_body("bob", &format!("{SAMPLE_AGE_PLUGIN}\r\n")).expect_err("must fail");
+    assert!(matches!(
+        plugin_only_err,
+        GitHubError::NoCompatibleKeys { .. }
+    ));
+}
+
+#[test]
+fn boundary_add_multikey_plugin_rejection_and_alias_collisions() {
+    let repo = TempDir::new().expect("repo");
+    let keys = TempDir::new().expect("keys");
+    init_empty_config(repo.path());
+
+    let key1 = generate_ephemeral_ssh_pub(keys.path(), "alice1", "ed25519", None);
+    let key2 = generate_ephemeral_ssh_pub(keys.path(), "alice2", "ed25519", None);
+    let key3 = generate_ephemeral_ssh_pub(keys.path(), "alice3", "ed25519", None);
+
+    // 1. Multi-key .pub containing ssh-ed25519 + ecdsa-* + age1plugin* must reject immediately
+    // (INV-SEC-02) without modifying `.envlock.toml`.
+    let before = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read before");
+    let mixed_plugin_pub = repo.path().join("mixed_plugin.pub");
+    fs::write(
+        &mixed_plugin_pub,
+        format!("{key1}\n{SAMPLE_ECDSA}\n{SAMPLE_AGE_PLUGIN}\n"),
+    )
+    .expect("write mixed_plugin.pub");
+    envlock_in(repo.path())
+        .args(["add", "mixed_plugin.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("age plugins are disabled"));
+    let after_plugin = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read after");
+    assert_eq!(before, after_plugin);
+
+    // 2. Multi-key .pub with only ecdsa-* and sk-* must fail cleanly without modifying config.
+    let unsupported_pub = repo.path().join("only_unsupported.pub");
+    fs::write(&unsupported_pub, format!("{SAMPLE_ECDSA}\n{SAMPLE_SK}\n"))
+        .expect("write only_unsupported.pub");
+    envlock_in(repo.path())
+        .args(["add", "only_unsupported.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("no compatible public keys found"));
+    assert_eq!(
+        before,
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read after unsupported")
+    );
+
+    // 3. Target filenames `age1_team.pub` and `"my team key.pub"` work cleanly.
+    let age1_team_pub = repo.path().join("age1_team.pub");
+    fs::write(&age1_team_pub, format!("{key1}\n")).expect("write age1_team.pub");
+    envlock_in(repo.path())
+        .args(["add", "age1_team.pub", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("age1_team"));
+
+    let spaced_team_pub = repo.path().join("my team key.pub");
+    fs::write(&spaced_team_pub, format!("{key2}\n")).expect("write my team key.pub");
+    envlock_in(repo.path())
+        .args(["add", "my team key.pub", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("my-team-key"));
+
+    // 4. Alias collision: [recipients] has `alice -> key1`; adding `key2` WITHOUT `--name`
+    // (derived from `alice.pub` stem) must disambiguate to `alice-2` without clobbering `alice`.
+    envlock_in(repo.path())
+        .args(["add", &key1, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+
+    let alice_pub = repo.path().join("alice.pub");
+    fs::write(&alice_pub, format!("{key2}\n")).expect("write alice.pub");
+    envlock_in(repo.path())
+        .args(["add", "alice.pub", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("alice-2"));
+
+    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load after auto disambiguate");
+    assert_eq!(cfg.recipients.get("alice"), Some(&key1));
+    assert_eq!(cfg.recipients.get("alice-2"), Some(&key2));
+
+    // Adding the SAME `key1` to `--env prod` without `--name` (via `alice_same.pub` -> no,
+    // via inline key with `alice@laptop` comment or explicit same key) reuses existing alias
+    // when derived base matches.
+    fs::write(&alice_pub, format!("{key1}\n")).expect("write alice.pub with key1");
+    envlock_in(repo.path())
+        .args(["add", "alice.pub", "--env", "prod", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Pinned recipient `alice`"));
+
+    // Adding `key3` WITH explicit `--name alice` updates `alice -> key3`.
+    envlock_in(repo.path())
+        .args(["add", &key3, "--name", "alice", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Pinned recipient `alice`"));
+    let cfg_overwritten = EnvlockConfig::load_from_dir(repo.path()).expect("load after --name");
+    assert_eq!(cfg_overwritten.recipients.get("alice"), Some(&key3));
+    assert_eq!(cfg_overwritten.recipients.get("alice-2"), Some(&key2));
+}
+
+#[test]
+fn boundary_remove_nonexistent_env_and_named_env_warning() {
+    let repo = TempDir::new().expect("repo");
+    let alice_key = generate_ephemeral_age_pub();
+    let bob_key = generate_ephemeral_age_pub();
+
+    let mut cfg = EnvlockConfig::default();
+    cfg.upsert_recipient("dev", "alice", &alice_key)
+        .expect("alice dev");
+    cfg.upsert_recipient("prod", "alice", &alice_key)
+        .expect("alice prod");
+    cfg.upsert_recipient("prod", "bob", &bob_key)
+        .expect("bob prod");
+    cfg.save_to_dir(repo.path()).expect("save config");
+
+    // 1. Removing from a nonexistent env exits 1 without touching `.envlock.toml`.
+    let before = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read before");
+    envlock_in(repo.path())
+        .args(["remove", "alice", "--env", "staging"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("staging"));
+    let after = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read after");
+    assert_eq!(before, after);
+
+    // 2. Removing `alice` from `prod` prints confirmation on stdout AND warns with
+    // `envlock lock --env prod` + rotation on stderr, while keeping `alice` in `dev`.
+    envlock_in(repo.path())
+        .args(["remove", "alice", "--env", "prod"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Removed recipient `alice` from environment `prod`",
+        ))
+        .stderr(
+            predicate::str::contains("envlock lock --env prod")
+                .and(predicate::str::is_match("(?i)rotate").expect("regex"))
+                .and(predicate::str::contains("Git history")),
+        );
+
+    let after_prod_rm = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert!(after_prod_rm.env["dev"]
+        .recipients
+        .contains(&"alice".to_string()));
+    assert!(!after_prod_rm.env["prod"]
+        .recipients
+        .contains(&"alice".to_string()));
+    assert_eq!(after_prod_rm.recipients.get("alice"), Some(&alice_key));
+}
+
+#[cfg(unix)]
+#[test]
+fn boundary_symlinked_config_and_broken_pub_fail_without_corruption() {
+    use std::os::unix::fs::symlink;
+
+    // 1. Symlinked `.envlock.toml` must fail cleanly on `add` and `remove` without corrupting target.
+    let repo = TempDir::new().expect("repo");
+    let target_cfg = repo.path().join("real_config.toml");
+    let mut cfg = EnvlockConfig::default();
+    let alice_key = generate_ephemeral_age_pub();
+    let bob_key = generate_ephemeral_age_pub();
+    cfg.upsert_recipient("dev", "alice", &alice_key)
+        .expect("upsert");
+    let serialized = cfg.to_toml_string().expect("serialize");
+    fs::write(&target_cfg, &serialized).expect("write target config");
+    symlink(&target_cfg, EnvlockConfig::path_in(repo.path())).expect("symlink .envlock.toml");
+
+    envlock_in(repo.path())
+        .args(["add", &bob_key, "--name", "bob", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+    assert_eq!(
+        fs::read_to_string(&target_cfg).expect("read target after add"),
+        serialized
+    );
+
+    envlock_in(repo.path())
+        .args(["remove", "alice"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+    assert_eq!(
+        fs::read_to_string(&target_cfg).expect("read target after remove"),
+        serialized
+    );
+
+    // 2. Broken symlinked `.pub` file fails cleanly without touching a regular `.envlock.toml`.
+    let clean_repo = TempDir::new().expect("clean_repo");
+    let before_clean = init_empty_config(clean_repo.path());
+    symlink(
+        clean_repo.path().join("does_not_exist.pub"),
+        clean_repo.path().join("broken.pub"),
+    )
+    .expect("symlink broken.pub");
+
+    envlock_in(clean_repo.path())
+        .args(["add", "broken.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("failed to read public key file"));
+    assert_eq!(
+        fs::read_to_string(EnvlockConfig::path_in(clean_repo.path())).expect("read clean config"),
+        before_clean
+    );
+}
