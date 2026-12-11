@@ -1,0 +1,25 @@
+flowchart TD
+    Resume["1. Start Fresh Feature Session with Recommended Model Tier & Read knowledge/OVERVIEW.md"] --> DepCheck{"2. Upstream Depends-On IDs COMPLETED on main?"}
+    DepCheck -->|"No"| BlockState["Mark Task BLOCKED & Complete Upstream Dependency First"]
+    DepCheck -->|"Yes"| CheckoutBranch["3. Checkout Feature Branch from main: git checkout -b feat/FEAT-XX-<slug>"]
+
+    CheckoutBranch --> MarkInProgress["4. Set Feature & Task Status = IN_PROGRESS in Task File, Feature File & OVERVIEW.md"]
+    MarkInProgress --> ImplementTask["5. Implement Task Code & Unit Tests (Follow RULES.md & Security Invariants)"]
+    ImplementTask --> SaveCheckpoint["6. Save Progress Checkpoint in TASK-XX-YY File & OVERVIEW.md"]
+
+    SaveCheckpoint --> MoreTasks{"7. More Implementation Tasks in FEAT-XX?"}
+    MoreTasks -->|"Yes"| MarkInProgress
+    MoreTasks -->|"No (Set Feature = TESTING / Undone)"| RunTestGate["8. Run All Feature TC-XX-* Cases (05-TEST-PLAN.md), cargo fmt --check, clippy -D warnings, cargo test"]
+
+    RunTestGate --> GatePass{"9. 100% of Tests & Lints Pass?"}
+    GatePass -->|"No (Keep Feature Undone)"| FixIssues["Autonomous Self-Healing Loop: Agent Diagnoses & Fixes Bug Automatically"]
+    FixIssues --> RunTestGate
+
+    GatePass -->|"Yes"| DocSync["10. Mark TC-XX-* PASSED in 05-TEST-PLAN.md & Sync README.md, BRD, PRD, Arch, Design, Feature, Task, OVERVIEW.md"]
+    DocSync --> PushBranch["11. Commit & Push Branch: git push -u origin feat/FEAT-XX-<slug>"]
+    PushBranch --> OpenPR["12. Create Pull Request to main (Reference FEAT-XX, TASK-XX-YY & TC-XX-* IDs)"]
+    OpenPR --> GitHubCI["13. GitHub Actions Multi-OS CI (Linux, macOS, Windows)"]
+
+    GitHubCI --> CIPass{"14. CI Green Across All OSes?"}
+    CIPass -->|"No (Keep Feature Undone)"| FixIssues
+    CIPass -->|"Yes"| MergeMain["15. Mark FEAT-XX COMPLETED, Merge PR into main & Advance OVERVIEW.md Resume Pointer"]

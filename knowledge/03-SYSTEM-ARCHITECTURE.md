@@ -1,0 +1,124 @@
+# System & Security Architecture — `envlock` (v0.1 MVP)
+
+> **Document ID:** `DOC-ARCH-03`
+> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Status:** `APPROVED`
+> **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [02-PRD.md](./02-PRD.md) | [04-DESIGN.md](./04-DESIGN.md) | [RULES.md](./RULES.md) | [WORKFLOWS.md](./workflows/WORKFLOWS.md)
+
+---
+
+## 1. Architectural Principles
+
+1. **Single Static Cross-Platform Binary:** Pure-Rust compilation across Linux, macOS, and Windows (`x86_64` and `aarch64`) with zero external C/OpenSSL dependencies (`rustls-tls`) and zero shelling out to `ssh`, `age`, or `git` for cryptography.
+2. **Offline-First & Zero-Cloud:** All encryption (`lock`), decryption (`unlock`), drift checking (`check`), initialization (`init`), and revocation (`remove`) operate strictly on local files. Outbound network I/O is isolated to a single module (`src/github.rs`) invoked exclusively during `envlock add @username`.
+3. **Audited Cryptography Only:** Delegate all asymmetric and payload encryption to the audited `age` v1 crate (`features = ["ssh", "armor"]`).
+4. **Deterministic & Git-Friendly Artifacts:** Normalize generated repository artifacts (`.envlock.toml`, `.env.enc`, `.env.example`, `.git/hooks/pre-commit`) to deterministic ordering and LF (`\n`) line endings so mixed-OS teams never experience spurious diffs.
+
+---
+
+## 2. Technology Stack & Crate Matrix
+
+| Layer | Crate | Features / Configuration | Architectural Rationale |
+| :--- | :--- | :--- | :--- |
+| **Language / Toolchain** | Rust | Edition 2021 (or 2024), MSRV `1.80+` | Memory safety, zero-cost abstractions, single static binary distribution. |
+| **CLI Interface** | `clap` | `features = ["derive", "env"]` | Type-safe subcommand parsing, help generation, and `ENVLOCK_IDENTITY` env support. |
+| **Cryptography** | `age` | `features = ["ssh", "armor"]` | Audited `age` v1 format, native `ssh-ed25519` / `ssh-rsa` / `age1` recipient & identity support, ASCII armor. |
+| **Config Serialization** | `serde`, `toml` | `serde` `features = ["derive"]` | Type-safe parsing and deterministic serialization of `.envlock.toml`. |
+| **HTTP Client** | `reqwest` | `default-features = false, features = ["blocking", "rustls-tls"]` | Pure-Rust TLS for `GET https://github.com/<user>.keys`; eliminates OpenSSL cross-compile failures on Windows/Linux. |
+| **Diff & Terminal Styling** | `similar`, `owo-colors` | Standard | Crisp colored drift reporting and security warnings across Linux, macOS, Windows Terminal, and PowerShell. |
+| **Error Handling** | `thiserror`, `anyhow` | Standard | Structured typed errors in domain modules (`thiserror`); ergonomic user-facing context chains in CLI handlers (`anyhow`). |
+| **OS Paths** | `dirs` | Standard | Cross-platform resolution of `<HOME>` and `<CONFIG_DIR>` without hardcoded `~` or `/`. |
+| **Passphrase Input** | `rpassword` | Standard | Secure no-echo terminal passphrase prompt for encrypted SSH private keys. |
+| **Key Fingerprinting** | `sha2`, `base64` | Standard | Computing OpenSSH-compatible `SHA256:<base64>` public key fingerprints during TOFU verification. |
+| **Integration Testing** | `tempfile`, `assert_cmd`, `predicates` | `[dev-dependencies]` | Isolated filesystem sandboxes and black-box binary execution tests. |
+
+---
+
+## 3. Repository & Module Architecture
+
+```text
+envlock/
+├── .github/
+│   ├── pull_request_template.md
+│   └── workflows/
+│       └── ci.yml               # Multi-OS (Linux, macOS, Windows) fmt, clippy, test & security gate
+├── knowledge/                   # Living specification, architecture, workflows, features, tasks & rules
+├── AGENTS.md                    # Root AI agent & contributor rules and release workflow
+├── Cargo.toml                   # Package manifest (v0.1.0, MIT OR Apache-2.0)
+├── README.md                    # Product pitch, demo, install, usage & security model
+├── CHANGELOG.md                 # Keep a Changelog release history
+├── SECURITY.md                  # Private vulnerability disclosure policy
+├── CONTRIBUTING.md              # Local dev setup & PR checklist
+├── LICENSE-MIT                  # MIT license text
+├── LICENSE-APACHE               # Apache-2.0 license text
+├── .gitignore
+├── src/
+│   ├── main.rs                  # Entry point, command dispatch, top-level error formatting & exit codes
+│   ├── lib.rs                   # Library root re-exporting domain modules for unit & integration testing
+│   ├── cli.rs                   # clap derive structs for global flags & 6 subcommands
+│   ├── commands/                # Thin command orchestration handlers (or grouped cleanly in commands.rs)
+│   ├── config.rs                # .envlock.toml schema, load/save, env path & recipient resolution
+│   ├── crypto.rs                # age encrypt/decrypt, strict key validation, fingerprints, 0600 writer
+│   ├── env_parser.rs            # Lossless LF/CRLF .env parser, key extractor & .env.example stripper
+│   ├── github.rs                # Fetch & filter https://github.com/<user>.keys (ONLY network module)
+│   ├── git.rs                   # .gitignore pattern guard & LF-normalized pre-commit hook installer
+│   └── diff.rs                  # Key-set drift calculation & colored terminal diff renderer
+└── tests/
+    └── cli_integration.rs       # End-to-end black-box CLI lifecycle tests with ephemeral keys
+```
+
+> **Note on `src/lib.rs`:** Exporting the core domain modules (`cli`, `config`, `crypto`, `env_parser`, `github`, `git`, `diff`) via `src/lib.rs` while keeping `src/main.rs` as a thin binary wrapper keeps the exact module layout from the BRD while allowing integration tests and benchmarks to test internal invariants cleanly alongside `assert_cmd` binary tests.
+
+### 3.1 Module Dependency Rules (Layered DAG)
+
+* **Presentation & Orchestration Layer (`main.rs`, `cli.rs`):** Depends on domain modules; owns terminal prompts, `stdout`/`stderr` rendering, and process exit codes (`0` / `1`).
+* **Domain Modules (`config.rs`, `crypto.rs`, `env_parser.rs`, `github.rs`, `git.rs`, `diff.rs`):**
+  * `config.rs` -> independent schema & path resolution (uses `crypto::validate_recipient` when validating recipient strings).
+  * `env_parser.rs` -> pure string/bytes parser (zero I/O or network dependencies).
+  * `crypto.rs` -> pure cryptographic & secure file-permission routines (zero network dependencies).
+  * `github.rs` -> depends on `reqwest` and `crypto.rs` (for key validation & SHA-256 fingerprint computation).
+  * `git.rs` -> filesystem helper for `.gitignore` and `.git/hooks/pre-commit` (zero network or crypto dependencies).
+  * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.
+
+---
+
+## 4. Security Architecture & Threat Model
+
+Every feature and PR **must** preserve all eight security invariants:
+
+### 4.1 Threat Model Summary
+
+| Threat | Attack Vector | Architectural Defense |
+| :--- | :--- | :--- |
+| **Plaintext Secret Commit** | Developer runs `git add .` including `.env` | `envlock init` enforces `.gitignore` patterns + optional LF `pre-commit` hook blocking staged `.env` / `.env.*` (`FEAT-05`). |
+| **Arbitrary Code Execution via `age` Plugins** | Malicious `.envlock.toml` contains `age1plugin...` recipient | **Invariant #2:** `crypto.rs` explicitly allowlists only `age1...` (Bech32 x25519), `ssh-ed25519`, and `ssh-rsa`. Plugin strings are rejected before `age` dispatch (`FEAT-04`). |
+| **Remote Key Swap / GitHub Compromise** | Attacker adds rogue key to teammate's GitHub profile prior to `lock` | **Invariant #3 (TOFU):** Keys are fetched *only* during `envlock add`, verified by SHA-256 fingerprint, and pinned verbatim in `.envlock.toml`. `envlock lock` never touches the network (`FEAT-06`, `FEAT-07`). |
+| **Multi-User Local Read Exposure** | Shared Unix workstation or container reads unlocked `.env` | **Invariant #5:** `envlock unlock` creates/sets `.env` permissions to `0o600` (`rw-------`) via `#[cfg(unix)]` (`FEAT-04`, `FEAT-07`). |
+| **Secret Leakage in Logs / Crash Output** | Parser error or debug print echoes malformed line containing API key | **Invariant #8:** Errors report line numbers and key names only—never raw line values or decrypted buffers. Custom/omitted `Debug` on secret-bearing buffers (`FEAT-03`, `FEAT-04`). |
+| **Command Injection / Binary Hijacking** | Malicious `$PATH` intercepts `ssh` or `age` subprocess | **Invariant #4:** Zero `std::process::Command` calls for crypto or Git operations; 100% in-process Rust crates (`FEAT-04`, `FEAT-05`). |
+| **Stale Access After Teammate Offboarding** | Removed user decrypts historical Git commits | `envlock remove` emits mandatory high-visibility warning requiring immediate re-`lock` and credential rotation (`FEAT-06`). |
+
+### 4.2 Mandatory Security Invariants Checklist
+
+1. **INV-SEC-01 (Zero Custom Crypto):** Exclusively use `age` crate (`ssh`, `armor`).
+2. **INV-SEC-02 (Strict Recipient Validation):** Accept only `age1...` (standard x25519, *not* `age1plugin...`), `ssh-ed25519`, and `ssh-rsa`. Reject `ecdsa-*`, `sk-*`, and unknown prefixes.
+3. **INV-SEC-03 (TOFU Key Pinning):** Outbound network allowed *only* in `envlock add @username`. `lock`, `unlock`, `check`, `init`, and `remove` are 100% offline.
+4. **INV-SEC-04 (No Shelling Out):** Never call external `ssh`, `age`, or `git` executables via `std::process::Command`.
+5. **INV-SEC-05 (Restrictive File Permissions):** Set `0o600` on unlocked `.env` files on Unix (`#[cfg(unix)]`); compile cleanly on Windows without Unix imports.
+6. **INV-SEC-06 (Plaintext Leak Prevention):** Enforce `.gitignore` rules on `init` and provide LF-normalized `pre-commit` hook (`0o755` on Unix).
+7. **INV-SEC-07 (Zero Telemetry):** Zero analytics, crash reporting, or background network calls anywhere in the binary.
+8. **INV-SEC-08 (Memory & Error Hygiene):** Never log, display, or include plaintext secret values in errors, warnings, diffs, or panic messages.
+
+---
+
+## 5. Cross-Platform Compatibility Matrix
+
+| Concern | Linux (`x86_64`, `aarch64`) | macOS (`x86_64`, `aarch64`) | Windows (`x86_64-pc-windows-msvc`) |
+| :--- | :--- | :--- | :--- |
+| **Home Directory** | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`%USERPROFILE%`) |
+| **Fallback `age` Key Path** | `~/.config/envlock/key.txt` | `~/Library/Application Support/envlock/key.txt` | `%APPDATA%\envlock\key.txt` |
+| **TLS Stack** | `rustls-tls` (no `libssl-dev`) | `rustls-tls` | `rustls-tls` (no OpenSSL/vcpkg) |
+| **Unlocked `.env` Permissions** | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | User profile directory ACLs (no Unix syscall) |
+| **Pre-Commit Hook Mode & EOL** | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) (executed cleanly by Git for Windows `sh`) |
+| **Input `.env` Line Endings** | LF or CRLF accepted | LF or CRLF accepted | CRLF or LF accepted |
+| **Output `.env.enc` / `.env.example`** | Strictly LF (`\n`) | Strictly LF (`\n`) | Strictly LF (`\n`) |

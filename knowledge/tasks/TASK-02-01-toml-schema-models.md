@@ -1,0 +1,33 @@
+# `TASK-02-01` — Define `.envlock.toml` Serde Models & Deterministic `BTreeMap` Layout
+
+| Field | Value |
+| :--- | :--- |
+| **Task ID** | `TASK-02-01` |
+| **Parent Feature ID** | [FEAT-02](../features/FEAT-02-config-schema-management.md) |
+| **Git Branch** | `feat/FEAT-02-config-schema` |
+| **Status** | `NOT_STARTED` |
+| **Depends On (Features)** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
+| **Depends On (Tasks)** | [TASK-01-04](./TASK-01-04-test-docsync-pr.md) |
+| **Blocks** | [TASK-02-02](./TASK-02-02-config-io-env-resolution.md), [TASK-02-03](./TASK-02-03-recipient-pin-remove-ops.md) |
+| **Related Docs** | [OVERVIEW.md](../OVERVIEW.md) \| [01-BRD.md §3.2](../01-BRD.md) \| [04-DESIGN.md §2](../04-DESIGN.md) \| [RULES.md](../RULES.md) |
+
+## 1. Objective
+
+Define `EnvlockConfig` and `EnvProfile` serde models in `src/config.rs` using `BTreeMap` so `.envlock.toml` deserializes the BRD §3.2 schema and always serializes keys in deterministic order.
+
+## 2. Implementation Checklist
+
+- [ ] Create branch `feat/FEAT-02-config-schema` from `main` (after `FEAT-01` PR is merged).
+- [ ] Define `CURRENT_SCHEMA_VERSION = 1`, `CONFIG_FILE_NAME = ".envlock.toml"`, `EnvlockConfig`, and `EnvProfile`.
+- [ ] Implement default `EnvProfile::for_env(env_name: &str)` mapping `dev` -> `.env`/`.env.enc`/`.env.example` and `<name>` -> `.env.<name>`/`.env.<name>.enc`.
+
+## 3. Verification Criteria
+
+- [ ] Unit test confirms deserializing and re-serializing the BRD §3.2 TOML produces valid, deterministic TOML.
+
+## 4. Saved Progress & Session Handoff Log
+
+* **Status:** `NOT_STARTED`
+* **Completed Items:** None yet.
+* **Next Exact Resume Step:** Wait for `FEAT-01` (`TASK-01-04`) merge, branch `feat/FEAT-02-config-schema`, and implement `EnvlockConfig` models.
+* **Last Updated:** `2026-12-11`

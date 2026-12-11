@@ -1,0 +1,300 @@
+# Detailed Engineering Design — `envlock` (v0.1 MVP)
+
+> **Document ID:** `DOC-DESIGN-04`
+> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Status:** `APPROVED`
+> **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [RULES.md](./RULES.md)
+
+---
+
+## 1. CLI Data Structures (`src/cli.rs` — `FEAT-01`)
+
+```rust
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "envlock",
+    version,
+    about = "Commit encrypted .env secrets to Git using your team's GitHub SSH keys — zero cloud, zero config."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Initialize envlock in the current repository
+    Init {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Install a Git pre-commit hook blocking plaintext .env commits
+        #[arg(long)]
+        hook: bool,
+        /// Optional alias for the initial recipient
+        #[arg(long)]
+        name: Option<String>,
+        /// Optional public key target (@username, .pub path, or key string)
+        #[arg(long)]
+        key: Option<String>,
+        /// Skip interactive confirmation prompts
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Add a recipient's public key (@github_user, .pub path, or raw key)
+    Add {
+        /// @username, path to .pub file, or public key string
+        target: String,
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Custom alias for this recipient in .envlock.toml
+        #[arg(long)]
+        name: Option<String>,
+        /// Skip interactive fingerprint confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Remove a recipient's access from an environment (or all environments)
+    Remove {
+        /// Recipient alias in .envlock.toml
+        alias: String,
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Remove recipient across all environments and global [recipients]
+        #[arg(long)]
+        all: bool,
+    },
+    /// Encrypt local .env into .env.enc and sync .env.example
+    Lock {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+    },
+    /// Decrypt .env.enc into local .env
+    Unlock {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Explicit path to SSH or age private key
+        #[arg(short, long)]
+        identity: Option<PathBuf>,
+        /// Overwrite existing .env without prompting even if modified
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Detect missing or extra keys between .env and .env.example
+    Check {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Run in non-interactive CI mode
+        #[arg(long)]
+        ci: bool,
+    },
+}
+```
+
+---
+
+## 2. Configuration Schema & Resolution (`src/config.rs` — `FEAT-02`)
+
+### 2.1 `.envlock.toml` Data Model
+
+Using `BTreeMap` ensures **deterministic key ordering** on every save so Git diffs of `.envlock.toml` never shuffle lines across platforms.
+
+```rust
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub const CONFIG_FILE_NAME: &str = ".envlock.toml";
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvlockConfig {
+    pub version: u32,
+    #[serde(default)]
+    pub recipients: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, EnvProfile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvProfile {
+    pub file: PathBuf,
+    pub encrypted: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<PathBuf>,
+    pub recipients: Vec<String>,
+}
+```
+
+### 2.2 Default Environment Profile Rules
+
+* For `env == "dev"`:
+  * `file = ".env"`
+  * `encrypted = ".env.enc"`
+  * `example = Some(".env.example")`
+* For any named `env == "<name>"` (e.g., `"prod"`):
+  * `file = ".env.<name>"` (e.g., `.env.prod`)
+  * `encrypted = ".env.<name>.enc"` (e.g., `.env.prod.enc`)
+  * `example = None` by default in `.envlock.toml` (matching BRD Section 3.2 `[env.prod]`), while `envlock check --env <name>` resolves `profile.example.unwrap_or(".env.example")` unless `.env.<name>.example` exists on disk.
+* Serialization always normalizes output to LF (`\n`) before writing to `.envlock.toml`.
+
+### 2.3 `ConfigError` (`thiserror`)
+
+* `NotFound(PathBuf)` — instructs user to run `envlock init`.
+* `UnsupportedVersion { found: u32, expected: u32 }`
+* `EnvironmentNotFound(String)`
+* `UnknownRecipientAlias { env: String, alias: String }`
+* `NoRecipientsConfigured(String)`
+* `ParseError(#[from] toml::de::Error)` / `SerializeError(#[from] toml::ser::Error)` / `Io(#[from] std::io::Error)`
+
+---
+
+## 3. Lossless `.env` Parser & `.env.example` Generator (`src/env_parser.rs` — `FEAT-03`)
+
+### 3.1 Parsing Requirements & State Machine
+
+A standard `dotenv` loader discards comments, blank lines, and ordering. `envlock` implements a **lossless tokenizing parser** that preserves exact structural fidelity while extracting ordered keys and stripping secret values safely:
+
+1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys.
+2. **AST / Entry Representation:**
+   ```rust
+   #[derive(Debug, Clone, PartialEq, Eq)]
+   pub enum EnvItem {
+       BlankLine,
+       Comment(String), // Full original comment line (without line terminator)
+       Entry {
+           leading_ws: String,
+           has_export: bool,     // Preserves `export KEY=...` -> `export KEY=`
+           key: String,          // Validated identifier `[A-Za-z_][A-Za-z0-9_]*` (or trimmed key)
+           inline_comment: Option<String>, // Optional `# comment` after quoted/unquoted value
+       },
+   }
+   ```
+   > **Security Hygiene (`INV-SEC-08`):** Notice `EnvItem::Entry` does **not** even need to retain the plaintext value string in memory for `.env.example` generation or `envlock check`! Raw bytes of `.env` are passed directly to `crypto::encrypt_bytes` during `lock`, so the AST never holds or prints secret values in `Debug` or `EnvParseError`.
+3. **Value & Multiline Lexing Rules:**
+   * **Blank / Whitespace-only lines** -> `EnvItem::BlankLine`.
+   * **Comment lines** (first non-whitespace char is `#`) -> `EnvItem::Comment`.
+   * **Assignment lines:**
+     * Optional `export ` prefix (followed by whitespace) is detected and recorded via `has_export = true`.
+     * Split on the **first** `=` character (`KEY=postgres://a:b@c/d?x=1` -> key is `KEY`, everything after first `=` is value).
+     * **Double-quoted value (`"..."`):** Scans until unescaped closing `"` (handling `\"` and `\\` escapes), allowing spans across multiple physical lines! Any trailing `# comment` on the closing line is preserved as `inline_comment` (or stripped cleanly if part of value).
+     * **Single-quoted value (`'...'`):** Scans literally until closing `'`, including across multiple lines.
+     * **Unquoted value:** Consumes single line; detects inline `# comment` preceded by whitespace (e.g., `PORT=8080 # HTTP port` -> `PORT= # HTTP port` or `PORT=` per deterministic rule: preserve trailing inline comments when preceded by whitespace).
+4. **`.env.example` Renderer:**
+   * Emits each `EnvItem` joined strictly by `\n` (LF), preserving trailing newline if present in input:
+     * `BlankLine` -> `""`
+     * `Comment(c)` -> `"{c}"`
+     * `Entry` -> `"{leading_ws}{export_prefix}{key}={optional_inline_comment}"`
+5. **Ordered Key Extraction (`extract_keys`):**
+   * Returns ordered deduplicated keys (preserving first/last occurrence cleanly via `IndexSet`-style `Vec<String>` + `HashSet`) for `diff.rs`.
+
+---
+
+## 4. Cryptography & Key Validation Engine (`src/crypto.rs` — `FEAT-04`)
+
+### 4.1 Strict Recipient Validation (`INV-SEC-02`)
+
+```rust
+pub enum ValidatedRecipient {
+    Age(age::x25519::Recipient),
+    Ssh(age::ssh::Recipient),
+}
+```
+
+Validation logic on trimmed key line:
+1. Reject empty lines or comment lines.
+2. Explicitly **reject** any string starting with `age1plugin` or containing `plugin` recipient prefixes (`CryptoError::UnsupportedKeyType("age plugins are disabled for security")`).
+3. Explicitly **reject** `ecdsa-*` and `sk-*` (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-*`) with `CryptoError::UnsupportedSshKeyType(prefix)` so `github.rs` and `add` can display clear user notices.
+4. If prefix is `age1`: parse strictly via `key.parse::<age::x25519::Recipient>()`.
+5. If prefix is `ssh-ed25519 ` or `ssh-rsa `: parse strictly via `key.parse::<age::ssh::Recipient>()` (handling `age::ssh::ParseRecipientKeyError`).
+6. Any other format -> reject with `CryptoError::InvalidRecipientFormat`.
+
+### 4.2 SHA-256 Key Fingerprinting
+
+* **For SSH keys (`ssh-ed25519 <base64> [comment]`, `ssh-rsa <base64> [comment]`):**
+  * Decode the second whitespace-delimited token (standard OpenSSH wire-format base64 blob).
+  * Compute `SHA-256` digest over the raw decoded bytes.
+  * Encode digest as standard Base64 without `=` padding, prefixed with `SHA256:` (matches `ssh-keygen -lf key.pub` output bit-for-bit so users can cross-check against GitHub Settings -> SSH Keys!).
+* **For native `age1...` public keys:**
+  * Compute `SHA-256` over the canonical lowercase trimmed `age1...` public key bytes, encoded as unpadded Base64 (`SHA256:<b64>`).
+
+### 4.3 Multi-Recipient ASCII-Armored Encryption
+
+* Accepts `plaintext: &[u8]` and `&[ValidatedRecipient]`.
+* Fails if recipient slice is empty (`CryptoError::NoRecipients`).
+* Converts recipients into `Box<dyn age::Recipient + Send>`.
+* Uses `age::Encryptor::with_recipients(...)` wrapped in `age::armor::ArmoredWriter::wrap_output(..., age::armor::Format::AsciiArmor)`.
+* Normalizes armor output line endings (`\r\n` -> `\n`) so `.env.enc` is always LF-clean on Windows, macOS, and Linux.
+
+### 4.4 5-Step Private Identity Discovery & Decryption
+
+Identity candidate search order:
+1. Explicit CLI `--identity <PATH>` (if supplied, **do not silently fall back** if this file is missing/unreadable—fail explicitly!).
+2. `ENVLOCK_IDENTITY` environment variable:
+   * If value points to an existing file path -> read identity from that path.
+   * (Support inline `AGE-SECRET-KEY-1...` string if passed directly in CI env vars, or file path—supporting both file path and inline `AGE-SECRET-KEY-1...` makes CI pipelines effortless while strictly obeying the hierarchy!)
+3. `dirs::home_dir()?.join(".ssh").join("id_ed25519")`
+4. `dirs::home_dir()?.join(".ssh").join("id_rsa")`
+5. `dirs::config_dir()?.join("envlock").join("key.txt")`
+
+Parsing & Passphrase Handling:
+* Native `age` identity files (`AGE-SECRET-KEY-1...`): parsed via `age::IdentityFile::from_buffer(...)`.
+* SSH private keys (`-----BEGIN OPENSSH PRIVATE KEY-----` / PEM): parsed via `age::ssh::Identity::from_buffer(...)`.
+  * If `Identity::Encrypted(_)` is returned, prompt once (or up to 3 attempts) using `rpassword::prompt_password(...)` without terminal echo.
+
+### 4.5 Restrictive Plaintext File Writer (`INV-SEC-05`)
+
+* On `#[cfg(unix)]`:
+  * Open/create file using `std::fs::OpenOptions` with `.mode(0o600)` AND explicitly call `fs::set_permissions(path, Permissions::from_mode(0o600))` (so pre-existing files with looser `0o644` permissions are tightened to `0o600` on overwrite!).
+* On `#[cfg(not(unix))]` (Windows):
+  * Standard `std::fs::write` within user directory without Unix-specific imports.
+
+---
+
+## 5. GitHub Key Fetcher (`src/github.rs` — `FEAT-06`)
+
+* **Endpoint:** `https://github.com/{username}.keys` (validate `username` matches GitHub handle regex `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$` to prevent URL path traversal or SSRF!).
+* **HTTP Client:** `reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).user_agent("envlock/0.1").build()`.
+* **Response Classification:**
+  * `404 Not Found` -> actionable error: `GitHub user '@{username}' not found`.
+  * `200 OK` -> split lines:
+    * Compatible (`ssh-ed25519`, `ssh-rsa`) -> `FetchedKey { key_type, raw_key, fingerprint }`.
+    * Skipped (`ecdsa-*`, `sk-*`, etc.) -> recorded in `skipped_notices: Vec<String>` so CLI informs user cleanly.
+  * If `0` compatible keys remain -> clear error explaining which key types were found (if any) and how to add an `ed25519`/`rsa` or `age1` key.
+
+---
+
+## 6. Git Guardrails (`src/git.rs` — `FEAT-05`)
+
+1. **`.gitignore` Guard:**
+   * Required lines: `.env`, `.env.*`, `!.env.example`, `!.env.*.example`, `!.env.enc`, `!.env.*.enc`.
+   * Parses existing `.gitignore` lines (trimmed); appends only missing entries under a `# envlock — protect plaintext secrets` comment block using LF (`\n`).
+2. **Pre-Commit Hook (`--hook`):**
+   * Target path: `.git/hooks/pre-commit`.
+   * POSIX `#!/bin/sh` script written strictly with `\n` bytes (no `\r\n` ever!).
+   * Logic checks `git diff --cached --name-only --diff-filter=ACM`; for each basename matching `.env` or `.env.*` that does **not** end with `.enc` or `.example`, prints a clear red error message and exits `1`.
+   * If an existing non-`envlock` `.git/hooks/pre-commit` exists, either appends safely or warns rather than silently destroying custom user hooks.
+
+---
+
+## 7. Drift Checker (`src/diff.rs` — `FEAT-08`)
+
+* Inputs: `example_content: &str`, `env_content: &str`.
+* Calls `env_parser::extract_keys(example_content)` -> `expected_keys` and `env_parser::extract_keys(env_content)` -> `actual_keys`.
+* Computes:
+  * `missing_keys`: keys in `expected_keys` not in `actual_keys` (preserves `.env.example` order).
+  * `extra_keys`: keys in `actual_keys` not in `expected_keys` (preserves `.env` order).
+* `DriftReport { missing_keys, extra_keys }`:
+  * `is_clean() -> bool`: `missing_keys.is_empty() && extra_keys.is_empty()`.
+  * Terminal output uses `owo-colors` (respecting `NO_COLOR` / `--ci` formatting cleanly):
+    * Red `- MISSING_KEY (present in .env.example, missing in .env)`
+    * Yellow `+ EXTRA_KEY (present in .env, missing in .env.example)`
+    * Green summary when in sync.

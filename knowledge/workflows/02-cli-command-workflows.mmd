@@ -1,0 +1,62 @@
+flowchart TD
+    Start["Developer runs envlock <subcommand> [-e <env>]"] --> Dispatch{"Select Subcommand"}
+
+    %% INIT FLOW
+    Dispatch -->|"init [--hook]"| InitCheck{"Does .envlock.toml exist?"}
+    InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
+    InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config & Check Guardrails"]
+    DetectKey --> ValidateInitKey["Validate Public Key & Pin in [recipients] + [env.dev]"]
+    ValidateInitKey --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
+    InitIdem --> UpdateIgnore
+    UpdateIgnore --> HookFlag{"--hook passed?"}
+    HookFlag -->|"Yes"| InstallHook["Write LF .git/hooks/pre-commit (0755 on Unix)"]
+    HookFlag -->|"No"| InitDone["Exit 0: Initialized"]
+    InstallHook --> InitDone
+
+    %% ADD FLOW
+    Dispatch -->|"add <target>"| TargetKind{"Classify <target>"}
+    TargetKind -->|"@username"| FetchGH["GET https://github.com/<user>.keys (rustls)"]
+    TargetKind -->|".pub path"| ReadPub["Read Public Key File from Disk"]
+    TargetKind -->|"Raw key string"| ParseRaw["Parse Inline ssh-ed25519 / ssh-rsa / age1 Key"]
+    FetchGH --> FilterKeys["Filter ssh-ed25519 & ssh-rsa (Warn on ecdsa-* / sk-*)"]
+    ReadPub --> ValidateAdd["Strict Allowlist Check (Reject age plugins)"]
+    ParseRaw --> ValidateAdd
+    FilterKeys --> ValidateAdd
+    ValidateAdd --> ShowFP["Display Key & SHA256 Fingerprint"]
+    ShowFP --> ConfirmAdd{"--yes or User Confirms [y/N]?"}
+    ConfirmAdd -->|"No"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
+    ConfirmAdd -->|"Yes"| PinKey["Pin Key in .envlock.toml & Add Alias to [env.<env>]"]
+    PinKey --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
+
+    %% REMOVE FLOW
+    Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
+    RemoveAlias --> SaveRemove["Save Deterministic .envlock.toml"]
+    SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
+
+    %% LOCK FLOW
+    Dispatch -->|"lock"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
+    LoadLockCfg --> CheckRecip{"Recipients > 0?"}
+    CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
+    CheckRecip -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]
+    EncryptAge --> SyncExample["Losslessly Strip Values -> LF .env.example (Preserve Comments & Order)"]
+    SyncExample --> LockDone["Exit 0: Locked & Synced"]
+
+    %% UNLOCK FLOW
+    Dispatch -->|"unlock"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    FindIdentity --> PromptPass{"Encrypted SSH Key?"}
+    PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
+    PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]
+    RPassword --> DecryptMem
+    DecryptMem --> DiffExisting{"Does .env exist & differ?"}
+    DiffExisting -->|"Yes & no --force"| ConfirmOverwrite["Warn & Prompt Overwrite Confirmation"]
+    DiffExisting -->|"No or --force"| Write600["Write .env & Apply 0600 Permissions on Unix"]
+    ConfirmOverwrite -->|"Confirmed"| Write600
+    ConfirmOverwrite -->|"Declined"| UnlockAbort["Exit 1: Aborted Overwrite"]
+    Write600 --> UnlockDone["Exit 0: Unlocked Safely"]
+
+    %% CHECK FLOW
+    Dispatch -->|"check [--ci]"| ParseBoth["Extract Keys from .env.example & .env (LF/CRLF Agnostic)"]
+    ParseBoth --> CompareKeys{"Missing or Extra Keys?"}
+    CompareKeys -->|"Clean Match"| CheckPass["Exit 0: In Sync"]
+    CompareKeys -->|"Drift Detected"| RenderDiff["Print Red Missing (-) & Yellow Extra (+) Keys (No Secret Values)"]
+    RenderDiff --> CheckFail["Exit 1: Drift Detected (Fails CI)"]

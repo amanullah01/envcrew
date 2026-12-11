@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    actor Lead as "Tech Lead"
+    actor Dev as "Teammate"
+    participant CLI as "envlock CLI"
+    participant GH as "github.com/<user>.keys"
+    participant Toml as ".envlock.toml"
+    participant Crypto as "src/crypto.rs (age)"
+    participant FS as "Local Disk (.env / .env.enc / .env.example)"
+
+    Note over Lead,Toml: Phase A — Trust-On-First-Use (TOFU) Key Pinning (ONLY Network Operation)
+    Lead->>CLI: envlock add @teammate
+    CLI->>GH: HTTPS GET /teammate.keys (rustls-tls)
+    GH-->>CLI: Raw SSH Public Keys
+    CLI->>Crypto: Filter ssh-ed25519 / ssh-rsa (Reject plugins, skip ecdsa/sk)
+    Crypto-->>CLI: Validated Key + SHA256 Fingerprint
+    CLI->>Lead: Show SHA256 Fingerprint & Prompt [y/N]
+    Lead->>CLI: Confirm 'y'
+    CLI->>Toml: Pin Exact Public Key String under [recipients] & [env.dev]
+
+    Note over Lead,FS: Phase B — 100% Offline Multi-Recipient Encryption & Example Sync
+    Lead->>CLI: envlock lock
+    CLI->>Toml: Load Pinned Recipient Strings (Zero Network Calls)
+    CLI->>FS: Read Plaintext .env (LF or CRLF)
+    CLI->>Crypto: Encrypt with age v1 + ASCII Armor (LF Normalized)
+    Crypto-->>FS: Write .env.enc
+    CLI->>FS: Write Lossless Value-Stripped .env.example (LF Normalized)
+
+    Note over Dev,FS: Phase C — 5-Step Identity Discovery & Restricted Decryption
+    Dev->>CLI: git pull && envlock unlock
+    CLI->>FS: Locate Private Key (--identity -> ENVLOCK_IDENTITY -> ~/.ssh/id_ed25519 -> id_rsa -> config/envlock/key.txt)
+    alt SSH Private Key is Passphrase-Protected
+        CLI->>Dev: Secure No-Echo Passphrase Prompt (rpassword)
+        Dev-->>CLI: Passphrase
+    end
+    CLI->>FS: Read .env.enc
+    CLI->>Crypto: Decrypt Payload In-Memory
+    CLI->>FS: Check Overwrite Safety & Write .env (chmod 0600 on Unix)

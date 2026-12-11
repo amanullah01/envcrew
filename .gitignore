@@ -1,0 +1,19 @@
+# Local planning docs & AI prompts
+.local/
+*.local.md
+
+# Rust build artifacts
+/target/
+
+# Plaintext secrets (keep .env.enc and .env.example tracked)
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.enc
+!.env.*.enc
+
+# OS & editor files
+.DS_Store
+.vscode/
+.idea/
