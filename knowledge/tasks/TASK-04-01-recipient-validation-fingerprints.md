@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-04-01` |
 | **Parent Feature ID** | [FEAT-04](../features/FEAT-04-age-crypto-engine.md) |
 | **Git Branch** | `feat/FEAT-04-age-crypto-engine` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
 | **Depends On (Tasks)** | [TASK-01-04](./TASK-01-04-test-docsync-pr.md) |
 | **Blocks** | [TASK-04-02](./TASK-04-02-age-armored-encryption.md), [TASK-04-04](./TASK-04-04-test-docsync-pr.md) |
@@ -17,18 +17,18 @@ Implement `CryptoError` (`thiserror`), strict recipient parsing/validation (`INV
 
 ## 2. Implementation Checklist
 
-- [ ] Create branch `feat/FEAT-04-age-crypto-engine` from `main` (after `FEAT-01` PR is merged).
-- [ ] Define `CryptoError` and `ValidatedRecipient` (`Age(age::x25519::Recipient)` | `Ssh(age::ssh::Recipient)`).
-- [ ] Implement `parse_recipient(raw: &str) -> Result<ValidatedRecipient, CryptoError>` blocking `age1plugin*`, `ecdsa-*`, and `sk-*`.
-- [ ] Implement `compute_fingerprint(raw: &str) -> Result<String, CryptoError>` matching `ssh-keygen -lf` (`SHA256:<unpadded_b64>`).
+- [x] Create branch `feat/FEAT-04-age-crypto-engine` from `main` (after `FEAT-01` PR is merged).
+- [x] Define `CryptoError` and `ValidatedRecipient` (`Age(age::x25519::Recipient)` | `Ssh(age::ssh::Recipient)`).
+- [x] Implement `parse_recipient(raw: &str) -> Result<ValidatedRecipient, CryptoError>` blocking `age1plugin*`, `ecdsa-*`, and `sk-*`.
+- [x] Implement `compute_fingerprint(raw: &str) -> Result<String, CryptoError>` matching `ssh-keygen -lf` (`SHA256:<unpadded_b64>`).
 
 ## 3. Verification Criteria
 
-- [ ] Unit tests confirm `age1`, `ssh-ed25519`, and `ssh-rsa` parse cleanly, `age1plugin*` / `ecdsa-*` / `sk-*` fail with distinct typed errors, and SSH SHA-256 fingerprint matches reference test vector.
+- [x] Unit tests confirm `age1`, `ssh-ed25519`, and `ssh-rsa` parse cleanly, `age1plugin*` / `ecdsa-*` / `sk-*` fail with distinct typed errors, and SSH SHA-256 fingerprint matches reference test vector.
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
-* **Completed Items:** None yet.
-* **Next Exact Resume Step:** Branch `feat/FEAT-04-age-crypto-engine` after `FEAT-01` merge and implement recipient validator & fingerprinting.
+* **Status:** `COMPLETED`
+* **Completed Items:** Implemented `CryptoError`, `ValidatedRecipient`, `parse_recipient` / `validate_recipient`, and `compute_fingerprint` in `src/crypto.rs` with unit & `ssh-keygen -lf` parity tests (`TC-04-01`, `TC-04-04`).
+* **Next Exact Resume Step:** Proceed to `TASK-04-02` (completed on same branch).
 * **Last Updated:** `2026-12-11`

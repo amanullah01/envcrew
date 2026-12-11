@@ -13,14 +13,14 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Wave 2 Development (`3 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** Wave 2 Development (`4 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
 | [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `Done` |
 | [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Done` |
 | [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Done` |
-| [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Planned` |
+| [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Done` |
 | [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Planned` |
 | [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Planned` |
 | [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Planned` |
