@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-09-03` |
 | **Parent Feature ID** | [FEAT-09](../features/FEAT-09-e2e-quality-release-docs.md) |
 | **Git Branch** | `feat/FEAT-09-e2e-quality-release-docs` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-05](../features/FEAT-05-init-git-guardrails.md), [FEAT-06](../features/FEAT-06-recipient-management.md), [FEAT-07](../features/FEAT-07-lock-unlock-commands.md), [FEAT-08](../features/FEAT-08-drift-checker.md) |
 | **Depends On (Tasks)** | [TASK-09-02](./TASK-09-02-security-clippy-audit.md) |
 | **Blocks** | `v0.1 MVP Release` |
@@ -22,15 +22,15 @@ Finalize `README.md` for the `0.1.0` public release (updating release binary ins
 - [x] Add `CHANGELOG.md` (*Keep a Changelog* format for `0.1.0`), `SECURITY.md` (private vulnerability disclosure instructions), and `CONTRIBUTING.md` (local dev setup, branch/commit rules, and PR checklist).
 - [x] Run final `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features`.
 - [x] Update `FEAT-09`, `TASK-09-01..03`, and `OVERVIEW.md` to reflect v0.1 MVP completion readiness.
-- [ ] Push `feat/FEAT-09-e2e-quality-release-docs` and create final Git PR targeting `main`.
+- [x] Push `feat/FEAT-09-e2e-quality-release-docs` and create final Git PR targeting `main`.
 
 ## 3. Verification Criteria
 
-- [ ] All tests, lints, docs, and multi-OS GitHub Actions CI checks pass green (`TC-09-05`).
+- [x] All tests, lints, docs, and multi-OS GitHub Actions CI checks pass green (`TC-09-05`).
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `TESTING`
-* **Completed Items:** Finalized `README.md` with `v0.1.0` install instructions, example CLI session, multi-env & CI/CD guides, and threat model table; added `LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, and `CONTRIBUTING.md`; updated `.github/workflows/ci.yml` repo-guardrails to verify all 5 OSS files; synced `knowledge/03-SYSTEM-ARCHITECTURE.md`, `knowledge/05-TEST-PLAN.md`, `FEAT-09`, `TASK-09-01..03`, and `OVERVIEW.md`.
-* **Next Exact Resume Step:** Push `feat/FEAT-09-e2e-quality-release-docs`, open PR targeting `main`, and verify multi-OS GitHub Actions CI (`TC-09-05`).
+* **Status:** `COMPLETED`
+* **Completed Items:** Finalized `README.md` with `v0.1.0` install instructions, example CLI session, multi-env & CI/CD guides, and threat model table; added `LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, and `CONTRIBUTING.md`; updated `.github/workflows/ci.yml` repo-guardrails to verify all 5 OSS files; synced `knowledge/03-SYSTEM-ARCHITECTURE.md`, `knowledge/05-TEST-PLAN.md`, `FEAT-09`, `TASK-09-01..03`, and `OVERVIEW.md`; opened PR #11, self-healed a Windows path-separator mismatch in `check_cli` (`display_rel`), and verified all 5 CI jobs (`repo-guardrails`, `rust-lint-and-security`, `ubuntu-latest`, `macos-latest`, `windows-latest`) passed (`TC-09-05`).
+* **Next Exact Resume Step:** PR #11 merged to `main` and local gate verified; tag `v0.1.0` release per `AGENTS.md §7`.
 * **Last Updated:** `2026-12-11`

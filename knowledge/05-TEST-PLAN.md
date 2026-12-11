@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `34 / 35` (`97%`) — `TC-09-05` pending multi-OS CI on the FEAT-09 PR
+> **Test Cases Passed:** `35 / 35` (`100%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -139,4 +139,4 @@
 | `TC-09-02` | E2E (`cli_integration.rs`) | Access revocation lifecycle | `remove bob` -> verify rotation warning -> Alice updates secret & runs `lock` -> Bob runs `unlock` -> Alice runs `unlock` | Bob's `unlock` fails with unauthorized recipient error; Alice's `unlock` succeeds with updated secret | `PASSED` |
 | `TC-09-03` | E2E (`cli_integration.rs`) | Pre-commit hook enforcement | Initialize temporary `git init` repo -> `envlock init --hook` -> stage `.env` vs `.env.enc` + `.env.example` -> execute `.git/hooks/pre-commit` | Hook exits `1` blocking staged `.env`, and exits `0` allowing staged `.env.enc` & `.env.example` | `PASSED` |
 | `TC-09-04` | Static / Security Audit (`security_audit.rs`) | Codebase invariant scan (`INV-SEC-01..08`) | Automated scan across `src/` for `.unwrap()`, `.expect()`, `process::Command`, `reqwest` outside `github.rs`, and `cargo clippy -D warnings` | Zero violations across all 8 security invariants and zero panicking unwrap/expect calls in production `src/` | `PASSED` |
-| `TC-09-05` | Multi-OS GitHub CI | Cross-platform matrix (`ci.yml`) | Push PR & run `cargo test --all-targets --all-features` + `cargo build --release` on `ubuntu-latest`, `macos-latest`, and `windows-latest` | 100% of unit + E2E tests and release binary builds pass across Linux, macOS, and Windows | `PENDING` |
+| `TC-09-05` | Multi-OS GitHub CI | Cross-platform matrix (`ci.yml`) | Push PR & run `cargo test --all-targets --all-features` + `cargo build --release` on `ubuntu-latest`, `macos-latest`, and `windows-latest` | 100% of unit + E2E tests and release binary builds pass across Linux, macOS, and Windows | `PASSED` |

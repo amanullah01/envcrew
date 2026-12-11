@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 4 (FEAT-09) in TESTING — E2E suite, security audit & v0.1.0 OSS docs complete locally; awaiting multi-OS CI (TC-09-05) on PR` |
-| **Features Completed** | `8 / 9` (`89%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass (`FEAT-09` in `TESTING` pending `TC-09-05`)* |
-| **Tasks Completed** | `31 / 32` (`97%`) |
-| **Test Cases Passed** | `34 / 35` (`97%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-05-01..03`, `TC-06-01..04`, `TC-07-01..03`, `TC-08-01..03`, `TC-09-01..04` PASSED (`TC-09-05` pending CI); tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) *(in `TESTING`)* |
-| **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(FEAT-09)* |
-| **Current / Next Task to Resume** | [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) |
-| **Required Feature Branch** | `feat/FEAT-09-e2e-quality-release-docs` |
-| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. `FEAT-08` merged via PR #9. |
+| **Current Phase** | `v0.1 MVP complete — FEAT-09 (PR #11) merged; all 9/9 features, 32/32 tasks & 35/35 tests green; ready for v0.1.0 release tag` |
+| **Features Completed** | `9 / 9` (`100%`) — *All `TC-01-01`..`TC-09-05` passing across Linux, macOS, and Windows* |
+| **Tasks Completed** | `32 / 32` (`100%`) |
+| **Test Cases Passed** | `35 / 35` (`100%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-05-01..03`, `TC-06-01..04`, `TC-07-01..03`, `TC-08-01..03`, `TC-09-01..05` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | `None` *(All `FEAT-01..09` merged to `main` — ready to tag `v0.1.0`)* |
+| **Recommended Model Tier (Next Feature)** | `N/A` |
+| **Current / Next Task to Resume** | `Prepare & push v0.1.0 annotated release tag (AGENTS.md §7)` |
+| **Required Feature Branch** | `N/A` |
+| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. `FEAT-08` merged via PR #9. `FEAT-09` merged via PR #11. |
 | **Last Updated** | `2026-12-11` |
 
 ---
@@ -62,7 +62,7 @@
 | **3** | [FEAT-06](./features/FEAT-06-recipient-management.md) | GitHub Key Fetcher & Recipients (`add`/`remove`) | `Balanced Coding` | `feat/FEAT-06-recipient-management` | `FEAT-02`, `FEAT-04` | `FEAT-09` | 4 | `TC-06-01..04` (4) | `COMPLETED` | [#10](https://github.com/amanullah01/envlock/pull/10) |
 | **3** | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Secret Lock & Unlock Commands (`lock`/`unlock`) | `Balanced Coding` | `feat/FEAT-07-lock-unlock-commands` | `FEAT-02..04` | `FEAT-09` | 3 | `TC-07-01..03` (3) | `COMPLETED` | [#8](https://github.com/amanullah01/envlock/pull/8) |
 | **3** | [FEAT-08](./features/FEAT-08-drift-checker.md) | Environment Drift Checker (`check`) | `Fast / Efficient` | `feat/FEAT-08-drift-checker` | `FEAT-02`, `FEAT-03` | `FEAT-09` | 3 | `TC-08-01..03` (3) | `COMPLETED` | [#9](https://github.com/amanullah01/envlock/pull/9) |
-| **4** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | E2E Integration Suite, Security Audit & Docs | `High-Reasoning` | `feat/FEAT-09-e2e-quality-release-docs` | `FEAT-05..08` | `v0.1 Release` | 3 | `TC-09-01..05` (5) | `TESTING` | `-` |
+| **4** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | E2E Integration Suite, Security Audit & Docs | `High-Reasoning` | `feat/FEAT-09-e2e-quality-release-docs` | `FEAT-05..08` | `v0.1 Release` | 3 | `TC-09-01..05` (5) | `COMPLETED` | [#11](https://github.com/amanullah01/envlock/pull/11) |
 
 ---
 
@@ -103,7 +103,7 @@
 | [TASK-08-03](./tasks/TASK-08-03-test-docsync-pr.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Unit & CLI tests for `envlock check`, doc sync & Git PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `COMPLETED` | Merged to `main` via PR #9 |
 | [TASK-09-01](./tasks/TASK-09-01-e2e-cli-integration-suite.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Build full E2E CLI lifecycle & revocation tests (`cli_integration.rs`) | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `COMPLETED` | Done on `feat/FEAT-09-e2e-quality-release-docs` |
 | [TASK-09-02](./tasks/TASK-09-02-security-clippy-audit.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Execute security invariant audit (`INV-SEC-01..08`) & lint scan | `TASK-09-01` | `TASK-09-03` | `COMPLETED` | Done on `feat/FEAT-09-e2e-quality-release-docs` |
-| [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Author `README.md`, dual licenses & OSS governance docs, final sync & PR | `TASK-09-02` | `v0.1 Release` | `TESTING` | Local gate green; awaiting multi-OS CI (`TC-09-05`) |
+| [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Author `README.md`, dual licenses & OSS governance docs, final sync & PR | `TASK-09-02` | `v0.1 Release` | `COMPLETED` | Merged to `main` via PR #11 (`TC-09-05` green) |
 
 ---
 
