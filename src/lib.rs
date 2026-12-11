@@ -2,6 +2,7 @@
 //! GitHub SSH keys. Zero cloud, zero config.
 
 pub mod cli;
+pub mod commands;
 pub mod config;
 pub mod crypto;
 pub mod diff;
@@ -19,7 +20,13 @@ use crate::cli::{Cli, Commands};
 /// (`FEAT-05`..`FEAT-08`); until then each reports a clear error.
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Init { .. } => not_implemented("init"),
+        Commands::Init {
+            env,
+            hook,
+            name,
+            key,
+            yes,
+        } => commands::init::run(env, hook, name, key, yes),
         Commands::Add { .. } => not_implemented("add"),
         Commands::Remove { .. } => not_implemented("remove"),
         Commands::Lock { .. } => not_implemented("lock"),
@@ -28,6 +35,7 @@ pub fn run(cli: Cli) -> Result<()> {
     }
 }
 
+#[allow(dead_code)]
 fn not_implemented(name: &str) -> Result<()> {
     bail!("the `{name}` command is not implemented yet")
 }

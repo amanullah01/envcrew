@@ -58,9 +58,9 @@
 * **Synopsis:** `envlock init [--env <ENV>] [--hook] [--name <ALIAS>] [--key <TARGET>] [--yes]`
 * **Functional Behavior:**
   1. Checks for `.envlock.toml` in the current directory. If it already exists and the target environment is already initialized, exits gracefully with an informative message (idempotent safety) rather than overwriting existing recipients.
-  2. Resolves the initializer's public key:
-     * Checks `<HOME>/.ssh/id_ed25519.pub` via `dirs::home_dir()`, then `<HOME>/.ssh/id_rsa.pub` (or `--key <TARGET>` if explicitly supplied).
-     * If no local `.pub` key is found, prompts the user interactively for a GitHub `@username`, `.pub` file path, or public key string.
+  2. Resolves the initializer's public key (100% offline — `INV-SEC-03`):
+     * Checks `<HOME>/.ssh/id_ed25519.pub` via `dirs::home_dir()`, then `<HOME>/.ssh/id_rsa.pub` (or `--key <TARGET>` if explicitly supplied as a local `.pub` file path or public key string; `@username` is rejected with guidance to use `envlock add @username` after initialization).
+     * If no local `.pub` key is found (and `--yes` is not passed), prompts the user interactively for a local `.pub` file path or public key string (`age1...`, `ssh-ed25519`, `ssh-rsa`).
   3. Validates the public key via `crypto.rs` and pins the initializer as the first recipient in `[recipients]` and `[env.dev]` (or `[env.<ENV>]`).
   4. Inspects `.gitignore` in the repository root. Appends missing secret-protection patterns safely:
      ```gitignore

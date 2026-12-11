@@ -1,0 +1,655 @@
+//! `envlock init` command handler (`FEAT-05`).
+//!
+//! Initializes `.envlock.toml` (100% offline, `INV-SEC-03`), updates
+//! `.gitignore` with secret-protection patterns (`INV-SEC-06`), and optionally
+//! installs an LF-normalized `.git/hooks/pre-commit` guard (`--hook`).
+
+use std::fs;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use owo_colors::OwoColorize;
+
+use crate::config::{EnvProfile, EnvlockConfig};
+use crate::{crypto, git};
+
+/// Execute `envlock init` in the current working directory.
+pub fn run(
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+) -> Result<()> {
+    let cwd = std::env::current_dir().context("failed to determine current working directory")?;
+    run_in(&cwd, env, hook, name, key, yes)
+}
+
+/// Execute `envlock init` against an explicit repository root using the
+/// platform's `dirs::home_dir()`.
+pub fn run_in(
+    repo_root: &Path,
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+) -> Result<()> {
+    let home_dir = dirs::home_dir();
+    run_in_with_home(repo_root, home_dir.as_deref(), env, hook, name, key, yes)
+}
+
+/// Execute `envlock init` against an explicit repository root and optional
+/// home directory (enabling deterministic cross-platform testing).
+pub fn run_in_with_home(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+) -> Result<()> {
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    run_in_with_io(repo_root, home_dir, env, hook, name, key, yes, &mut reader)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with_io<R: BufRead>(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+    reader: &mut R,
+) -> Result<()> {
+    // Validate `--env` early before any filesystem mutation or interactive prompt.
+    EnvlockConfig::default()
+        .upsert_recipient(&env, "init-probe", "age1probe")
+        .context("invalid target environment name")?;
+
+    // Validate `--name` early if provided.
+    if let Some(ref explicit_name) = name {
+        validate_explicit_alias(explicit_name)?;
+    }
+
+    // Carry-over symlink & repo-boundary guard (`TASK-05-03`).
+    let config_path = EnvlockConfig::path_in(repo_root);
+    check_repo_target_safe(repo_root, &config_path)?;
+    check_repo_target_safe(repo_root, &repo_root.join(".gitignore"))?;
+    check_default_env_targets_safe(repo_root, &env)?;
+
+    let config_exists = fs::symlink_metadata(&config_path).is_ok();
+    let mut config = if config_exists {
+        let loaded = EnvlockConfig::load_from_dir(repo_root)
+            .context("failed to load existing `.envlock.toml`")?;
+        if let Ok(resolved) = loaded.resolve_env_profile(repo_root, &env) {
+            check_repo_target_safe(repo_root, &resolved.file)?;
+            check_repo_target_safe(repo_root, &resolved.encrypted)?;
+            if let Some(ref example) = resolved.example {
+                check_repo_target_safe(repo_root, example)?;
+            }
+        }
+        loaded
+    } else {
+        EnvlockConfig::default()
+    };
+
+    if let Some(profile) = config.env.get(&env) {
+        if !profile.recipients.is_empty() {
+            if key.is_some() {
+                eprintln!(
+                    "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envlock add` to add another key)",
+                    "warning:".yellow().bold()
+                );
+            }
+            let gitignore_status = git::ensure_gitignore_patterns(repo_root)
+                .context("failed to update `.gitignore`")?;
+            let hook_status = if hook {
+                Some(
+                    git::install_pre_commit_hook(repo_root)
+                        .context("failed to install pre-commit hook")?,
+                )
+            } else {
+                None
+            };
+            print_already_initialized(&env, &gitignore_status, hook_status.as_ref());
+            return Ok(());
+        }
+    }
+
+    // Resolve and strictly validate the initializer's public key (100% offline).
+    let raw_key = resolve_initializer_key(repo_root, home_dir, key.as_deref(), yes, reader)?;
+    let validated = crypto::parse_recipient(&raw_key).context("invalid initializer public key")?;
+    let fingerprint = crypto::compute_fingerprint(&raw_key)
+        .context("failed to compute public key fingerprint")?;
+
+    let alias = determine_alias(name.as_deref(), &raw_key);
+    if let Some(existing_key) = config.recipients.get(&alias) {
+        if existing_key.trim() != raw_key.trim() {
+            bail!(
+                "recipient alias `{alias}` already exists in `.envlock.toml` with a different key; pass `--name <new_alias>` to avoid overwriting it"
+            );
+        }
+    }
+
+    config
+        .upsert_recipient(&env, &alias, raw_key.trim())
+        .context("failed to register initializer recipient")?;
+    config
+        .save_to_dir(repo_root)
+        .context("failed to write `.envlock.toml`")?;
+
+    let gitignore_status =
+        git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
+    let hook_status = if hook {
+        Some(git::install_pre_commit_hook(repo_root).context("failed to install pre-commit hook")?)
+    } else {
+        None
+    };
+
+    print_initialized_summary(
+        &env,
+        &alias,
+        validated.kind_label(),
+        &fingerprint,
+        &gitignore_status,
+        hook_status.as_ref(),
+    );
+
+    Ok(())
+}
+
+fn check_default_env_targets_safe(repo_root: &Path, env_name: &str) -> Result<()> {
+    let profile = EnvProfile::for_env(env_name);
+    check_repo_target_safe(repo_root, &repo_root.join(&profile.file))?;
+    check_repo_target_safe(repo_root, &repo_root.join(&profile.encrypted))?;
+    if let Some(ref example) = profile.example {
+        check_repo_target_safe(repo_root, &repo_root.join(example))?;
+    }
+    Ok(())
+}
+
+fn check_repo_target_safe(repo_root: &Path, path: &Path) -> Result<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        crypto::ensure_path_within_repo(repo_root, path)
+            .with_context(|| format!("unsafe repository target `{}`", path.display()))?;
+    }
+    Ok(())
+}
+
+fn validate_explicit_alias(alias: &str) -> Result<()> {
+    let trimmed = alias.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        bail!("recipient alias `--name` cannot be empty or contain whitespace");
+    }
+    Ok(())
+}
+
+fn resolve_initializer_key<R: BufRead>(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    explicit_key: Option<&str>,
+    yes: bool,
+    reader: &mut R,
+) -> Result<String> {
+    if let Some(target) = explicit_key {
+        return resolve_offline_target(repo_root, target);
+    }
+
+    if let Some(home) = home_dir {
+        let ssh_dir = home.join(".ssh");
+        let ed25519 = ssh_dir.join("id_ed25519.pub");
+        if ed25519.is_file() {
+            return read_public_key_file(&ed25519);
+        }
+        let rsa = ssh_dir.join("id_rsa.pub");
+        if rsa.is_file() {
+            return read_public_key_file(&rsa);
+        }
+    }
+
+    if yes {
+        bail!(
+            "no local SSH public key found at `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`; pass `--key <path-or-public-key>` when running with `--yes`"
+        );
+    }
+
+    eprint!(
+        "No local SSH public key found (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`).\nEnter a local `.pub` file path or public key (`age1...`, `ssh-ed25519`, `ssh-rsa`): "
+    );
+    let _ = std::io::stderr().flush();
+
+    let mut line = String::new();
+    let bytes = reader
+        .read_line(&mut line)
+        .context("failed to read public key from stdin")?;
+    if bytes == 0 || line.trim().is_empty() {
+        bail!("no public key provided; pass `--key <path-or-public-key>`");
+    }
+
+    resolve_offline_target(repo_root, &line)
+}
+
+fn resolve_offline_target(repo_root: &Path, target: &str) -> Result<String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        bail!("public key target cannot be empty");
+    }
+    if trimmed.starts_with('@') {
+        bail!(
+            "`envlock init` is 100% offline (`INV-SEC-03`) and cannot fetch GitHub keys for `{trimmed}`; pass a local `.pub` file path or public key string to `--key`, or run `envlock add {trimmed}` after initializing"
+        );
+    }
+
+    if !trimmed.contains('\n') && !trimmed.contains('\r') {
+        let direct_path = Path::new(trimmed);
+        if direct_path.is_file() {
+            return read_public_key_file(direct_path);
+        }
+        if direct_path.is_relative() {
+            let repo_relative = repo_root.join(direct_path);
+            if repo_relative.is_file() {
+                return read_public_key_file(&repo_relative);
+            }
+        }
+    }
+
+    if looks_like_inline_key(trimmed) {
+        return Ok(trimmed.to_string());
+    }
+
+    // Treat any other non-inline target as a file path so missing paths report a clear I/O error.
+    read_public_key_file(&resolve_missing_path_hint(trimmed))
+}
+
+fn resolve_missing_path_hint(raw: &str) -> PathBuf {
+    PathBuf::from(raw)
+}
+
+fn looks_like_inline_key(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("age1")
+        || trimmed.starts_with("ssh-ed25519")
+        || trimmed.starts_with("ssh-rsa")
+        || trimmed.starts_with("ecdsa-")
+        || trimmed.starts_with("sk-")
+        || trimmed.starts_with("ssh-dss")
+        || trimmed.chars().any(char::is_whitespace)
+}
+
+fn read_public_key_file(path: &Path) -> Result<String> {
+    let content = fs::read_to_string(path)
+        .with_context(|| format!("failed to read public key file `{}`", path.display()))?;
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    for line in normalized.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            return Ok(trimmed.to_string());
+        }
+    }
+    bail!(
+        "public key file `{}` does not contain a public key",
+        path.display()
+    );
+}
+
+fn determine_alias(explicit_name: Option<&str>, raw_key: &str) -> String {
+    if let Some(name) = explicit_name {
+        return name.trim().to_string();
+    }
+
+    let os_user = std::env::var("USER")
+        .ok()
+        .or_else(|| std::env::var("USERNAME").ok())
+        .and_then(|u| sanitize_alias(&u));
+    if let Some(alias) = os_user {
+        return alias;
+    }
+
+    if let Some(comment) = raw_key.split_whitespace().nth(2) {
+        if let Some(alias) = sanitize_alias(comment) {
+            return alias;
+        }
+    }
+
+    "owner".to_string()
+}
+
+fn sanitize_alias(raw: &str) -> Option<String> {
+    let token = raw.split_whitespace().next()?.trim();
+    let cleaned: String = token
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn print_already_initialized(
+    env: &str,
+    gitignore: &git::GitignoreUpdate,
+    hook: Option<&git::HookInstallStatus>,
+) {
+    println!(
+        "{} `envlock` is already initialized for environment `{env}`",
+        "ok:".green().bold()
+    );
+    print_guardrail_status(gitignore, hook);
+}
+
+fn print_initialized_summary(
+    env: &str,
+    alias: &str,
+    key_kind: &str,
+    fingerprint: &str,
+    gitignore: &git::GitignoreUpdate,
+    hook: Option<&git::HookInstallStatus>,
+) {
+    println!(
+        "{} initialized `envlock` for environment `{env}`",
+        "ok:".green().bold()
+    );
+    println!("  recipient: {alias} ({key_kind}, {fingerprint})");
+    print_guardrail_status(gitignore, hook);
+    if env == "dev" {
+        println!("  next: run `envlock add @teammate` or `envlock lock`");
+    } else {
+        println!("  next: run `envlock add @teammate --env {env}` or `envlock lock --env {env}`");
+    }
+}
+
+fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&git::HookInstallStatus>) {
+    if gitignore.changed {
+        println!(
+            "  .gitignore: added {} secret-protection pattern(s)",
+            gitignore.added_patterns.len()
+        );
+    } else {
+        println!("  .gitignore: already up to date");
+    }
+    if let Some(status) = hook {
+        if status.created {
+            println!("  pre-commit hook: installed at `.git/hooks/pre-commit`");
+        } else if status.updated_existing {
+            println!("  pre-commit hook: updated `.git/hooks/pre-commit`");
+        } else {
+            println!("  pre-commit hook: already up to date");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use tempfile::TempDir;
+
+    fn test_age_recipient() -> String {
+        use age::secrecy::ExposeSecret;
+        let identity = age::x25519::Identity::generate();
+        let pubkey = identity.to_public().to_string();
+        let _keep = identity.to_string().expose_secret().len();
+        pubkey
+    }
+
+    fn setup_repo_and_home() -> (TempDir, TempDir) {
+        let repo = TempDir::new().expect("repo");
+        fs::create_dir_all(repo.path().join(".git")).expect(".git");
+        let home = TempDir::new().expect("home");
+        fs::create_dir_all(home.path().join(".ssh")).expect(".ssh");
+        (repo, home)
+    }
+
+    #[test]
+    fn init_discovers_ed25519_pub_from_home_and_is_idempotent() {
+        let (repo, home) = setup_repo_and_home();
+        let ed_pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@laptop";
+        fs::write(
+            home.path().join(".ssh").join("id_ed25519.pub"),
+            format!("{ed_pub}\r\n"),
+        )
+        .expect("write ed25519.pub");
+
+        run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            true,
+            Some("alice".to_string()),
+            None,
+            false,
+        )
+        .expect("init succeeds");
+
+        let config = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+        assert_eq!(
+            config.recipients.get("alice").map(String::as_str),
+            Some(ed_pub)
+        );
+        assert_eq!(
+            config.profile("dev").expect("dev").recipients,
+            vec!["alice"]
+        );
+
+        let gitignore = fs::read_to_string(repo.path().join(".gitignore")).expect(".gitignore");
+        assert!(gitignore.contains("!.env.enc\n"));
+        let hook = fs::read(repo.path().join(".git/hooks/pre-commit")).expect("hook");
+        assert!(!hook.contains(&b'\r'));
+
+        // Re-running with a different key does not overwrite existing recipients.
+        let other_age = test_age_recipient();
+        run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            true,
+            Some("bob".to_string()),
+            Some(other_age),
+            true,
+        )
+        .expect("idempotent re-run");
+
+        let config_after = EnvlockConfig::load_from_dir(repo.path()).expect("reload");
+        assert_eq!(config_after, config);
+    }
+
+    #[test]
+    fn init_falls_back_to_rsa_pub_when_ed25519_absent() {
+        let (repo, home) = setup_repo_and_home();
+        let rsa_pub = test_age_recipient(); // Also test age or rsa pub file
+        fs::write(
+            home.path().join(".ssh").join("id_rsa.pub"),
+            format!("{rsa_pub}\n"),
+        )
+        .expect("write id_rsa.pub");
+
+        run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("owner".to_string()),
+            None,
+            false,
+        )
+        .expect("init succeeds via id_rsa.pub");
+
+        let config = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+        assert_eq!(
+            config.recipients.get("owner").map(String::as_str),
+            Some(rsa_pub.as_str())
+        );
+    }
+
+    #[test]
+    fn init_rejects_github_handle_offline_and_rejects_plugin_keys() {
+        let (repo, home) = setup_repo_and_home();
+
+        let err_gh = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some("@alice".to_string()),
+            true,
+        )
+        .expect_err("must reject @username in offline init");
+        assert!(err_gh.to_string().contains("INV-SEC-03"));
+
+        let err_plugin = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some("age1plugin1qpzry9x8gf2tvdw0s3jn54khce6mua7l".to_string()),
+            true,
+        )
+        .expect_err("must reject age1plugin");
+        assert!(err_plugin
+            .to_string()
+            .contains("invalid initializer public key"));
+        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+    }
+
+    #[test]
+    fn init_missing_pub_file_reports_file_error_and_collision_guards_alias() {
+        let (repo, home) = setup_repo_and_home();
+        let err_missing = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some("missing.pub".to_string()),
+            true,
+        )
+        .expect_err("missing.pub must fail with file read error");
+        assert!(err_missing
+            .to_string()
+            .contains("failed to read public key file"));
+
+        let key1 = test_age_recipient();
+        let key2 = test_age_recipient();
+
+        run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("ci".to_string()),
+            Some(key1.clone()),
+            true,
+        )
+        .expect("init dev");
+
+        let err_collision = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "prod".to_string(),
+            false,
+            Some("ci".to_string()),
+            Some(key2.clone()),
+            true,
+        )
+        .expect_err("alias collision across envs must fail");
+        assert!(err_collision.to_string().contains("--name"));
+
+        // Distinct alias succeeds for prod
+        run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "prod".to_string(),
+            false,
+            Some("prod-ci".to_string()),
+            Some(key2.clone()),
+            true,
+        )
+        .expect("init prod with distinct alias");
+
+        let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        assert_eq!(
+            cfg.recipients.get("ci").map(String::as_str),
+            Some(key1.as_str())
+        );
+        assert_eq!(
+            cfg.recipients.get("prod-ci").map(String::as_str),
+            Some(key2.as_str())
+        );
+    }
+
+    #[test]
+    fn init_prompts_when_no_local_key_and_respects_yes_flag() {
+        let (repo, home) = setup_repo_and_home();
+        let err_yes = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            None,
+            true,
+        )
+        .expect_err("--yes without key must fail");
+        assert!(err_yes.to_string().contains("--key"));
+
+        let key = test_age_recipient();
+        let mut input = Cursor::new(format!("{key}\n"));
+        run_in_with_io(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            None,
+            false,
+            &mut input,
+        )
+        .expect("interactive stdin key succeeds");
+
+        let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        assert_eq!(
+            cfg.recipients.get("alice").map(String::as_str),
+            Some(key.as_str())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_symlinked_env_or_gitignore_targets() {
+        let (repo, home) = setup_repo_and_home();
+        let key = test_age_recipient();
+        let outside = repo.path().join("outside.txt");
+        fs::write(&outside, "SECRET=123\n").expect("outside");
+        std::os::unix::fs::symlink(&outside, repo.path().join(".env")).expect("symlink .env");
+
+        let err = run_in_with_home(
+            repo.path(),
+            Some(home.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some(key),
+            true,
+        )
+        .expect_err("must reject symlinked .env");
+        assert!(err.to_string().contains("unsafe repository target"));
+        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+    }
+}

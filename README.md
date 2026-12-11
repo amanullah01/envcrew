@@ -21,7 +21,7 @@
 | [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Done` |
 | [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Done` |
 | [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Done` |
-| [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Planned` |
+| [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Done` |
 | [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Planned` |
 | [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Planned` |
 | [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Planned` |
@@ -109,7 +109,7 @@ Every environment-scoped command accepts `-e, --env <NAME>` (defaults to `dev`, 
 
 | Command | Description |
 | :--- | :--- |
-| `envlock init [--env <ENV>] [--hook]` | Initialize `.envlock.toml`, ensure `.gitignore` ignores plaintext `.env` files, and optionally install `.git/hooks/pre-commit`. |
+| `envlock init [--env <ENV>] [--hook] [--name <ALIAS>] [--key <TARGET>] [--yes]` | Initialize `.envlock.toml` offline, ensure `.gitignore` ignores plaintext `.env` files, and optionally install `.git/hooks/pre-commit`. |
 | `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` | Pin a recipient key from `@github_username`, a `.pub` file path, or a raw `ssh-ed25519` / `ssh-rsa` / `age1...` string after SHA-256 fingerprint confirmation. |
 | `envlock remove <ALIAS> [--env <ENV>] [--all]` | Remove a recipient from an environment (or all environments) and display mandatory re-encryption + credential-rotation guidance. |
 | `envlock lock [--env <ENV>]` | Encrypt `.env` -> `.env.enc` (100% offline using pinned keys) and losslessly regenerate `.env.example` without secret values. |
