@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `12 / 35` (`34%`)
+> **Test Cases Passed:** `17 / 35` (`49%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -82,11 +82,11 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-04-01` | Unit (`crypto.rs`) | Strict recipient allowlist (`INV-SEC-02`) | Validate `age1...`, `ssh-ed25519`, `ssh-rsa` vs `age1plugin...`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, garbage strings | Allowed 3 formats succeed; `age1plugin*`, `ecdsa-*`, `sk-*`, and invalid keys fail with explicit `CryptoError` | `PENDING` |
-| `TC-04-02` | Unit (`crypto.rs`) | Ephemeral multi-recipient round-trip | Encrypt `.env` payload to ephemeral `age` (`x25519`) + ephemeral SSH (`ed25519` & `rsa`) recipients in one `.env.enc` | Output is LF-normalized ASCII armor; every authorized recipient key decrypts bit-for-bit identical bytes | `PENDING` |
-| `TC-04-03` | Unit (`crypto.rs`) | Unauthorized & passphrase keys | Attempt decryption with unpinned ephemeral key; decrypt using passphrase-encrypted SSH private key via mock passphrase callback | Unpinned key fails cleanly; correct passphrase decrypts cleanly; wrong passphrase returns clear auth error | `PENDING` |
-| `TC-04-04` | Unit (`crypto.rs`) | SHA-256 fingerprint accuracy & 5-step key discovery | Compute fingerprint on known OpenSSH `ed25519` test vector; test 5-step discovery order in isolated temp home/config dirs | Fingerprint matches `ssh-keygen -lf` `SHA256:<unpadded_b64>` verbatim; discovery priority strictly obeys `1..5` order | `PENDING` |
-| `TC-04-05` | Unit (`crypto.rs`) | Restrictive Unix `0o600` file writer (`INV-SEC-05`) | Write decrypted secret file (both new file and overwriting pre-existing `0o644` file) on `#[cfg(unix)]` | Resulting file mode `(metadata.permissions().mode() & 0o777)` equals `0o600` | `PENDING` |
+| `TC-04-01` | Unit (`crypto.rs`) | Strict recipient allowlist (`INV-SEC-02`) | Validate `age1...`, `ssh-ed25519`, `ssh-rsa` vs `age1plugin...`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, garbage strings | Allowed 3 formats succeed; `age1plugin*`, `ecdsa-*`, `sk-*`, and invalid keys fail with explicit `CryptoError` | `PASSED` |
+| `TC-04-02` | Unit (`crypto.rs`) | Ephemeral multi-recipient round-trip | Encrypt `.env` payload to ephemeral `age` (`x25519`) + ephemeral SSH (`ed25519` & `rsa`) recipients in one `.env.enc` | Output is LF-normalized ASCII armor; every authorized recipient key decrypts bit-for-bit identical bytes | `PASSED` |
+| `TC-04-03` | Unit (`crypto.rs`) | Unauthorized & passphrase keys | Attempt decryption with unpinned ephemeral key; decrypt using passphrase-encrypted SSH private key via mock passphrase callback | Unpinned key fails cleanly; correct passphrase decrypts cleanly; wrong passphrase returns clear auth error | `PASSED` |
+| `TC-04-04` | Unit (`crypto.rs`) | SHA-256 fingerprint accuracy & 5-step key discovery | Compute fingerprint on known OpenSSH `ed25519` test vector; test 5-step discovery order in isolated temp home/config dirs | Fingerprint matches `ssh-keygen -lf` `SHA256:<unpadded_b64>` verbatim; discovery priority strictly obeys `1..5` order | `PASSED` |
+| `TC-04-05` | Unit (`crypto.rs`) | Restrictive Unix `0o600` file writer (`INV-SEC-05`) | Write decrypted secret file (both new file and overwriting pre-existing `0o644` file) on `#[cfg(unix)]` | Resulting file mode `(metadata.permissions().mode() & 0o777)` equals `0o600` | `PASSED` |
 
 ---
 
