@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-07` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet — fresh session, no mid-feature switch)* |
 | **Git Branch** | `feat/FEAT-07-lock-unlock-commands` |
 | **PR Status** | `NOT_CREATED` (Target: `main`) |
@@ -26,23 +26,23 @@ Implement the core cryptographic CLI workflows:
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-07-01` | Implement `envlock lock` command (offline pinned-key encryption & `.env.example` auto-sync) | `TASK-02-04`, `TASK-03-03`, `TASK-04-04` | `TASK-07-03` | `NOT_STARTED` | [TASK-07-01-lock-command-handler.md](../tasks/TASK-07-01-lock-command-handler.md) |
-| `TASK-07-02` | Implement `envlock unlock` command (identity chain, overwrite guard, `--force`, `0o600`) | `TASK-02-04`, `TASK-04-04` | `TASK-07-03` | `NOT_STARTED` | [TASK-07-02-unlock-command-handler.md](../tasks/TASK-07-02-unlock-command-handler.md) |
-| `TASK-07-03` | Feature tests for `lock`/`unlock` across `dev` & named envs, doc sync & Git PR (`FEAT-07`) | `TASK-07-01`, `TASK-07-02` | `FEAT-09` | `NOT_STARTED` | [TASK-07-03-test-docsync-pr.md](../tasks/TASK-07-03-test-docsync-pr.md) |
+| `TASK-07-01` | Implement `envlock lock` command (offline pinned-key encryption & `.env.example` auto-sync) | `TASK-02-04`, `TASK-03-03`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-01-lock-command-handler.md](../tasks/TASK-07-01-lock-command-handler.md) |
+| `TASK-07-02` | Implement `envlock unlock` command (identity chain, overwrite guard, `--force`, `0o600`) | `TASK-02-04`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-02-unlock-command-handler.md](../tasks/TASK-07-02-unlock-command-handler.md) |
+| `TASK-07-03` | Feature tests for `lock`/`unlock` across `dev` & named envs, doc sync & Git PR (`FEAT-07`) | `TASK-07-01`, `TASK-07-02` | `FEAT-09` | `COMPLETED` | [TASK-07-03-test-docsync-pr.md](../tasks/TASK-07-03-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] `envlock lock` fails cleanly with actionable message when `0` recipients are configured.
-- [ ] `envlock lock` makes zero network requests (`INV-SEC-03`), writes LF-only ASCII-armored `.env.enc`, and syncs LF-only `.env.example` without secret values.
-- [ ] `envlock unlock` decrypts bit-for-bit identical `.env` content across all 5 identity resolution paths (`--identity`, `ENVLOCK_IDENTITY`, `~/.ssh/id_ed25519`, `id_rsa`, `config/envlock/key.txt`), protects modified local `.env` unless `--force`, and enforces `0o600` on Unix.
-- [ ] Multi-environment workflows (`--env prod` -> `.env.prod` / `.env.prod.enc`) pass full tests.
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
+- [x] `envlock lock` fails cleanly with actionable message when `0` recipients are configured.
+- [x] `envlock lock` makes zero network requests (`INV-SEC-03`), writes LF-only ASCII-armored `.env.enc`, and syncs LF-only `.env.example` without secret values.
+- [x] `envlock unlock` decrypts bit-for-bit identical `.env` content across all 5 identity resolution paths (`--identity`, `ENVLOCK_IDENTITY`, `~/.ssh/id_ed25519`, `id_rsa`, `config/envlock/key.txt`), protects modified local `.env` unless `--force`, and enforces `0o600` on Unix.
+- [x] Multi-environment workflows (`--env prod` -> `.env.prod` / `.env.prod.enc`) pass full tests.
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Blocked on `FEAT-02`, `FEAT-03`, and `FEAT-04`.
+* **Current Checkpoint:** `FEAT-07` (`TASK-07-01..03`) completed and verified (`88` tests passing across Gate 1 & Gate 2); PR ready to open targeting `main`.
 * **PR Link:** _Pending_

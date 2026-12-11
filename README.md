@@ -23,7 +23,7 @@
 | [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Done` |
 | [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Planned` |
 | [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Planned` |
-| [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Planned` |
+| [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Done` |
 | [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Planned` |
 | [`FEAT-09`](./knowledge/features/FEAT-09-e2e-quality-release-docs.md) | End-to-End Integration Suite, Security Audit & `v0.1.0` Release | `Planned` |
 

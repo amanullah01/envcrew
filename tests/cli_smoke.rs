@@ -32,8 +32,10 @@ fn invalid_subcommand_exits_2() {
 }
 
 #[test]
-fn unimplemented_command_exits_1() {
+fn lock_without_config_exits_1() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
     envlock()
+        .current_dir(dir.path())
         .arg("lock")
         .assert()
         .code(1)
