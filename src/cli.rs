@@ -39,7 +39,7 @@ pub enum Commands {
         /// Optional alias for the initial recipient
         #[arg(long)]
         name: Option<String>,
-        /// Optional public key target (@username, .pub path, or key string)
+        /// Optional local public key (.pub file path or public key string)
         #[arg(long)]
         key: Option<String>,
         /// Skip interactive confirmation prompts
