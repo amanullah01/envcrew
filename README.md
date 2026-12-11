@@ -17,7 +17,7 @@
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
-| [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `Planned` |
+| [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `In Review` |
 | [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Planned` |
 | [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Planned` |
 | [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Planned` |

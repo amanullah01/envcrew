@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Planning, Knowledge Architecture & CI Setup Completed` |
+| **Current Phase** | `Wave 1 — FEAT-01 implemented; awaiting PR merge` |
 | **Features Completed** | `0 / 9` (`0%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
-| **Tasks Completed** | `0 / 32` (`0%`) |
-| **Test Cases Passed** | `0 / 35` (`0%`) — tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Tasks Completed** | `3 / 32` (`9%`) — `TASK-01-04` (PR gate) is `TESTING` until merged |
+| **Test Cases Passed** | `4 / 35` (`11%`) — `TC-01-01..04` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | [FEAT-01 — Project Scaffold & CLI Foundation](./features/FEAT-01-project-scaffold-cli.md) |
 | **Recommended Model Tier (Next Feature)** | `Fast / Efficient` *(e.g., Gemini Flash — select in a fresh session; do not switch mid-feature)* |
-| **Current / Next Task to Resume** | [TASK-01-01 — Configure `Cargo.toml` Dependencies, Metadata & Module Skeleton](./tasks/TASK-01-01-cargo-module-scaffold.md) |
+| **Current / Next Task to Resume** | [TASK-01-04 — Test gate, doc sync & PR](./tasks/TASK-01-04-test-docsync-pr.md): push branch, open PR, pass CI, merge |
 | **Required Feature Branch** | `feat/FEAT-01-project-scaffold-cli` (branch off `main` — never code features directly on `main`) |
-| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). Next step: `git checkout -b feat/FEAT-01-project-scaffold-cli`. |
+| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` code is committed on `feat/FEAT-01-project-scaffold-cli`; next step is opening the PR to `main`. |
 | **Last Updated** | `2026-12-11` |
 
 ---
@@ -54,7 +54,7 @@
 
 | Wave | Feature ID | Feature Name | Recommended Model Tier | Dedicated Git Branch | Depends On | Blocks | Tasks | Test Cases ([05-TEST-PLAN](./05-TEST-PLAN.md)) | Status | PR |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| **1** | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & CLI Foundation | `Fast / Efficient` | `feat/FEAT-01-project-scaffold-cli` | `None` | `FEAT-02..04` | 4 | `TC-01-01..04` (4) | `NOT_STARTED` | `-` |
+| **1** | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & CLI Foundation | `Fast / Efficient` | `feat/FEAT-01-project-scaffold-cli` | `None` | `FEAT-02..04` | 4 | `TC-01-01..04` (4) | `TESTING` | `-` |
 | **2** | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Config Schema & Env Resolution | `Balanced Coding` | `feat/FEAT-02-config-schema` | `FEAT-01` | `FEAT-05..08` | 4 | `TC-02-01..04` (4) | `NOT_STARTED` | `-` |
 | **2** | [FEAT-03](./features/FEAT-03-lossless-env-parser.md) | Lossless `.env` Parser & Example Generator | `High-Reasoning` | `feat/FEAT-03-lossless-env-parser` | `FEAT-01` | `FEAT-07..08` | 3 | `TC-03-01..04` (4) | `NOT_STARTED` | `-` |
 | **2** | [FEAT-04](./features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto & Key Validation | `High-Reasoning` | `feat/FEAT-04-age-crypto-engine` | `FEAT-01` | `FEAT-05..07` | 4 | `TC-04-01..05` (5) | `NOT_STARTED` | `-` |
@@ -72,10 +72,10 @@
 
 | Task ID | Feature ID | Task Title | Depends On (IDs) | Blocks (IDs) | Status | Saved Checkpoint / Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| [TASK-01-01](./tasks/TASK-01-01-cargo-module-scaffold.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Configure `Cargo.toml` dependencies, metadata & module skeleton | `None` | `TASK-01-02`, `TASK-01-03` | `NOT_STARTED` | Ready to start on `feat/FEAT-01-project-scaffold-cli` |
-| [TASK-01-02](./tasks/TASK-01-02-clap-cli-subcommands.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Implement `clap` CLI definitions (`src/cli.rs`) for 6 subcommands | `TASK-01-01` | `TASK-01-03` | `NOT_STARTED` | Waiting on `TASK-01-01` |
-| [TASK-01-03](./tasks/TASK-01-03-main-entrypoint-errors.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Implement `src/main.rs` entrypoint, error formatting & exit codes | `TASK-01-02` | `TASK-01-04` | `NOT_STARTED` | Waiting on `TASK-01-02` |
-| [TASK-01-04](./tasks/TASK-01-04-test-docsync-pr.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Feature test gate, knowledge doc sync & Git PR (`FEAT-01`) | `TASK-01-03` | `FEAT-02`, `FEAT-03`, `FEAT-04` | `NOT_STARTED` | Mandatory `FEAT-01` PR gate |
+| [TASK-01-01](./tasks/TASK-01-01-cargo-module-scaffold.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Configure `Cargo.toml` dependencies, metadata & module skeleton | `None` | `TASK-01-02`, `TASK-01-03` | `COMPLETED` | Done on feat/FEAT-01-project-scaffold-cli |
+| [TASK-01-02](./tasks/TASK-01-02-clap-cli-subcommands.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Implement `clap` CLI definitions (`src/cli.rs`) for 6 subcommands | `TASK-01-01` | `TASK-01-03` | `COMPLETED` | Done on feat/FEAT-01-project-scaffold-cli |
+| [TASK-01-03](./tasks/TASK-01-03-main-entrypoint-errors.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Implement `src/main.rs` entrypoint, error formatting & exit codes | `TASK-01-02` | `TASK-01-04` | `COMPLETED` | Done on feat/FEAT-01-project-scaffold-cli |
+| [TASK-01-04](./tasks/TASK-01-04-test-docsync-pr.md) | [FEAT-01](./features/FEAT-01-project-scaffold-cli.md) | Feature test gate, knowledge doc sync & Git PR (`FEAT-01`) | `TASK-01-03` | `FEAT-02`, `FEAT-03`, `FEAT-04` | `TESTING` | Gate green; PR pending |
 | [TASK-02-01](./tasks/TASK-02-01-toml-schema-models.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Define `.envlock.toml` serde models & deterministic `BTreeMap` | `TASK-01-04` (`FEAT-01`) | `TASK-02-02`, `TASK-02-03` | `NOT_STARTED` | Waiting on `FEAT-01` merge |
 | [TASK-02-02](./tasks/TASK-02-02-config-io-env-resolution.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Implement config load/save, LF output, env paths & `ConfigError` | `TASK-02-01` | `TASK-02-03`, `TASK-02-04` | `NOT_STARTED` | Waiting on `TASK-02-01` |
 | [TASK-02-03](./tasks/TASK-02-03-recipient-pin-remove-ops.md) | [FEAT-02](./features/FEAT-02-config-schema-management.md) | Implement recipient lookup, pinning & single-env/`--all` removal | `TASK-02-02` | `TASK-02-04` | `NOT_STARTED` | Waiting on `TASK-02-02` |

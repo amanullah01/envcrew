@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-01-04` |
 | **Parent Feature ID** | [FEAT-01](../features/FEAT-01-project-scaffold-cli.md) |
 | **Git Branch** | `feat/FEAT-01-project-scaffold-cli` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `TESTING` |
 | **Depends On (Features)** | `None` (within `FEAT-01`) |
 | **Depends On (Tasks)** | [TASK-01-03](./TASK-01-03-main-entrypoint-errors.md) |
 | **Blocks** | [FEAT-02](../features/FEAT-02-config-schema-management.md), [FEAT-03](../features/FEAT-03-lossless-env-parser.md), [FEAT-04](../features/FEAT-04-age-crypto-engine.md) |
@@ -17,10 +17,10 @@ Execute the mandatory feature-end quality gate for `FEAT-01`, synchronize all im
 
 ## 2. Implementation & Gate Checklist
 
-- [ ] Run `cargo fmt --all -- --check`.
-- [ ] Run `cargo clippy --all-targets --all-features -- -D warnings`.
-- [ ] Run `cargo test --all-targets --all-features`.
-- [ ] Update `README.md` (`FEAT-01` status & CLI flags if refined), `FEAT-01`, `TASK-01-01..04`, `OVERVIEW.md`, and any impacted design/architecture docs.
+- [x] Run `cargo fmt --all -- --check`.
+- [x] Run `cargo clippy --all-targets --all-features -- -D warnings`.
+- [x] Run `cargo test --all-targets --all-features`.
+- [x] Update `README.md` (`FEAT-01` status & CLI flags if refined), `FEAT-01`, `TASK-01-01..04`, `OVERVIEW.md`, and any impacted design/architecture docs.
 - [ ] Push `feat/FEAT-01-project-scaffold-cli` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria
@@ -29,7 +29,7 @@ Execute the mandatory feature-end quality gate for `FEAT-01`, synchronize all im
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
-* **Completed Items:** None yet.
-* **Next Exact Resume Step:** Run full `FEAT-01` test gate after `TASK-01-03` completes, sync docs, and create PR.
+* **Status:** `TESTING`
+* **Completed Items:** fmt, clippy and cargo test (12 tests) all pass; docs synced. Remaining: push branch, open PR, pass multi-OS CI.
+* **Next Exact Resume Step:** Push feat/FEAT-01-project-scaffold-cli, open PR, confirm CI green, merge.
 * **Last Updated:** `2026-12-11`

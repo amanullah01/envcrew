@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `0 / 35` (`0%`)
+> **Test Cases Passed:** `4 / 35` (`11%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -49,10 +49,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-01-01` | Unit (`cli.rs`) | `Cli::command()` | Run `clap` `debug_assert()` structural validation on `Cli` definition | Zero flag conflicts, duplicate shorts, or malformed `clap` attributes | `PENDING` |
-| `TC-01-02` | Unit (`cli.rs`) | Subcommand parsing | Parse `init`, `add`, `remove`, `lock`, `unlock`, `check` with default & custom `-e prod`, `--hook`, `--yes`, `--all`, `--identity`, `--force`, `--ci` | Struct fields match expected defaults (`env == "dev"`) and explicit flag overrides | `PENDING` |
-| `TC-01-03` | CLI (`assert_cmd`) | `envlock --help` & `--version` | Execute compiled binary with `--help`, `--version`, and invalid subcommand | `--help` / `--version` exit `0` with all 6 subcommands listed; invalid args exit `2` | `PENDING` |
-| `TC-01-04` | Build / Audit | Pure-Rust compilation | Run `cargo check`, `cargo test`, `cargo clippy -- -D warnings` | Compiles cleanly with `rustls-tls` (zero OpenSSL C dependency) and zero `.unwrap()` in `src/` | `PENDING` |
+| `TC-01-01` | Unit (`cli.rs`) | `Cli::command()` | Run `clap` `debug_assert()` structural validation on `Cli` definition | Zero flag conflicts, duplicate shorts, or malformed `clap` attributes | `PASSED` |
+| `TC-01-02` | Unit (`cli.rs`) | Subcommand parsing | Parse `init`, `add`, `remove`, `lock`, `unlock`, `check` with default & custom `-e prod`, `--hook`, `--yes`, `--all`, `--identity`, `--force`, `--ci` | Struct fields match expected defaults (`env == "dev"`) and explicit flag overrides | `PASSED` |
+| `TC-01-03` | CLI (`assert_cmd`) | `envlock --help` & `--version` | Execute compiled binary with `--help`, `--version`, and invalid subcommand | `--help` / `--version` exit `0` with all 6 subcommands listed; invalid args exit `2` | `PASSED` |
+| `TC-01-04` | Build / Audit | Pure-Rust compilation | Run `cargo check`, `cargo test`, `cargo clippy -- -D warnings` | Compiles cleanly with `rustls-tls` (zero OpenSSL C dependency) and zero `.unwrap()` in `src/` | `PASSED` |
 
 ---
 
