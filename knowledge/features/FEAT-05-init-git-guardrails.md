@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-05` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet — fresh session, no mid-feature switch)* |
 | **Git Branch** | `feat/FEAT-05-init-git-guardrails` |
 | **PR Status** | `NOT_CREATED` (Target: `main`) |
@@ -24,23 +24,23 @@ Implement `src/git.rs` and the `envlock init` subcommand (`--env`, `--hook`, `--
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-05-01` | Implement `.gitignore` secret-pattern checker and idempotent updater (`src/git.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-05-03` | `NOT_STARTED` | [TASK-05-01-gitignore-guard.md](../tasks/TASK-05-01-gitignore-guard.md) |
-| `TASK-05-02` | Implement cross-platform LF-normalized `.git/hooks/pre-commit` installer (`--hook`) | `TASK-05-01` | `TASK-05-03` | `NOT_STARTED` | [TASK-05-02-precommit-hook-installer.md](../tasks/TASK-05-02-precommit-hook-installer.md) |
-| `TASK-05-03` | Wire `envlock init` command handler with local SSH `.pub` auto-detection | `TASK-05-01`, `TASK-05-02` | `TASK-05-04` | `NOT_STARTED` | [TASK-05-03-init-command-handler.md](../tasks/TASK-05-03-init-command-handler.md) |
-| `TASK-05-04` | Unit & CLI tests for `init`, `.gitignore`, and pre-commit hook, doc sync & PR (`FEAT-05`) | `TASK-05-03` | `FEAT-09` | `NOT_STARTED` | [TASK-05-04-test-docsync-pr.md](../tasks/TASK-05-04-test-docsync-pr.md) |
+| `TASK-05-01` | Implement `.gitignore` secret-pattern checker and idempotent updater (`src/git.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-05-03` | `COMPLETED` | [TASK-05-01-gitignore-guard.md](../tasks/TASK-05-01-gitignore-guard.md) |
+| `TASK-05-02` | Implement cross-platform LF-normalized `.git/hooks/pre-commit` installer (`--hook`) | `TASK-05-01` | `TASK-05-03` | `COMPLETED` | [TASK-05-02-precommit-hook-installer.md](../tasks/TASK-05-02-precommit-hook-installer.md) |
+| `TASK-05-03` | Wire `envlock init` command handler with local SSH `.pub` auto-detection | `TASK-05-01`, `TASK-05-02` | `TASK-05-04` | `COMPLETED` | [TASK-05-03-init-command-handler.md](../tasks/TASK-05-03-init-command-handler.md) |
+| `TASK-05-04` | Unit & CLI tests for `init`, `.gitignore`, and pre-commit hook, doc sync & PR (`FEAT-05`) | `TASK-05-03` | `FEAT-09` | `COMPLETED` | [TASK-05-04-test-docsync-pr.md](../tasks/TASK-05-04-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] `.gitignore` updater appends missing patterns once and is 100% idempotent on repeated `envlock init` runs.
-- [ ] Pre-commit hook file contains zero `\r` bytes (strict LF) and has `0o755` mode on Unix (`#[cfg(unix)]`).
-- [ ] `envlock init` initializes `.envlock.toml` cleanly using `dirs::home_dir()` / explicit key in isolated `tempfile` sandboxes without performing network calls (`INV-SEC-03`).
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
+- [x] `.gitignore` updater appends missing patterns once and is 100% idempotent on repeated `envlock init` runs.
+- [x] Pre-commit hook file contains zero `\r` bytes (strict LF) and has `0o755` mode on Unix (`#[cfg(unix)]`).
+- [x] `envlock init` initializes `.envlock.toml` cleanly using `dirs::home_dir()` / explicit key in isolated `tempfile` sandboxes without performing network calls (`INV-SEC-03`).
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Blocked on `FEAT-02` (`TASK-02-04`) and `FEAT-04` (`TASK-04-04`).
+* **Current Checkpoint:** `FEAT-05` implementation, Gate 1 (`tests/init_cli.rs`), Gate 2 review/challenge (87 tests passing, 0 bugs), and living doc sync complete; PR ready to open targeting `main`.
 * **PR Link:** _Pending_
