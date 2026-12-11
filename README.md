@@ -13,12 +13,12 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Specification, Architecture & CI Baseline (`1 / 9` features merged). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** Specification, Architecture & CI Baseline (`1 / 9` features merged; `FEAT-02` in review). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
 | [`FEAT-01`](./knowledge/features/FEAT-01-project-scaffold-cli.md) | Project Scaffold & `clap` CLI Foundation | `Done` |
-| [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `Planned` |
+| [`FEAT-02`](./knowledge/features/FEAT-02-config-schema-management.md) | `.envlock.toml` Deterministic Schema & Env Profiles | `In Review` |
 | [`FEAT-03`](./knowledge/features/FEAT-03-lossless-env-parser.md) | Lossless LF/CRLF `.env` Parser & `.env.example` Generator | `Planned` |
 | [`FEAT-04`](./knowledge/features/FEAT-04-age-crypto-engine.md) | Audited `age` Crypto Engine, Key Validation & `0600` Writer | `Planned` |
 | [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Planned` |
@@ -150,6 +150,8 @@ file = ".env.prod"
 encrypted = ".env.prod.enc"
 recipients = ["aman", "prod-ci"]
 ```
+
+Rules enforced on load: `version` must be `1`; environment names use letters, digits, `-` or `_`; `file`/`encrypted`/`example` must be relative paths without `..`; every alias in `[env.*].recipients` must exist in `[recipients]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
 
 ---
 

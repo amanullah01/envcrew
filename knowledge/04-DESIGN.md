@@ -146,6 +146,12 @@ pub struct EnvProfile {
   * `example = None` by default in `.envlock.toml` (matching BRD Section 3.2 `[env.prod]`), while `envlock check --env <name>` resolves `profile.example.unwrap_or(".env.example")` unless `.env.<name>.example` exists on disk.
 * Serialization always normalizes output to LF (`\n`) before writing to `.envlock.toml`.
 
+### 2.2a `EnvlockConfig` API (as implemented)
+
+* `from_toml_str` / `to_toml_string` (CRLF→LF, trailing newline) and `load_from_dir` / `save_to_dir(repo_root)`; version is probed first so a future `version` yields `UnsupportedVersion`.
+* `resolve_env_profile(repo_root, env) -> ResolvedEnvPaths { file, encrypted, example }`.
+* `upsert_recipient(env, alias, key)` (creates the env from `EnvProfile::for_env`, dedupes aliases), `resolve_env_recipient_keys(env) -> Vec<(alias, key)>`, `remove_recipient(alias, env, remove_all)` (prunes `[recipients]` entries no env references).
+
 ### 2.3 `ConfigError` (`thiserror`)
 
 * `NotFound(PathBuf)` — instructs user to run `envlock init`.
@@ -153,6 +159,8 @@ pub struct EnvProfile {
 * `EnvironmentNotFound(String)`
 * `UnknownRecipientAlias { env: String, alias: String }`
 * `NoRecipientsConfigured(String)`
+* `InvalidEnvName(String)` — env names limited to `[A-Za-z0-9_-]+` (they become file names).
+* `InvalidPath { env, path }` — `file`/`encrypted`/`example` must be relative with no `..` (blocks a hostile `.envlock.toml` redirecting `unlock` writes outside the repo).
 * `ParseError(#[from] toml::de::Error)` / `SerializeError(#[from] toml::ser::Error)` / `Io(#[from] std::io::Error)`
 
 ---

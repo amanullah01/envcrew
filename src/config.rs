@@ -1,1 +1,609 @@
-//! `.envlock.toml` schema and environment resolution (implemented in `FEAT-02`).
+//! `.envlock.toml` schema and environment resolution (`FEAT-02`).
+//!
+//! The config stores pinned recipient public keys and per-environment file
+//! mappings. `BTreeMap` keeps key order deterministic so Git diffs never
+//! shuffle, and every save is normalized to LF (`\n`) line endings.
+//!
+//! This module performs **no network access** (`INV-SEC-03`) and never holds
+//! secret values — only public keys and file paths (`INV-SEC-08`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Name of the config file at the repository root.
+pub const CONFIG_FILE_NAME: &str = ".envlock.toml";
+/// The only schema version this build understands.
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+/// Environment name that maps to the unsuffixed `.env` files.
+pub const DEFAULT_ENV_NAME: &str = "dev";
+
+/// Typed errors for config parsing, validation and mutation.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("`{}` not found — run `envlock init` first", .0.display())]
+    NotFound(PathBuf),
+    #[error(
+        "unsupported `.envlock.toml` version {found} (this envlock supports version {expected})"
+    )]
+    UnsupportedVersion { found: u32, expected: u32 },
+    #[error("environment `{0}` is not defined in `.envlock.toml`")]
+    EnvironmentNotFound(String),
+    #[error("environment `{env}` references unknown recipient alias `{alias}`")]
+    UnknownRecipientAlias { env: String, alias: String },
+    #[error("environment `{0}` has no recipients configured — run `envlock add` first")]
+    NoRecipientsConfigured(String),
+    #[error("invalid environment name `{0}` (use letters, digits, `-` or `_`)")]
+    InvalidEnvName(String),
+    #[error("environment `{env}` uses an unsafe path `{}` (must be relative, without `..`)", .path.display())]
+    InvalidPath { env: String, path: PathBuf },
+    #[error("failed to parse `.envlock.toml`: {0}")]
+    ParseError(#[from] toml::de::Error),
+    #[error("failed to serialize `.envlock.toml`: {0}")]
+    SerializeError(#[from] toml::ser::Error),
+    #[error("I/O error on `.envlock.toml`: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Parsed `.envlock.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvlockConfig {
+    pub version: u32,
+    /// Pinned recipient public keys, keyed by alias.
+    #[serde(default)]
+    pub recipients: BTreeMap<String, String>,
+    /// Per-environment file mappings and recipient alias lists.
+    #[serde(default)]
+    pub env: BTreeMap<String, EnvProfile>,
+}
+
+/// One `[env.<name>]` section.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvProfile {
+    pub file: PathBuf,
+    pub encrypted: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<PathBuf>,
+    /// Aliases into the top-level `[recipients]` table.
+    #[serde(default)]
+    pub recipients: Vec<String>,
+}
+
+/// An environment's files resolved against a repository root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedEnvPaths {
+    pub file: PathBuf,
+    pub encrypted: PathBuf,
+    pub example: Option<PathBuf>,
+}
+
+impl EnvProfile {
+    /// Default profile for an environment name: `dev` maps to `.env`,
+    /// anything else to `.env.<name>`.
+    pub fn for_env(env_name: &str) -> Self {
+        if env_name == DEFAULT_ENV_NAME {
+            Self {
+                file: PathBuf::from(".env"),
+                encrypted: PathBuf::from(".env.enc"),
+                example: Some(PathBuf::from(".env.example")),
+                recipients: Vec::new(),
+            }
+        } else {
+            Self {
+                file: PathBuf::from(format!(".env.{env_name}")),
+                encrypted: PathBuf::from(format!(".env.{env_name}.enc")),
+                example: None,
+                recipients: Vec::new(),
+            }
+        }
+    }
+}
+
+impl Default for EnvlockConfig {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_SCHEMA_VERSION,
+            recipients: BTreeMap::new(),
+            env: BTreeMap::new(),
+        }
+    }
+}
+
+/// Only the schema version, parsed first so a future-version file reports
+/// `UnsupportedVersion` instead of a confusing field error.
+#[derive(Deserialize)]
+struct VersionProbe {
+    version: u32,
+}
+
+impl EnvlockConfig {
+    /// Path of the config file inside `repo_root`.
+    pub fn path_in(repo_root: &Path) -> PathBuf {
+        repo_root.join(CONFIG_FILE_NAME)
+    }
+
+    /// Parse and validate config text (LF or CRLF).
+    pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
+        let text = normalize_lf(text);
+        let probe: VersionProbe = toml::from_str(&text)?;
+        if probe.version != CURRENT_SCHEMA_VERSION {
+            return Err(ConfigError::UnsupportedVersion {
+                found: probe.version,
+                expected: CURRENT_SCHEMA_VERSION,
+            });
+        }
+        let config: Self = toml::from_str(&text)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Serialize deterministically, LF-only, with a trailing newline.
+    pub fn to_toml_string(&self) -> Result<String, ConfigError> {
+        let mut out = normalize_lf(&toml::to_string(self)?);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    /// Load `.envlock.toml` from `repo_root`.
+    pub fn load_from_dir(repo_root: &Path) -> Result<Self, ConfigError> {
+        let path = Self::path_in(repo_root);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ConfigError::NotFound(path));
+            }
+            Err(err) => return Err(ConfigError::Io(err)),
+        };
+        Self::from_toml_str(&text)
+    }
+
+    /// Save `.envlock.toml` into `repo_root` with LF line endings.
+    pub fn save_to_dir(&self, repo_root: &Path) -> Result<(), ConfigError> {
+        let text = self.to_toml_string()?;
+        fs::write(Self::path_in(repo_root), text.as_bytes())?;
+        Ok(())
+    }
+
+    /// Reject env names and paths that could escape the repository root.
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (name, profile) in &self.env {
+            validate_env_name(name)?;
+            let paths = [
+                Some(&profile.file),
+                Some(&profile.encrypted),
+                profile.example.as_ref(),
+            ];
+            for path in paths.into_iter().flatten() {
+                if !is_safe_relative(path) {
+                    return Err(ConfigError::InvalidPath {
+                        env: name.clone(),
+                        path: path.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Profile for `env_name`, or `EnvironmentNotFound`.
+    pub fn profile(&self, env_name: &str) -> Result<&EnvProfile, ConfigError> {
+        self.env
+            .get(env_name)
+            .ok_or_else(|| ConfigError::EnvironmentNotFound(env_name.to_string()))
+    }
+
+    /// Resolve an environment's `file`, `encrypted` and `example` paths
+    /// relative to `repo_root`.
+    pub fn resolve_env_profile(
+        &self,
+        repo_root: &Path,
+        env_name: &str,
+    ) -> Result<ResolvedEnvPaths, ConfigError> {
+        let profile = self.profile(env_name)?;
+        Ok(ResolvedEnvPaths {
+            file: repo_root.join(&profile.file),
+            encrypted: repo_root.join(&profile.encrypted),
+            example: profile.example.as_ref().map(|p| repo_root.join(p)),
+        })
+    }
+
+    /// Pin `alias` -> `public_key` and add the alias to `env_name`, creating
+    /// the environment with default paths if it does not exist yet. The alias
+    /// list never contains duplicates.
+    pub fn upsert_recipient(
+        &mut self,
+        env_name: &str,
+        alias: &str,
+        public_key: &str,
+    ) -> Result<(), ConfigError> {
+        validate_env_name(env_name)?;
+        self.recipients
+            .insert(alias.to_string(), public_key.to_string());
+        let profile = self
+            .env
+            .entry(env_name.to_string())
+            .or_insert_with(|| EnvProfile::for_env(env_name));
+        if !profile.recipients.iter().any(|a| a == alias) {
+            profile.recipients.push(alias.to_string());
+        }
+        Ok(())
+    }
+
+    /// Resolve `(alias, public_key)` pairs for an environment, in the order
+    /// the aliases are listed. Fails on an unknown environment, zero
+    /// recipients, or an alias missing from `[recipients]`.
+    pub fn resolve_env_recipient_keys(
+        &self,
+        env_name: &str,
+    ) -> Result<Vec<(String, String)>, ConfigError> {
+        let profile = self.profile(env_name)?;
+        if profile.recipients.is_empty() {
+            return Err(ConfigError::NoRecipientsConfigured(env_name.to_string()));
+        }
+        profile
+            .recipients
+            .iter()
+            .map(|alias| {
+                self.recipients
+                    .get(alias)
+                    .map(|key| (alias.clone(), key.clone()))
+                    .ok_or_else(|| ConfigError::UnknownRecipientAlias {
+                        env: env_name.to_string(),
+                        alias: alias.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    /// Remove `alias` from `env_name`, or from every environment when
+    /// `remove_all` is set. Afterwards the `[recipients]` entry is pruned if
+    /// no environment references it any more.
+    ///
+    /// Fails with `UnknownRecipientAlias` when the alias is absent from the
+    /// target scope, and `EnvironmentNotFound` for an unknown single env.
+    pub fn remove_recipient(
+        &mut self,
+        alias: &str,
+        env_name: &str,
+        remove_all: bool,
+    ) -> Result<(), ConfigError> {
+        if remove_all {
+            let mut found = self.recipients.contains_key(alias);
+            for profile in self.env.values_mut() {
+                let before = profile.recipients.len();
+                profile.recipients.retain(|a| a != alias);
+                found |= profile.recipients.len() != before;
+            }
+            if !found {
+                return Err(ConfigError::UnknownRecipientAlias {
+                    env: "all".to_string(),
+                    alias: alias.to_string(),
+                });
+            }
+            self.recipients.remove(alias);
+            return Ok(());
+        }
+
+        let profile = self
+            .env
+            .get_mut(env_name)
+            .ok_or_else(|| ConfigError::EnvironmentNotFound(env_name.to_string()))?;
+        let before = profile.recipients.len();
+        profile.recipients.retain(|a| a != alias);
+        if profile.recipients.len() == before {
+            return Err(ConfigError::UnknownRecipientAlias {
+                env: env_name.to_string(),
+                alias: alias.to_string(),
+            });
+        }
+        let still_used = self
+            .env
+            .values()
+            .any(|p| p.recipients.iter().any(|a| a == alias));
+        if !still_used {
+            self.recipients.remove(alias);
+        }
+        Ok(())
+    }
+}
+
+/// Convert CRLF (and lone CR) to LF.
+fn normalize_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Env names become part of file names, so keep them to a safe alphabet.
+fn validate_env_name(name: &str) -> Result<(), ConfigError> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(ConfigError::InvalidEnvName(name.to_string()))
+    }
+}
+
+/// A path is safe if it is relative and only descends (`a/b`, no `..`).
+fn is_safe_relative(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BRD_TOML: &str = r#"version = 1
+
+[recipients]
+aman = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKey1"
+prod-ci = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+teammate = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKey2"
+
+[env.dev]
+file = ".env"
+encrypted = ".env.enc"
+example = ".env.example"
+recipients = ["aman", "teammate"]
+
+[env.prod]
+file = ".env.prod"
+encrypted = ".env.prod.enc"
+recipients = ["aman", "prod-ci"]
+"#;
+
+    fn sample() -> EnvlockConfig {
+        EnvlockConfig::from_toml_str(BRD_TOML).expect("BRD sample parses")
+    }
+
+    // TC-02-01
+    #[test]
+    fn round_trip_is_deterministic_lf_only() {
+        let config = sample();
+        let first = config.to_toml_string().expect("serialize");
+        let second = EnvlockConfig::from_toml_str(&first)
+            .expect("reparse")
+            .to_toml_string()
+            .expect("serialize again");
+        assert_eq!(first, second);
+        assert!(!first.contains('\r'));
+        assert_eq!(first, BRD_TOML);
+    }
+
+    #[test]
+    fn crlf_input_is_accepted_and_saved_as_lf() {
+        let crlf = BRD_TOML.replace('\n', "\r\n");
+        let config = EnvlockConfig::from_toml_str(&crlf).expect("CRLF parses");
+        assert_eq!(config, sample());
+        assert!(!config.to_toml_string().expect("serialize").contains('\r'));
+    }
+
+    // TC-02-02
+    #[test]
+    fn default_env_paths() {
+        let dev = EnvProfile::for_env("dev");
+        assert_eq!(dev.file, PathBuf::from(".env"));
+        assert_eq!(dev.encrypted, PathBuf::from(".env.enc"));
+        assert_eq!(dev.example, Some(PathBuf::from(".env.example")));
+
+        let prod = EnvProfile::for_env("prod");
+        assert_eq!(prod.file, PathBuf::from(".env.prod"));
+        assert_eq!(prod.encrypted, PathBuf::from(".env.prod.enc"));
+        assert_eq!(prod.example, None);
+    }
+
+    #[test]
+    fn resolve_env_profile_joins_repo_root() {
+        let root = Path::new("repo");
+        let resolved = sample().resolve_env_profile(root, "dev").expect("dev");
+        assert_eq!(resolved.file, root.join(".env"));
+        assert_eq!(resolved.encrypted, root.join(".env.enc"));
+        assert_eq!(resolved.example, Some(root.join(".env.example")));
+        assert_eq!(
+            sample()
+                .resolve_env_profile(root, "prod")
+                .expect("prod")
+                .example,
+            None
+        );
+    }
+
+    // TC-02-03
+    #[test]
+    fn upsert_creates_env_and_dedupes_aliases() {
+        let mut config = EnvlockConfig::default();
+        config
+            .upsert_recipient("dev", "aman", "key-a")
+            .expect("add");
+        config
+            .upsert_recipient("dev", "aman", "key-a")
+            .expect("re-add");
+        config
+            .upsert_recipient("prod", "aman", "key-a")
+            .expect("prod");
+        assert_eq!(config.env["dev"].recipients, vec!["aman"]);
+        assert_eq!(config.env["dev"], {
+            let mut p = EnvProfile::for_env("dev");
+            p.recipients = vec!["aman".to_string()];
+            p
+        });
+        assert_eq!(config.env["prod"].file, PathBuf::from(".env.prod"));
+        assert_eq!(config.recipients.len(), 1);
+    }
+
+    #[test]
+    fn single_env_removal_keeps_alias_used_elsewhere() {
+        let mut config = sample();
+        config
+            .remove_recipient("aman", "dev", false)
+            .expect("remove");
+        assert_eq!(config.env["dev"].recipients, vec!["teammate"]);
+        assert!(config.env["prod"].recipients.contains(&"aman".to_string()));
+        assert!(config.recipients.contains_key("aman"));
+    }
+
+    #[test]
+    fn single_env_removal_prunes_unreferenced_alias() {
+        let mut config = sample();
+        config
+            .remove_recipient("teammate", "dev", false)
+            .expect("remove");
+        assert!(!config.recipients.contains_key("teammate"));
+    }
+
+    #[test]
+    fn remove_all_clears_every_env_and_global_entry() {
+        let mut config = sample();
+        config
+            .remove_recipient("aman", "dev", true)
+            .expect("remove all");
+        assert!(!config.recipients.contains_key("aman"));
+        assert!(config
+            .env
+            .values()
+            .all(|p| !p.recipients.contains(&"aman".to_string())));
+    }
+
+    #[test]
+    fn removing_absent_alias_or_env_fails() {
+        let mut config = sample();
+        assert!(matches!(
+            config.remove_recipient("ghost", "dev", false),
+            Err(ConfigError::UnknownRecipientAlias { .. })
+        ));
+        assert!(matches!(
+            config.remove_recipient("ghost", "dev", true),
+            Err(ConfigError::UnknownRecipientAlias { .. })
+        ));
+        assert!(matches!(
+            config.remove_recipient("aman", "staging", false),
+            Err(ConfigError::EnvironmentNotFound(_))
+        ));
+        // prod-ci is not in dev
+        assert!(matches!(
+            config.remove_recipient("prod-ci", "dev", false),
+            Err(ConfigError::UnknownRecipientAlias { .. })
+        ));
+    }
+
+    #[test]
+    fn resolve_keys_returns_pinned_keys_in_order() {
+        let keys = sample().resolve_env_recipient_keys("dev").expect("keys");
+        assert_eq!(keys[0].0, "aman");
+        assert_eq!(keys[1].0, "teammate");
+        assert!(keys[0].1.starts_with("ssh-ed25519 "));
+    }
+
+    // TC-02-04
+    #[test]
+    fn load_missing_file_is_not_found() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(matches!(
+            EnvlockConfig::load_from_dir(dir.path()),
+            Err(ConfigError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn unsupported_version_is_rejected() {
+        for v in [2, 99] {
+            let text = format!("version = {v}\n");
+            assert!(matches!(
+                EnvlockConfig::from_toml_str(&text),
+                Err(ConfigError::UnsupportedVersion { found, expected: 1 }) if found == v
+            ));
+        }
+    }
+
+    #[test]
+    fn zero_recipients_is_rejected() {
+        let mut config = EnvlockConfig::default();
+        config.env.insert("dev".into(), EnvProfile::for_env("dev"));
+        assert!(matches!(
+            config.resolve_env_recipient_keys("dev"),
+            Err(ConfigError::NoRecipientsConfigured(_))
+        ));
+    }
+
+    #[test]
+    fn dangling_alias_is_rejected() {
+        let mut config = sample();
+        config.recipients.remove("teammate");
+        assert!(matches!(
+            config.resolve_env_recipient_keys("dev"),
+            Err(ConfigError::UnknownRecipientAlias { ref alias, .. }) if alias == "teammate"
+        ));
+    }
+
+    #[test]
+    fn unknown_env_is_rejected() {
+        assert!(matches!(
+            sample().resolve_env_recipient_keys("staging"),
+            Err(ConfigError::EnvironmentNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_toml_is_parse_error() {
+        assert!(matches!(
+            EnvlockConfig::from_toml_str("version = "),
+            Err(ConfigError::ParseError(_))
+        ));
+    }
+
+    // Security hardening: a hostile config must not point outside the repo.
+    #[test]
+    fn path_traversal_and_absolute_paths_are_rejected() {
+        for bad in ["../outside", "/etc/passwd", "a/../../b"] {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \"{bad}\"\nencrypted = \".env.enc\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_env_names_are_rejected() {
+        let mut config = EnvlockConfig::default();
+        for bad in ["", "../x", "a/b", "pro d"] {
+            assert!(matches!(
+                config.upsert_recipient(bad, "aman", "k"),
+                Err(ConfigError::InvalidEnvName(_))
+            ));
+        }
+        let text = "version = 1\n[env.\"a/b\"]\nfile = \".env\"\nencrypted = \".env.enc\"\nrecipients = []\n";
+        assert!(matches!(
+            EnvlockConfig::from_toml_str(text),
+            Err(ConfigError::InvalidEnvName(_))
+        ));
+    }
+
+    #[test]
+    fn save_then_load_round_trips_on_disk_with_lf_bytes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = sample();
+        config.save_to_dir(dir.path()).expect("save");
+        let bytes = fs::read(EnvlockConfig::path_in(dir.path())).expect("read");
+        assert!(!bytes.contains(&b'\r'));
+        assert_eq!(bytes, BRD_TOML.as_bytes());
+        assert_eq!(
+            EnvlockConfig::load_from_dir(dir.path()).expect("load"),
+            config
+        );
+    }
+}
