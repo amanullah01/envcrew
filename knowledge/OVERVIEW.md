@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 3 complete — FEAT-05 (PR #7), FEAT-06 (PR #10), FEAT-07 (PR #8) merged; FEAT-08 (PR #9) ready; Wave 4 (FEAT-09) next` |
+| **Current Phase** | `Wave 3 complete — FEAT-05 (PR #7), FEAT-06 (PR #10), FEAT-07 (PR #8), and FEAT-08 (PR #9) merged; Wave 4 (FEAT-09) unblocked` |
 | **Features Completed** | `8 / 9` (`89%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
 | **Tasks Completed** | `29 / 32` (`91%`) |
 | **Test Cases Passed** | `30 / 35` (`86%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-05-01..03`, `TC-06-01..04`, `TC-07-01..03`, `TC-08-01..03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) *(Wave 4 — unblocked after PR #9 merges)* |
+| **Current / Next Feature to Start** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) *(Wave 4 unblocked)* |
 | **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(FEAT-09)* |
 | **Current / Next Task to Resume** | [TASK-09-01](./tasks/TASK-09-01-e2e-cli-integration-suite.md) |
 | **Required Feature Branch** | `feat/FEAT-09-e2e-quality-release-docs` |
-| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. |
+| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. `FEAT-08` merged via PR #9. |
 | **Last Updated** | `2026-12-11` |
 
 ---
@@ -100,7 +100,7 @@
 | [TASK-07-03](./tasks/TASK-07-03-test-docsync-pr.md) | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Feature tests for `lock`/`unlock`, doc sync & Git PR (`FEAT-07`) | `TASK-07-01`, `TASK-07-02` | `FEAT-09` | `COMPLETED` | Merged to `main` via PR #8 |
 | [TASK-08-01](./tasks/TASK-08-01-drift-diff-engine.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Implement key-set drift analyzer & colored diff (`src/diff.rs`) | `TASK-02-04`, `TASK-03-03` | `TASK-08-02` | `COMPLETED` | Done on `feat/FEAT-08-drift-checker` |
 | [TASK-08-02](./tasks/TASK-08-02-check-command-ci.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Wire `envlock check [--env <ENV>] [--ci]` with exit codes `0` / `1` | `TASK-08-01` | `TASK-08-03` | `COMPLETED` | Done on `feat/FEAT-08-drift-checker` |
-| [TASK-08-03](./tasks/TASK-08-03-test-docsync-pr.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Unit & CLI tests for `envlock check`, doc sync & Git PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `COMPLETED` | Gate 1+2 passed; PR #9 open |
+| [TASK-08-03](./tasks/TASK-08-03-test-docsync-pr.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Unit & CLI tests for `envlock check`, doc sync & Git PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `COMPLETED` | Merged to `main` via PR #9 |
 | [TASK-09-01](./tasks/TASK-09-01-e2e-cli-integration-suite.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Build full E2E CLI lifecycle & revocation tests (`cli_integration.rs`) | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `NOT_STARTED` | Waiting on `FEAT-05..08` |
 | [TASK-09-02](./tasks/TASK-09-02-security-clippy-audit.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Execute security invariant audit (`INV-SEC-01..08`) & lint scan | `TASK-09-01` | `TASK-09-03` | `NOT_STARTED` | Waiting on `TASK-09-01` |
 | [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Author `README.md`, dual licenses & OSS governance docs, final sync & PR | `TASK-09-02` | `v0.1 Release` | `NOT_STARTED` | Final v0.1 MVP PR gate |
