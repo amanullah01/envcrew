@@ -46,7 +46,31 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 
 ## Installation
 
-`envlock` is a single self-contained binary for **Linux**, **macOS**, and **Windows**. It needs Rust `1.80+` to build and has **no OpenSSL or C toolchain dependency** (TLS uses `rustls`).
+`envlock` ships as a **single self-contained binary** for **Linux**, **macOS**, and **Windows**—**no Rust toolchain or OpenSSL required**.
+
+### Pre-built Binaries (Recommended — No Rust Required)
+
+Download the archive for your platform from [**GitHub Releases**](https://github.com/amanullah01/envlock/releases), verify against `SHA256SUMS.txt`, and place `envlock` on your `PATH`:
+
+| Platform | Target Archive |
+| :--- | :--- |
+| **Linux (x86_64)** | `envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| **Linux (ARM64)** | `envlock-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
+| **macOS (Apple Silicon)** | `envlock-v0.1.0-aarch64-apple-darwin.tar.gz` |
+| **macOS (Intel)** | `envlock-v0.1.0-x86_64-apple-darwin.tar.gz` |
+| **Windows (x86_64)** | `envlock-v0.1.0-x86_64-pc-windows-msvc.zip` |
+
+```bash
+# Example: Linux x86_64
+curl -fsSLO https://github.com/amanullah01/envlock/releases/download/v0.1.0/envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+sudo install -m 755 envlock-v0.1.0-x86_64-unknown-linux-gnu/envlock /usr/local/bin/envlock
+
+# Verify
+envlock --version   # envlock 0.1.0
+```
+
+### Build from Source (Rust `1.80+`)
 
 ```bash
 # Install the tagged v0.1.0 release with Cargo (Linux, macOS, Windows)
@@ -56,13 +80,7 @@ cargo install --git https://github.com/amanullah01/envlock.git --tag v0.1.0 --lo
 git clone https://github.com/amanullah01/envlock.git
 cd envlock
 cargo install --path . --locked
-
-# Verify
-envlock --version   # envlock 0.1.0
 ```
-
-> [!NOTE]
-> Pre-built binaries on GitHub Releases and `cargo install envlock` from crates.io are planned follow-ups after the `v0.1.0` tag. Until then, use the Cargo commands above.
 
 ---
 

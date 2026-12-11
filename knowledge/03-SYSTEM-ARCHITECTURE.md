@@ -41,7 +41,8 @@ envlock/
 ├── .github/
 │   ├── pull_request_template.md
 │   └── workflows/
-│       └── ci.yml               # Multi-OS (Linux, macOS, Windows) fmt, clippy, test & security gate
+│       ├── ci.yml               # Multi-OS (Linux, macOS, Windows) fmt, clippy, test & security gate
+│       └── release.yml          # Tag-triggered (`v*`) cross-platform binary & SHA256SUMS publisher
 ├── knowledge/                   # Living specification, architecture, workflows, features, tasks & rules
 ├── AGENTS.md                    # Root AI agent & contributor rules and release workflow
 ├── Cargo.toml                   # Package manifest (v0.1.0, MIT OR Apache-2.0)
