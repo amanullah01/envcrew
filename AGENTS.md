@@ -52,6 +52,7 @@ Every feature **must** pass all assigned test cases in [`knowledge/05-TEST-PLAN.
 ## 3. Branching, Pull Request & CI Workflow
 
 - **Trunk-based development (`main` is protected):** Never develop or commit feature code directly on `main`. Keep `main` always passing `cargo test` and ready to release.
+- **Status-only exception:** Pure status bookkeeping (status values/checkboxes in `knowledge/OVERVIEW.md`, `features/*`, `tasks/*`, `TC-XX-*` status cells in `05-TEST-PLAN.md`, the `README.md` roadmap status table, PR links, and handoff-log entries) may be committed and pushed directly to `main` as `docs(status): ...` with no branch or PR. Everything else still needs a branch and PR. See [`knowledge/RULES.md` Rule 1](./knowledge/RULES.md).
 - **Short-lived feature/work branches:** Create a dedicated branch from up-to-date `main` for every unit of work:
   - Tracked features: `feat/FEAT-XX-<slug>` (e.g., `feat/FEAT-01-project-scaffold-cli`)
   - Bug fixes: `fix/<slug>`
