@@ -10,6 +10,7 @@
 ## Rule 1 — Git Branching & Pull Request Policy (No Direct Feature Work on `main`)
 
 1. **Protected `main` Principle:** **Never** implement, commit, or push feature code directly on the `main` branch. `main` only receives stable baselines and reviewed Pull Requests (PRs).
+   * **Status-Only Exception (maintainer-approved):** Pure progress/status bookkeeping may be committed and pushed **directly to `main`** with no branch or PR (e.g., `docs(status): ...`). This covers only: status values and checkboxes in `knowledge/OVERVIEW.md`, `knowledge/features/*`, `knowledge/tasks/*`; `TC-XX-*` status cells in `knowledge/05-TEST-PLAN.md`; the roadmap status table in `README.md`; PR links; and `Saved Progress & Session Handoff Log` entries. Anything else (source code, specs, design, workflows, rules, CI, scope or wording changes) still requires a branch and PR.
 2. **One Branch Per Feature:** Every feature (`FEAT-01` through `FEAT-09`) must be developed on its own dedicated branch created from an up-to-date `main`:
    * **Branch Naming Format:** `feat/<FEATURE-ID>-<kebab-slug>`
    * Examples:
