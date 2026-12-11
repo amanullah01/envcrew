@@ -13,7 +13,7 @@
 
 ## Project Status (`v0.1.0` MVP Roadmap)
 
-> **Current Stage:** Wave 3 in progress (`7 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
+> **Current Stage:** Wave 3 Complete — Ready for Wave 4 (`8 / 9` features implemented). See [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) for live task-by-task progress.
 
 | Feature ID | Capability | Status |
 | :--- | :--- | :--- |
@@ -24,7 +24,7 @@
 | [`FEAT-05`](./knowledge/features/FEAT-05-init-git-guardrails.md) | `envlock init` — `.gitignore` Guard & Pre-Commit Leak Blocker | `Done` |
 | [`FEAT-06`](./knowledge/features/FEAT-06-recipient-management.md) | `envlock add` / `remove` — GitHub SSH Key TOFU Pinning | `Done` |
 | [`FEAT-07`](./knowledge/features/FEAT-07-lock-unlock-commands.md) | `envlock lock` / `unlock` — Offline Multi-Recipient Workflows | `Done` |
-| [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Planned` |
+| [`FEAT-08`](./knowledge/features/FEAT-08-drift-checker.md) | `envlock check` — Colored Key Drift Detection for Dev & CI | `Done` |
 | [`FEAT-09`](./knowledge/features/FEAT-09-e2e-quality-release-docs.md) | End-to-End Integration Suite, Security Audit & `v0.1.0` Release | `Planned` |
 
 ---

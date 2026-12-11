@@ -10,14 +10,11 @@ pub mod env_parser;
 pub mod git;
 pub mod github;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use crate::cli::{Cli, Commands};
 
 /// Dispatch a parsed CLI invocation to its command handler.
-///
-/// Command handlers are implemented incrementally by later features
-/// (`FEAT-05`..`FEAT-08`); until then each reports a clear error.
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Init {
@@ -40,13 +37,8 @@ pub fn run(cli: Cli) -> Result<()> {
             identity,
             force,
         } => commands::unlock::run(&env, identity.as_deref(), force),
-        Commands::Check { .. } => not_implemented("check"),
+        Commands::Check { env, ci } => commands::check::run(env, ci),
     }
-}
-
-#[allow(dead_code)]
-fn not_implemented(name: &str) -> Result<()> {
-    bail!("the `{name}` command is not implemented yet")
 }
 
 #[cfg(test)]
