@@ -6,7 +6,7 @@
 | **Status** | `TESTING` |
 | **Recommended Model Tier** | `Fast / Efficient` *(e.g., Gemini Flash — fresh session, no mid-feature switch)* |
 | **Git Branch** | `feat/FEAT-01-project-scaffold-cli` |
-| **PR Status** | `PENDING_PUSH` (Target: `main`) |
+| **PR Status** | `OPEN` (Target: `main`) |
 | **Required Test Cases** | `TC-01-01` .. `TC-01-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | `None` (Root Foundation Feature) |
 | **Blocks (Features)** | [FEAT-02](./FEAT-02-config-schema-management.md), [FEAT-03](./FEAT-03-lossless-env-parser.md), [FEAT-04](./FEAT-04-age-crypto-engine.md) |
@@ -44,4 +44,4 @@ Bootstrap the `envlock` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `s
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** TASK-01-01..03 complete; fmt, clippy and 12 tests pass (TC-01-01..04 PASSED). Remaining: push branch, open PR, pass CI.
-* **PR Link:** _Pending_
+* **PR Link:** https://github.com/amanullah01/envlock/pull/1
