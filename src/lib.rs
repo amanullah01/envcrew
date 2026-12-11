@@ -2,6 +2,7 @@
 //! GitHub SSH keys. Zero cloud, zero config.
 
 pub mod cli;
+pub mod commands;
 pub mod config;
 pub mod crypto;
 pub mod diff;
@@ -24,10 +25,11 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Remove { .. } => not_implemented("remove"),
         Commands::Lock { .. } => not_implemented("lock"),
         Commands::Unlock { .. } => not_implemented("unlock"),
-        Commands::Check { .. } => not_implemented("check"),
+        Commands::Check { env, ci } => commands::check::run(env, ci),
     }
 }
 
+#[allow(dead_code)]
 fn not_implemented(name: &str) -> Result<()> {
     bail!("the `{name}` command is not implemented yet")
 }

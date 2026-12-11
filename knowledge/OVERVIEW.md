@@ -11,9 +11,9 @@
 | Field | Current Saved Value |
 | :--- | :--- |
 | **Current Phase** | `Wave 2 complete — FEAT-02 (PR #4), FEAT-03 (PR #5), and FEAT-04 (PR #6) merged; Wave 3 unblocked` |
-| **Features Completed** | `4 / 9` (`44%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
-| **Tasks Completed** | `15 / 32` (`47%`) |
-| **Test Cases Passed** | `17 / 35` (`49%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Features Completed** | `5 / 9` (`56%`) — *Features stay undone (`IN_PROGRESS`/`TESTING`) until 100% of their `TC-XX-*` tests pass* |
+| **Tasks Completed** | `18 / 32` (`56%`) |
+| **Test Cases Passed** | `20 / 35` (`57%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-08-01..03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | [FEAT-05](./features/FEAT-05-init-git-guardrails.md), [FEAT-06](./features/FEAT-06-recipient-management.md), [FEAT-07](./features/FEAT-07-lock-unlock-commands.md), or [FEAT-08](./features/FEAT-08-drift-checker.md) *(Wave 3 unblocked)* |
 | **Recommended Model Tier (Next Feature)** | `Balanced Coding` *(FEAT-05..07)* or `Fast / Efficient` *(FEAT-08)* |
 | **Current / Next Task to Resume** | [TASK-05-01](./tasks/TASK-05-01-gitignore-guard.md) (FEAT-05) / [TASK-06-01](./tasks/TASK-06-01-github-keys-fetcher.md) (FEAT-06) / [TASK-07-01](./tasks/TASK-07-01-lock-command-handler.md) (FEAT-07) / [TASK-08-01](./tasks/TASK-08-01-drift-diff-engine.md) (FEAT-08) |
@@ -61,7 +61,7 @@
 | **3** | [FEAT-05](./features/FEAT-05-init-git-guardrails.md) | Repo Initialization & Git Guardrails (`init`) | `Balanced Coding` | `feat/FEAT-05-init-git-guardrails` | `FEAT-02`, `FEAT-04` | `FEAT-09` | 4 | `TC-05-01..03` (3) | `NOT_STARTED` | `-` |
 | **3** | [FEAT-06](./features/FEAT-06-recipient-management.md) | GitHub Key Fetcher & Recipients (`add`/`remove`) | `Balanced Coding` | `feat/FEAT-06-recipient-management` | `FEAT-02`, `FEAT-04` | `FEAT-09` | 4 | `TC-06-01..04` (4) | `NOT_STARTED` | `-` |
 | **3** | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Secret Lock & Unlock Commands (`lock`/`unlock`) | `Balanced Coding` | `feat/FEAT-07-lock-unlock-commands` | `FEAT-02..04` | `FEAT-09` | 3 | `TC-07-01..03` (3) | `NOT_STARTED` | `-` |
-| **3** | [FEAT-08](./features/FEAT-08-drift-checker.md) | Environment Drift Checker (`check`) | `Fast / Efficient` | `feat/FEAT-08-drift-checker` | `FEAT-02`, `FEAT-03` | `FEAT-09` | 3 | `TC-08-01..03` (3) | `NOT_STARTED` | `-` |
+| **3** | [FEAT-08](./features/FEAT-08-drift-checker.md) | Environment Drift Checker (`check`) | `Fast / Efficient` | `feat/FEAT-08-drift-checker` | `FEAT-02`, `FEAT-03` | `FEAT-09` | 3 | `TC-08-01..03` (3) | `COMPLETED` | `-` |
 | **4** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | E2E Integration Suite, Security Audit & Docs | `High-Reasoning` | `feat/FEAT-09-e2e-quality-release-docs` | `FEAT-05..08` | `v0.1 Release` | 3 | `TC-09-01..05` (5) | `NOT_STARTED` | `-` |
 
 ---
@@ -98,9 +98,9 @@
 | [TASK-07-01](./tasks/TASK-07-01-lock-command-handler.md) | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Implement `envlock lock` (offline encryption & `.env.example` sync) | `TASK-02-04`, `TASK-03-03`, `TASK-04-04` | `TASK-07-03` | `NOT_STARTED` | Ready to start (`FEAT-02..04` merged) |
 | [TASK-07-02](./tasks/TASK-07-02-unlock-command-handler.md) | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Implement `envlock unlock` (identity chain, overwrite guard, `0600`) | `TASK-02-04`, `TASK-04-04` | `TASK-07-03` | `NOT_STARTED` | Ready to start (`FEAT-02` & `FEAT-04` merged) |
 | [TASK-07-03](./tasks/TASK-07-03-test-docsync-pr.md) | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Feature tests for `lock`/`unlock`, doc sync & Git PR (`FEAT-07`) | `TASK-07-01`, `TASK-07-02` | `FEAT-09` | `NOT_STARTED` | Mandatory `FEAT-07` PR gate |
-| [TASK-08-01](./tasks/TASK-08-01-drift-diff-engine.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Implement key-set drift analyzer & colored diff (`src/diff.rs`) | `TASK-02-04`, `TASK-03-03` | `TASK-08-02` | `NOT_STARTED` | Ready to start (`FEAT-02` & `FEAT-03` merged) |
-| [TASK-08-02](./tasks/TASK-08-02-check-command-ci.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Wire `envlock check [--env <ENV>] [--ci]` with exit codes `0` / `1` | `TASK-08-01` | `TASK-08-03` | `NOT_STARTED` | Waiting on `TASK-08-01` |
-| [TASK-08-03](./tasks/TASK-08-03-test-docsync-pr.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Unit & CLI tests for `envlock check`, doc sync & Git PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `NOT_STARTED` | Mandatory `FEAT-08` PR gate |
+| [TASK-08-01](./tasks/TASK-08-01-drift-diff-engine.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Implement key-set drift analyzer & colored diff (`src/diff.rs`) | `TASK-02-04`, `TASK-03-03` | `TASK-08-02` | `COMPLETED` | Done on `feat/FEAT-08-drift-checker` |
+| [TASK-08-02](./tasks/TASK-08-02-check-command-ci.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Wire `envlock check [--env <ENV>] [--ci]` with exit codes `0` / `1` | `TASK-08-01` | `TASK-08-03` | `COMPLETED` | Done on `feat/FEAT-08-drift-checker` |
+| [TASK-08-03](./tasks/TASK-08-03-test-docsync-pr.md) | [FEAT-08](./features/FEAT-08-drift-checker.md) | Unit & CLI tests for `envlock check`, doc sync & Git PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `COMPLETED` | Gate 1+2 passed (82 tests); PR ready to open |
 | [TASK-09-01](./tasks/TASK-09-01-e2e-cli-integration-suite.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Build full E2E CLI lifecycle & revocation tests (`cli_integration.rs`) | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `NOT_STARTED` | Waiting on `FEAT-05..08` |
 | [TASK-09-02](./tasks/TASK-09-02-security-clippy-audit.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Execute security invariant audit (`INV-SEC-01..08`) & lint scan | `TASK-09-01` | `TASK-09-03` | `NOT_STARTED` | Waiting on `TASK-09-01` |
 | [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Author `README.md`, dual licenses & OSS governance docs, final sync & PR | `TASK-09-02` | `v0.1 Release` | `NOT_STARTED` | Final v0.1 MVP PR gate |

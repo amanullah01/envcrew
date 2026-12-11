@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.0.0`
 > **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `17 / 35` (`49%`)
+> **Test Cases Passed:** `20 / 35` (`57%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -125,9 +125,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-08-01` | Unit (`diff.rs`) | Clean LF vs CRLF match | Compare LF `.env.example` against Windows CRLF `.env` containing identical keys | `DriftReport::is_clean() == true`; `envlock check --ci` exits `0` with zero false positives | `PENDING` |
-| `TC-08-02` | Unit & CLI | Missing & extra key drift (`INV-SEC-08`) | `.env` missing `STRIPE_KEY` and adding `LOCAL_DEBUG=top_secret_val` -> run `envlock check --ci` | Exits `1`; reports `- STRIPE_KEY` (missing) and `+ LOCAL_DEBUG` (extra); output **never** contains `top_secret_val` | `PENDING` |
-| `TC-08-03` | CLI (`assert_cmd`) | Named environment check (`--env prod`) | Run `envlock check --env prod --ci` against `.env.prod` and `.env.example` | Correctly validates target environment keys and returns `0` (in sync) or `1` (drift) | `PENDING` |
+| `TC-08-01` | Unit (`diff.rs`) | Clean LF vs CRLF match | Compare LF `.env.example` against Windows CRLF `.env` containing identical keys | `DriftReport::is_clean() == true`; `envlock check --ci` exits `0` with zero false positives | `PASSED` |
+| `TC-08-02` | Unit & CLI | Missing & extra key drift (`INV-SEC-08`) | `.env` missing `STRIPE_KEY` and adding `LOCAL_DEBUG=top_secret_val` -> run `envlock check --ci` | Exits `1`; reports `- STRIPE_KEY` (missing) and `+ LOCAL_DEBUG` (extra); output **never** contains `top_secret_val` | `PASSED` |
+| `TC-08-03` | CLI (`assert_cmd`) | Named environment check (`--env prod`) | Run `envlock check --env prod --ci` against `.env.prod` and `.env.example` | Correctly validates target environment keys and returns `0` (in sync) or `1` (drift) | `PASSED` |
 
 ---
 
