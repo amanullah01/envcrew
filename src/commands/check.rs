@@ -135,6 +135,7 @@ fn display_rel(repo_root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
+        .replace('\\', "/")
 }
 
 fn read_utf8_file(path: &Path, label: &str) -> Result<String> {
