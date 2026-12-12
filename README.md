@@ -28,82 +28,117 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 
 ## Installation
 
-`envlock` ships as a **single self-contained binary** for **Linux**, **macOS**, and **Windows**—**no Rust toolchain or OpenSSL required**.
+`envlock` ships as a **single self-contained binary** for **Linux**, **macOS**, and **Windows**—**no Rust toolchain or OpenSSL required**. All commands below automatically download the **latest release** from [GitHub Releases](https://github.com/amanullah01/envlock/releases/latest) (you can also verify checksums against [`SHA256SUMS.txt`](https://github.com/amanullah01/envlock/releases/latest/download/SHA256SUMS.txt)).
 
-### Pre-built Binaries (Recommended — No Rust Required)
-
-Download the archive for your platform from [**GitHub Releases**](https://github.com/amanullah01/envlock/releases), verify against `SHA256SUMS.txt`, and place `envlock` on your `PATH`:
-
-| Platform | Target Archive |
-| :--- | :--- |
-| **Linux (x86_64)** | `envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
-| **Linux (ARM64)** | `envlock-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
-| **macOS (Apple Silicon)** | `envlock-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| **macOS (Intel)** | `envlock-v0.1.0-x86_64-apple-darwin.tar.gz` |
-| **Windows (x86_64)** | `envlock-v0.1.0-x86_64-pc-windows-msvc.zip` |
+### Linux (x86_64 / ARM64)
 
 ```bash
-# Example: Linux x86_64
-curl -fsSLO https://github.com/amanullah01/envlock/releases/download/v0.1.0/envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-tar -xzf envlock-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-sudo install -m 755 envlock-v0.1.0-x86_64-unknown-linux-gnu/envlock /usr/local/bin/envlock
+# Linux x86_64 (for ARM64, replace x86_64 with aarch64)
+curl -fsSL https://github.com/amanullah01/envlock/releases/latest/download/envlock-x86_64-unknown-linux-gnu.tar.gz \
+  | tar -xz -C /tmp envlock
+sudo install -m 755 /tmp/envlock /usr/local/bin/envlock
+rm -f /tmp/envlock
 
 # Verify
-envlock --version   # envlock 0.1.0
+envlock --version
 ```
 
-### Build from Source (Rust `1.80+`)
+### macOS (Apple Silicon / Intel)
 
 ```bash
-# Install the tagged v0.1.0 release with Cargo (Linux, macOS, Windows)
-cargo install --git https://github.com/amanullah01/envlock.git --tag v0.1.0 --locked
+# macOS Apple Silicon (for Intel Macs, replace aarch64 with x86_64)
+curl -fsSL https://github.com/amanullah01/envlock/releases/latest/download/envlock-aarch64-apple-darwin.tar.gz \
+  | tar -xz -C /tmp envlock
+sudo install -m 755 /tmp/envlock /usr/local/bin/envlock
+rm -f /tmp/envlock
 
-# Or build the latest `main` from source
-git clone https://github.com/amanullah01/envlock.git
-cd envlock
-cargo install --path . --locked
+# Verify
+envlock --version
+```
+
+### Windows (PowerShell, x86_64)
+
+```powershell
+$dir = "$env:LOCALAPPDATA\envlock"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Invoke-WebRequest -Uri "https://github.com/amanullah01/envlock/releases/latest/download/envlock-x86_64-pc-windows-msvc.zip" -OutFile "$dir\envlock.zip"
+Expand-Archive -Path "$dir\envlock.zip" -DestinationPath $dir -Force
+Remove-Item "$dir\envlock.zip"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($userPath -notlike "*$dir*") {
+  [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir".TrimStart(";"), "User")
+}
+
+# Open a new terminal, then verify:
+envlock --version
+```
+
+### Build from Source (Optional — Rust `1.80+`)
+
+```bash
+# Install the latest main directly with Cargo (Linux, macOS, Windows)
+cargo install --git https://github.com/amanullah01/envlock.git --locked
 ```
 
 ---
 
 ## 60-Second Quickstart
 
-### 1. Initialize your repository (Tech Lead)
+> [!TIP]
+> **New to SSH keys, or have multiple SSH keys (e.g., personal + work)?** Read the **[Complete Setup & Team Usage Guide (`docs/GUIDE.md`)](./docs/GUIDE.md)** for step-by-step instructions on generating SSH keys, uploading to GitHub, choosing a specific key, and troubleshooting.
+
+### 1. Initialize the repository *(Tech Lead — once per repo)*
 
 ```bash
-# Detects ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
-# protects .env in .gitignore, and installs an LF-safe Git pre-commit hook:
+# Uses ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
+# adds .env patterns to .gitignore, and installs a Git pre-commit hook:
 envlock init --hook
+
+# Have multiple SSH keys? Pick a specific one:
+envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 ```
 
-### 2. Onboard a teammate via their GitHub username
+*(No SSH key yet? Generate one first with `ssh-keygen -t ed25519`—see [`docs/GUIDE.md` §1](./docs/GUIDE.md#1-before-you-start-check-or-generate-an-ssh-key).)*
+
+### 2. Add teammates by GitHub username *(Tech Lead — no files to exchange)*
+
+You do **not** need to pull from your teammate or ask them to send you a key file. As long as they have an SSH key on GitHub, run `envlock add @<github-username>` on your own machine:
 
 ```bash
-# Fetches https://github.com/teammate.keys, verifies SHA-256 fingerprint,
-# and pins their public key into .envlock.toml:
-envlock add @teammate
+# Fetches https://github.com/sarah.keys, prints the SHA-256 fingerprint
+# so you can confirm it with Sarah, and pins her public key in .envlock.toml:
+envlock add @sarah
+
+# Prefer to pin a single specific key (or a non-GitHub key)? Pass a .pub path or raw key:
+envlock add ./sarah_work.pub --name sarah-work
 ```
 
-### 3. Encrypt `.env` & auto-sync `.env.example`
+### 3. Encrypt `.env` & push to Git *(Tech Lead)*
 
 ```bash
-# Offline encryption -> writes ASCII-armored .env.enc and value-stripped .env.example
+# 100% offline: writes encrypted .env.enc + value-stripped .env.example
 envlock lock
 
+# Commit only the safe files (.env stays gitignored & blocked by the hook)
 git add .envlock.toml .env.enc .env.example .gitignore
 git commit -m "chore: lock dev environment secrets"
+git push
 ```
 
-### 4. Teammate clones & unlocks secrets
+### 4. Clone or pull & unlock secrets *(Teammate)*
 
 ```bash
 git pull
-# Automatically uses ~/.ssh/id_ed25519 (prompts securely if passphrase-protected)
-# and writes .env with 0600 permissions on Linux/macOS:
+
+# Decrypts .env.enc -> .env (0600 on Linux/macOS) using ~/.ssh/id_ed25519
+# (prompts securely if your SSH key has a passphrase):
 envlock unlock
+
+# Have multiple SSH keys? Specify which private key to use (or set ENVLOCK_IDENTITY):
+envlock unlock -i ~/.ssh/id_ed25519_work
 ```
 
-### 5. Catch missing or extra keys locally & in CI
+### 5. Catch missing or extra keys locally & in CI *(Anyone)*
 
 ```bash
 envlock check --ci
@@ -258,6 +293,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 
 ## Development & Architecture Documentation
 
+* **Complete User & Setup Guide:** [`docs/GUIDE.md`](./docs/GUIDE.md) *(SSH key setup, multiple keys, team workflows & troubleshooting)*
 * **Contributing Guide:** [`CONTRIBUTING.md`](./CONTRIBUTING.md) · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) · **Security Policy:** [`SECURITY.md`](./SECURITY.md)
 * **Contributor & AI Agent Rules:** [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md)
 * **Master Feature & Task Progress Tracker:** [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md)

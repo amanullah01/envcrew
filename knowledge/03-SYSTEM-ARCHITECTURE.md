@@ -43,6 +43,8 @@ envlock/
 │   └── workflows/
 │       ├── ci.yml               # Multi-OS (Linux, macOS, Windows) fmt, clippy, test & security gate
 │       └── release.yml          # Tag-triggered (`v*`) cross-platform binary & SHA256SUMS publisher
+├── docs/
+│   └── GUIDE.md                 # End-user setup, SSH/multi-key guide, team workflow & troubleshooting
 ├── knowledge/                   # Living specification, architecture, workflows, features, tasks & rules
 ├── AGENTS.md                    # Root AI agent & contributor rules and release workflow
 ├── Cargo.toml                   # Package manifest (v0.1.0, MIT OR Apache-2.0)
