@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-11-local-recipient-trust-store` |
-| **PR Status** | `OPEN` [#18](https://github.com/amanullah01/envlock/pull/18) |
+| **PR Status** | `MERGED` [#18](https://github.com/amanullah01/envlock/pull/18) |
 | **Required Test Cases** | `TC-11-01` .. `TC-11-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-10](./FEAT-10-config-role-paths-gitignore-guard.md) |
 | **Blocks (Features)** | [FEAT-13](./FEAT-13-key-selection-atomic-io-supply-chain.md) |
@@ -44,5 +44,5 @@ Remediate **Finding 1 (High)** from the `v0.1.0` security review:
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** All tasks and `TC-11-01..03` pass locally; CI green on PR; awaiting review and merge.
+* **Current Checkpoint:** All tasks and `TC-11-01..03` pass locally; Merged to `main` via PR #18.
 * **PR Link:** [#18](https://github.com/amanullah01/envlock/pull/18)

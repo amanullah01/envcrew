@@ -10,13 +10,13 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 5 Security Hardening — FEAT-11 COMPLETED (PR pending merge); next: FEAT-12 (TASK-12-01)` |
+| **Current Phase** | `Wave 5 Security Hardening — FEAT-11 COMPLETED (merged via PR #18); next: FEAT-12 (TASK-12-01)` |
 | **Features Completed** | `11 / 13` (`84.6%`) — *`FEAT-01`..`FEAT-11` completed* |
 | **Tasks Completed** | `38 / 45` (`84.4%`) |
 | **Test Cases Passed** | `41 / 48` (`85.4%`) — `TC-01-01`..`TC-11-03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) — `.env.example` Comment Scrubbing & Pre-Commit Hook Hardening |
 | **Recommended Model Tier (Next Feature)** | See `FEAT-12` row in §3 |
-| **Current / Next Task to Resume** | [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) (`NOT_STARTED`) — after the `FEAT-11` PR merges |
+| **Current / Next Task to Resume** | [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) (`NOT_STARTED`) |
 | **Required Feature Branch** | `feat/FEAT-12-comment-scrubbing-hook-hardening` |
 | **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) released on `main`. Post-`v0.1.0` security audit remediations tracked across Wave 5 (`FEAT-10`..`12`) and Wave 6 (`FEAT-13`). |
 | **Last Updated** | `2026-12-12` |
@@ -111,9 +111,9 @@
 | [TASK-10-01](./tasks/TASK-10-01-config-role-filename-validation.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Enforce strict `.env` / `.env*.enc` / `.env*.example` filename roles (`config.rs`) | `TASK-09-03` | `TASK-10-02`, `TASK-10-03` | `COMPLETED` | Done on `feat/FEAT-10-config-role-paths-gitignore-guard` |
 | [TASK-10-02](./tasks/TASK-10-02-runtime-gitignore-coverage-guard.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Implement Git-repo `.gitignore` coverage guard (`git.rs`, `lock`, `unlock`) | `TASK-10-01` | `TASK-10-03` | `COMPLETED` | Done on `feat/FEAT-10-config-role-paths-gitignore-guard` |
 | [TASK-10-03](./tasks/TASK-10-03-test-docsync-pr.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Security regression tests (`TC-10-01..03`), doc sync & Git PR (`FEAT-10`) | `TASK-10-01`, `TASK-10-02` | `FEAT-11`, `FEAT-12` | `COMPLETED` | Merged to `main` via PR #17 |
-| [TASK-11-01](./tasks/TASK-11-01-local-trust-store-module.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`) | `TASK-10-03` | `TASK-11-02`, `TASK-11-03` | `COMPLETED` | PR pending merge |
-| [TASK-11-02](./tasks/TASK-11-02-wire-trust-init-add-lock.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Wire trust seeding in `init`/`add`, recipient audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `COMPLETED` | PR pending merge |
-| [TASK-11-03](./tasks/TASK-11-03-test-docsync-pr.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` doc sync & PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `COMPLETED` | PR pending merge |
+| [TASK-11-01](./tasks/TASK-11-01-local-trust-store-module.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`) | `TASK-10-03` | `TASK-11-02`, `TASK-11-03` | `COMPLETED` | Merged to `main` via PR #18 |
+| [TASK-11-02](./tasks/TASK-11-02-wire-trust-init-add-lock.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Wire trust seeding in `init`/`add`, recipient audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `COMPLETED` | Merged to `main` via PR #18 |
+| [TASK-11-03](./tasks/TASK-11-03-test-docsync-pr.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` doc sync & PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `COMPLETED` | Merged to `main` via PR #18 |
 | [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Scrub commented-out `KEY=VAL`, strip inline comments & `--keep-inline-comments` | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
 | [TASK-12-02](./tasks/TASK-12-02-precommit-hook-hardening.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` (non-ASCII, `.ENV`, `ACMR`, `AGE` header) | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
 | [TASK-12-03](./tasks/TASK-12-03-test-docsync-pr.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Parser & Git hook security tests (`TC-12-01..03`), doc sync & PR (`FEAT-12`) | `TASK-12-01`, `TASK-12-02` | `FEAT-13` | `NOT_STARTED` | Queued |
