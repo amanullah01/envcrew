@@ -16,14 +16,14 @@
 
 Small engineering teams (2–20 developers) often skip heavy enterprise secret managers and paste `.env` files over Slack or WhatsApp—leading to leaked API keys and broken local builds whenever `.env.example` drifts out of sync.
 
-| Capability | `envlock` | `git-crypt` | `SOPS` + `age` | Hosted SaaS (`Doppler` / `Vault`) |
+| Capability | **`envlock`** *(this tool)* | `git-crypt` | `SOPS` + `age` | Hosted SaaS (`Doppler` / `Vault`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zero Cloud / Zero Accounts** | **Yes** | Yes | Yes | No (SaaS dependency & seat cost) |
-| **Uses Existing GitHub SSH Keys** | **Yes (`@username`)** | No (GPG key ceremony) | Manual key distribution | N/A |
-| **Auto-Syncs `.env.example`** | **Yes (lossless comments & order)** | No | No | No |
-| **Built-in `.env` Drift Check (`CI`)** | **Yes (`envlock check --ci`)** | No | No | External CLI wrapper |
-| **Single Static Binary (Win/Mac/Linux)** | **Yes (pure Rust + `rustls`)** | Needs `gpg` + C++ build | Go binary | Requires network daemon/CLI |
-| **Pre-Commit Plaintext Leak Guard** | **Yes (`envlock init --hook`)** | Transparent filter | Manual hook | Manual hook |
+| **Zero Cloud / Zero Accounts** | ✅ **Yes** | ✅ Yes | ✅ Yes | ❌ No (SaaS dependency & seat cost) |
+| **Uses Existing GitHub SSH Keys** | ✅ **Yes (`@username`)** | ❌ No (GPG key ceremony) | ⚠️ Manual key distribution | ❌ N/A |
+| **Auto-Syncs `.env.example`** | ✅ **Yes (lossless comments & order)** | ❌ No | ❌ No | ❌ No |
+| **Built-in `.env` Drift Check (`CI`)** | ✅ **Yes (`envlock check --ci`)** | ❌ No | ❌ No | ⚠️ External CLI wrapper |
+| **Single Static Binary (Win/Mac/Linux)** | ✅ **Yes (pure Rust + `rustls`)** | ❌ Needs `gpg` + C++ build | ✅ Go binary | ⚠️ Requires network daemon/CLI |
+| **Pre-Commit Plaintext Leak Guard** | ✅ **Yes (`envlock init --hook`)** | ⚠️ Transparent filter | ⚠️ Manual hook | ⚠️ Manual hook |
 
 ---
 
