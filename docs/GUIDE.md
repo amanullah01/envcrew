@@ -149,11 +149,11 @@ What this does (100% offline):
 
 ### Step 2 — Add your teammates using their GitHub usernames
 
-> **Important:** You do **NOT** need to pull code from your teammate or ask them to send you any key file! As long as your teammate has uploaded their SSH public key to GitHub (see [Step 1C](#step-1c--upload-your-public-key-to-github-so-teammates-can-add-you-with-username)), you simply run `envlock add @<their-github-username>` on your own machine.
+> **Important:** You do **NOT** need to pull code from your teammate or ask them to send you any key file! As long as your teammate has uploaded their SSH public key to GitHub (see [Step 1C](#step-1c--upload-your-public-key-to-github-so-teammates-can-add-you-with-username)), you simply run `envlock add @git-teammate-username` on your own machine.
 
 ```bash
 # Syntax:
-envlock add @<github-username>
+envlock add @git-teammate-username
 
 # Example:
 envlock add @sarah
@@ -304,8 +304,8 @@ Every environment has its own plaintext file, ciphertext file, and recipient lis
 **Example: setting up `prod` for only one developer and a CI/CD bot:**
 
 ```bash
-# Add a developer to `prod` by their GitHub username:
-envlock add @<github-username> --env prod
+# Add the team lead to `prod` by their GitHub username:
+envlock add @git-teamlead-username --env prod
 # Example:
 envlock add @amanullah01 --env prod
 

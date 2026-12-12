@@ -104,11 +104,11 @@ envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 
 ### 2. Add teammates by GitHub username *(Tech Lead — no files to exchange)*
 
-You do **not** need to pull from your teammate or ask them to send you a key file. As long as they have an SSH key on GitHub, run `envlock add @<github-username>` on your own machine:
+You do **not** need to pull from your teammate or ask them to send you a key file. As long as they have an SSH key on GitHub, run `envlock add @git-teammate-username` on your own machine:
 
 ```bash
 # Syntax:
-envlock add @<github-username>
+envlock add @git-teammate-username
 
 # Example (fetches https://github.com/sarah.keys, prints the SHA-256 fingerprint
 # so you can confirm it with Sarah, and pins her public key in .envlock.toml):
@@ -191,8 +191,8 @@ error: environment `dev` has key drift (0 missing, 1 extra)
 Each environment has its own plaintext file, ciphertext, and recipient list, so production access can be narrower than development access:
 
 ```bash
-# 1. Add a team member to `prod` by their GitHub username:
-envlock add @<github-username> --env prod
+# 1. Add the team lead to `prod` by their GitHub username:
+envlock add @git-teamlead-username --env prod
 # Example:
 envlock add @amanullah01 --env prod
 
