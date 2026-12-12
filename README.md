@@ -3,6 +3,7 @@
 > **Stop pasting `.env` files in Slack.** Commit encrypted secrets to Git using your team's existing GitHub SSH keys—zero cloud, zero config.
 
 [![CI](https://github.com/amanullah01/envlock/actions/workflows/ci.yml/badge.svg)](https://github.com/amanullah01/envlock/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/amanullah01/envlock?label=release&color=brightgreen)](https://github.com/amanullah01/envlock/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust: 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Linux | macOS | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational.svg)](#installation)
@@ -15,18 +16,22 @@
 
 Small engineering teams (2–20 developers) often skip heavy enterprise secret managers and paste `.env` files over Slack or WhatsApp—leading to leaked API keys and broken local builds whenever `.env.example` drifts out of sync.
 
-| Capability | `envlock` | `git-crypt` | `SOPS` + `age` | Hosted SaaS (`Doppler` / `Vault`) |
+| Capability | **`envlock`** *(this tool)* | `git-crypt` | `SOPS` + `age` | Hosted SaaS (`Doppler` / `Vault`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zero Cloud / Zero Accounts** | **Yes** | Yes | Yes | No (SaaS dependency & seat cost) |
-| **Uses Existing GitHub SSH Keys** | **Yes (`@username`)** | No (GPG key ceremony) | Manual key distribution | N/A |
-| **Auto-Syncs `.env.example`** | **Yes (lossless comments & order)** | No | No | No |
-| **Built-in `.env` Drift Check (`CI`)** | **Yes (`envlock check --ci`)** | No | No | External CLI wrapper |
-| **Single Static Binary (Win/Mac/Linux)** | **Yes (pure Rust + `rustls`)** | Needs `gpg` + C++ build | Go binary | Requires network daemon/CLI |
-| **Pre-Commit Plaintext Leak Guard** | **Yes (`envlock init --hook`)** | Transparent filter | Manual hook | Manual hook |
+| **Zero Cloud / Zero Accounts** | ✅ **Yes** | ✅ Yes | ✅ Yes | ❌ No (SaaS dependency & seat cost) |
+| **Uses Existing GitHub SSH Keys** | ✅ **Yes (`@username`)** | ❌ No (GPG key ceremony) | ⚠️ Manual key distribution | ❌ N/A |
+| **Auto-Syncs `.env.example`** | ✅ **Yes (lossless comments & order)** | ❌ No | ❌ No | ❌ No |
+| **Built-in `.env` Drift Check (`CI`)** | ✅ **Yes (`envlock check --ci`)** | ❌ No | ❌ No | ⚠️ External CLI wrapper |
+| **Single Static Binary (Win/Mac/Linux)** | ✅ **Yes (pure Rust + `rustls`)** | ❌ Needs `gpg` + C++ build | ✅ Go binary | ⚠️ Requires network daemon/CLI |
+| **Pre-Commit Plaintext Leak Guard** | ✅ **Yes (`envlock init --hook`)** | ⚠️ Transparent filter | ⚠️ Manual hook | ⚠️ Manual hook |
+
+*Comparison reflects default out-of-the-box behavior as of `2026-12`; PRs to keep this table accurate are welcome.*
 
 ---
 
 ## Installation
+
+[![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github)](https://github.com/amanullah01/envlock/releases/latest)
 
 `envlock` ships as a **single self-contained binary** for **Linux**, **macOS**, and **Windows**—**no Rust toolchain or OpenSSL required**. All commands below automatically download the **latest release** from [GitHub Releases](https://github.com/amanullah01/envlock/releases/latest) (you can also verify checksums against [`SHA256SUMS.txt`](https://github.com/amanullah01/envlock/releases/latest/download/SHA256SUMS.txt)).
 
@@ -89,12 +94,14 @@ cargo install --git https://github.com/amanullah01/envlock.git --locked
 
 ### 1. Initialize the repository *(Tech Lead — once per repo)*
 
+If you don't specify a key, `envlock init` automatically detects and uses your **default SSH public key** (`~/.ssh/id_ed25519.pub`, or falls back to `~/.ssh/id_rsa.pub`):
+
 ```bash
-# Uses ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
+# Default: auto-detects ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
 # adds .env patterns to .gitignore, and installs a Git pre-commit hook:
 envlock init --hook
 
-# Have multiple SSH keys? Pick a specific one:
+# Have multiple SSH keys? Pass a specific .pub key instead of the default:
 envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 ```
 
@@ -102,11 +109,14 @@ envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 
 ### 2. Add teammates by GitHub username *(Tech Lead — no files to exchange)*
 
-You do **not** need to pull from your teammate or ask them to send you a key file. As long as they have an SSH key on GitHub, run `envlock add @<github-username>` on your own machine:
+You do **not** need to pull from your teammate or ask them to send you a key file. As long as they have an SSH key on GitHub, run `envlock add @git-teammate-username` on your own machine:
 
 ```bash
-# Fetches https://github.com/sarah.keys, prints the SHA-256 fingerprint
-# so you can confirm it with Sarah, and pins her public key in .envlock.toml:
+# Syntax:
+envlock add @git-teammate-username
+
+# Example (fetches https://github.com/sarah.keys, prints the SHA-256 fingerprint
+# so you can confirm it with Sarah, and pins her public key in .envlock.toml):
 envlock add @sarah
 
 # Prefer to pin a single specific key (or a non-GitHub key)? Pass a .pub path or raw key:
@@ -127,14 +137,16 @@ git push
 
 ### 4. Clone or pull & unlock secrets *(Teammate)*
 
+- **Added via your GitHub username (`@you`) using your default SSH key?** Just run `envlock unlock`—`envlock` automatically finds `~/.ssh/id_ed25519` (or `~/.ssh/id_rsa`) on your machine.
+- **Tech Lead pinned a specific custom key (or your GitHub key is at a non-default path)?** Pass that matching private key with `-i <path>` (or set `ENVLOCK_IDENTITY`).
+
 ```bash
 git pull
 
-# Decrypts .env.enc -> .env (0600 on Linux/macOS) using ~/.ssh/id_ed25519
-# (prompts securely if your SSH key has a passphrase):
+# Default (uses ~/.ssh/id_ed25519 or ~/.ssh/id_rsa; prompts securely if passphrase-protected):
 envlock unlock
 
-# Have multiple SSH keys? Specify which private key to use (or set ENVLOCK_IDENTITY):
+# If a specific non-default key was pinned for you (or you have multiple SSH keys):
 envlock unlock -i ~/.ssh/id_ed25519_work
 ```
 
@@ -184,11 +196,16 @@ error: environment `dev` has key drift (0 missing, 1 extra)
 Each environment has its own plaintext file, ciphertext, and recipient list, so production access can be narrower than development access:
 
 ```bash
-# Give only the lead and a CI key access to production
-envlock add @lead --env prod
-envlock add age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p --env prod --name prod-ci
+# 1. Add the team lead to `prod` by their GitHub username:
+envlock add @git-teamlead-username --env prod
+# Example:
+envlock add @amanullah01 --env prod
 
-# .env.prod -> .env.prod.enc (dev files are never touched)
+# 2. (Optional) Add a CI/CD bot using a native `age` public key generated via `age-keygen`
+#    (`--name prod-ci` sets its alias in .envlock.toml):
+envlock add <age1-public-key> --env prod --name prod-ci
+
+# 3. Encrypt .env.prod -> .env.prod.enc (dev .env / .env.enc are never touched):
 envlock lock --env prod
 envlock unlock --env prod
 ```
