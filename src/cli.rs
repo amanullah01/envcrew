@@ -76,6 +76,9 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
+        /// Skip interactive untrusted-recipient confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -211,7 +214,24 @@ mod tests {
     #[test]
     fn lock_and_check_default_env() {
         match parse(&["envlock", "lock"]) {
-            Commands::Lock { env } => assert_eq!(env, "dev"),
+            Commands::Lock { env, yes } => {
+                assert_eq!(env, "dev");
+                assert!(!yes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["envlock", "lock", "-e", "prod", "--yes"]) {
+            Commands::Lock { env, yes } => {
+                assert_eq!(env, "prod");
+                assert!(yes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["envlock", "lock", "-y"]) {
+            Commands::Lock { env, yes } => {
+                assert_eq!(env, "dev");
+                assert!(yes);
+            }
             other => panic!("unexpected {other:?}"),
         }
         match parse(&["envlock", "check", "-e", "prod", "--ci"]) {

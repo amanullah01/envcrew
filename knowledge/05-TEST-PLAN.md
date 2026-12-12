@@ -157,9 +157,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-11-01` | Unit (`trust.rs`) | Out-of-repo fingerprint trust store | Save/load trusted fingerprints per `(canonical_repo, env)` in temp `config_dir`; detect added key and swapped key under existing alias | Untrusted new/swapped fingerprints returned accurately; `trusted.toml` written atomically with `0o600` on Unix | `PENDING` |
-| `TC-11-02` | CLI (`lock`, `init`, `add`) | Trust seeding & `lock` fingerprint display | Run `init` -> `add` -> `lock` with isolated `XDG_CONFIG_HOME` / `APPDATA` | `lock` prints each recipient alias + `SHA256:...` fingerprint and succeeds without double-prompting already-added keys | `PENDING` |
-| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` vs accepted `y` / `--yes`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) unless explicitly approved or `--yes` passed | `PENDING` |
+| `TC-11-01` | Unit (`trust.rs`) | Out-of-repo fingerprint trust store | Save/load trusted fingerprints per `(canonical_repo, env)` in temp `config_dir`; detect added key and swapped key under existing alias | Untrusted new/swapped fingerprints returned accurately; `trusted.toml` written atomically with `0o600` on Unix | `PASSED` |
+| `TC-11-02` | CLI (`lock`, `init`, `add`) | Trust seeding & `lock` fingerprint display | Run `init` -> `add` -> `lock` with isolated `XDG_CONFIG_HOME` / `APPDATA` | `lock` prints each recipient alias + `SHA256:...` fingerprint and succeeds without double-prompting already-added keys | `PASSED` |
+| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` vs accepted `y` / `--yes`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) unless explicitly approved or `--yes` passed; an alias containing terminal escapes is rejected at load | `PASSED` |
 
 ---
 

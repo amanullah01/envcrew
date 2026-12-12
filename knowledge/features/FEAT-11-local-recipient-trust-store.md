@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-11` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-11-local-recipient-trust-store` |
 | **PR Status** | `NOT_OPENED` |
@@ -27,22 +27,22 @@ Remediate **Finding 1 (High)** from the `v0.1.0` security review:
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-11-01` | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`, `0o600` atomic I/O) | `TASK-10-03` (`FEAT-10`) | `TASK-11-02`, `TASK-11-03` | `NOT_STARTED` | [TASK-11-01-local-trust-store-module.md](../tasks/TASK-11-01-local-trust-store-module.md) |
-| `TASK-11-02` | Wire trust seeding in `init`/`add`, recipient fingerprint audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `NOT_STARTED` | [TASK-11-02-wire-trust-init-add-lock.md](../tasks/TASK-11-02-wire-trust-init-add-lock.md) |
-| `TASK-11-03` | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` docs sync & Git PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `NOT_STARTED` | [TASK-11-03-test-docsync-pr.md](../tasks/TASK-11-03-test-docsync-pr.md) |
+| `TASK-11-01` | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`, `0o600` atomic I/O) | `TASK-10-03` (`FEAT-10`) | `TASK-11-02`, `TASK-11-03` | `COMPLETED` | [TASK-11-01-local-trust-store-module.md](../tasks/TASK-11-01-local-trust-store-module.md) |
+| `TASK-11-02` | Wire trust seeding in `init`/`add`, recipient fingerprint audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `COMPLETED` | [TASK-11-02-wire-trust-init-add-lock.md](../tasks/TASK-11-02-wire-trust-init-add-lock.md) |
+| `TASK-11-03` | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` docs sync & Git PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `COMPLETED` | [TASK-11-03-test-docsync-pr.md](../tasks/TASK-11-03-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] Injecting an unapproved recipient key into `.envlock.toml` causes `envlock lock` to warn with the new alias + `SHA256:...` fingerprint and abort in non-TTY / declined mode unless confirmed or `--yes` is passed.
-- [ ] `envlock init` and `envlock add` seed the local trust store so normal single-developer and team onboarding flows do not double-prompt on `envlock lock`.
-- [ ] All tests inject isolated temp `config_dir` paths and never read or mutate the developer's real `~/.config/envlock/trusted.toml`.
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
+- [x] Injecting an unapproved recipient key into `.envlock.toml` causes `envlock lock` to warn with the new alias + `SHA256:...` fingerprint and abort in non-TTY / declined mode unless confirmed or `--yes` is passed.
+- [x] `envlock init` and `envlock add` seed the local trust store so normal single-developer and team onboarding flows do not double-prompt on `envlock lock`.
+- [x] All tests inject isolated temp `config_dir` paths and never read or mutate the developer's real `~/.config/envlock/trusted.toml`.
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Registered in Wave 5; waiting on `FEAT-10`.
+* **Current Checkpoint:** All tasks and `TC-11-01..03` pass locally; PR awaiting CI and review.
 * **PR Link:** `Pending`

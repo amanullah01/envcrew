@@ -228,7 +228,8 @@ mod tests {
 
         let raw_env = b"# Local secrets\nAPI_KEY=secret_value_abc\n".to_vec();
         fs::write(dir.path().join(".env"), &raw_env).expect("write .env");
-        lock::run_in(dir.path(), "dev").expect("lock");
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        lock::run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", true).expect("lock");
         fs::remove_file(dir.path().join(".env")).expect("remove .env");
 
         (dir, id, raw_env)

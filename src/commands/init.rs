@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::{EnvProfile, EnvlockConfig};
-use crate::{crypto, git};
+use crate::{crypto, git, trust};
 
 /// Execute `envlock init` in the current working directory.
 pub fn run(
@@ -27,7 +27,8 @@ pub fn run(
 }
 
 /// Execute `envlock init` against an explicit repository root using the
-/// platform's `dirs::home_dir()`.
+/// platform's `dirs::home_dir()` and standard local trust-store config dir
+/// resolution (`ENVLOCK_CONFIG_DIR` -> `XDG_CONFIG_HOME` / `dirs::config_dir()`).
 pub fn run_in(
     repo_root: &Path,
     env: String,
@@ -37,11 +38,24 @@ pub fn run_in(
     yes: bool,
 ) -> Result<()> {
     let home_dir = dirs::home_dir();
-    run_in_with_home(repo_root, home_dir.as_deref(), env, hook, name, key, yes)
+    run_in_with_home_and_config(
+        repo_root,
+        home_dir.as_deref(),
+        None,
+        env,
+        hook,
+        name,
+        key,
+        yes,
+    )
 }
 
 /// Execute `envlock init` against an explicit repository root and optional
 /// home directory (enabling deterministic cross-platform testing).
+///
+/// When `home_dir` is `Some(h)` and `ENVLOCK_CONFIG_DIR` is unset, derives an
+/// isolated `<h>/.config` trust-store directory so library callers and tests
+/// never pollute the host user's real config directory.
 pub fn run_in_with_home(
     repo_root: &Path,
     home_dir: Option<&Path>,
@@ -51,15 +65,57 @@ pub fn run_in_with_home(
     key: Option<String>,
     yes: bool,
 ) -> Result<()> {
+    let derived_config_dir =
+        if std::env::var_os(trust::ENVLOCK_CONFIG_DIR_VAR).is_some_and(|val| !val.is_empty()) {
+            None
+        } else {
+            home_dir.map(|h| h.join(".config"))
+        };
+    run_in_with_home_and_config(
+        repo_root,
+        home_dir,
+        derived_config_dir.as_deref(),
+        env,
+        hook,
+        name,
+        key,
+        yes,
+    )
+}
+
+/// Execute `envlock init` against an explicit repository root, optional home
+/// directory, and optional local trust-store configuration directory.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_home_and_config(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+) -> Result<()> {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
-    run_in_with_io(repo_root, home_dir, env, hook, name, key, yes, &mut reader)
+    run_in_with_io(
+        repo_root,
+        home_dir,
+        config_dir,
+        env,
+        hook,
+        name,
+        key,
+        yes,
+        &mut reader,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run_in_with_io<R: BufRead>(
     repo_root: &Path,
     home_dir: Option<&Path>,
+    config_dir: Option<&Path>,
     env: String,
     hook: bool,
     name: Option<String>,
@@ -143,6 +199,13 @@ fn run_in_with_io<R: BufRead>(
     config
         .save_to_dir(repo_root)
         .context("failed to write `.envlock.toml`")?;
+    trust::record_trusted_recipients(
+        repo_root,
+        &env,
+        std::slice::from_ref(&fingerprint),
+        config_dir,
+    )
+    .context("failed to record initializer key in local trust store")?;
 
     let gitignore_status =
         git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
@@ -610,10 +673,12 @@ mod tests {
         assert!(err_yes.to_string().contains("--key"));
 
         let key = test_age_recipient();
+        let cfg_dir = home.path().join(".config");
         let mut input = Cursor::new(format!("{key}\n"));
         run_in_with_io(
             repo.path(),
             Some(home.path()),
+            Some(&cfg_dir),
             "dev".to_string(),
             false,
             Some("alice".to_string()),

@@ -16,6 +16,7 @@ flowchart TD
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
         GitGuard["src/git.rs (.gitignore Guard & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
+        Trust["src/trust.rs (Local Recipient Fingerprint Trust Store)"]
     end
 
     CmdInit --> Config
@@ -27,6 +28,10 @@ flowchart TD
     CmdAdd --> Config
 
     CmdRemove --> Config
+
+    CmdInit --> Trust
+    CmdAdd --> Trust
+    CmdLock --> Trust
 
     CmdLock --> Config
     CmdLock --> Crypto
@@ -49,11 +54,16 @@ flowchart TD
         LocalKeys["Local Private Keys (~/.ssh/id_ed25519, id_rsa, age key.txt)"]
     end
 
+    subgraph UserConfig["User Config Directory (Outside the Repository)"]
+        TrustFile["envlock/trusted.toml (0600)"]
+    end
+
     subgraph External["External Network (ONLY during envlock add @user)"]
         GHKeys["HTTPS GET github.com/<username>.keys"]
     end
 
     Config <--> TomlFile
+    Trust <--> TrustFile
     GitGuard --> GitFiles
     Crypto --> EncEnv
     Crypto <--> PlainEnv

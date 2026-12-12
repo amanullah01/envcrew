@@ -1,7 +1,7 @@
-# Detailed Engineering Design — `envlock` (v0.1 MVP)
+# Detailed Engineering Design — `envlock` (v0.1 – v0.2)
 
 > **Document ID:** `DOC-DESIGN-04`
-> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Version:** `1.1.0` (v0.2 Security Hardening)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [RULES.md](./RULES.md)
 
@@ -74,6 +74,9 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
+        /// Skip interactive untrusted-recipient confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -313,3 +316,82 @@ Parsing & Passphrase Handling:
     * Red `- MISSING_KEY (present in .env.example, missing in .env)`
     * Yellow `+ EXTRA_KEY (present in .env, missing in .env.example)`
     * Green summary when in sync.
+
+---
+
+## 8. Out-of-Repo Local Recipient Trust Store (`src/trust.rs` — `FEAT-11`)
+
+### 8.1 Threat Model & Purpose (`Finding 1 [High]`)
+
+Because `.envlock.toml` is committed inside the Git repository, relying solely on `.envlock.toml` during `envlock lock` would allow a malicious Pull Request or compromised branch to silently inject an unauthorized recipient alias (`lead-laptop = "ssh-ed25519 AAAA..."`) or swap the public key under an existing teammate alias (`alice`), tricking a developer into encrypting secrets to the attacker on the next `envlock lock`.
+
+`src/trust.rs` maintains an **out-of-repo TOFU fingerprint registry** at `<config_dir>/envlock/trusted.toml` keyed by `(canonical_repo_root, env_name)` -> sorted set of approved `SHA256:<base64>` public-key fingerprints.
+
+### 8.2 Data Structures & `trusted.toml` Schema
+
+```rust
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const ENVLOCK_CONFIG_DIR_VAR: &str = "ENVLOCK_CONFIG_DIR";
+pub const CURRENT_TRUST_STORE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UntrustedRecipient {
+    pub alias: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrustStore {
+    #[serde(default = "default_version")]
+    pub version: u32, // 1
+    #[serde(default)]
+    pub repos: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    // canonical_repo_key -> env_name -> sorted set of approved "SHA256:..." fingerprints
+}
+```
+
+Example `<config_dir>/envlock/trusted.toml` (deterministic `BTreeMap`/`BTreeSet` ordering, LF line endings, `0o600` permissions on Unix):
+
+```toml
+version = 1
+
+[repos."/home/aman/app"]
+dev = [
+    "SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44",
+    "SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY",
+]
+prod = ["SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"]
+```
+
+### 8.3 Config Directory & Canonical Repo Key Resolution
+
+1. **`resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf, TrustError>`:**
+   * `Some(p)` -> `Ok(p.to_path_buf())` (used by dependency-injected unit tests so tests never read or mutate the host developer's real `~/.config/envlock/trusted.toml`).
+   * `ENVLOCK_CONFIG_DIR` environment variable if set and non-empty.
+   * On `#[cfg(unix)]`: `XDG_CONFIG_HOME` if set and non-empty (ensuring consistent test/CLI isolation across Linux and macOS), else `dirs::config_dir()`.
+   * On `#[cfg(not(unix))]`: `dirs::config_dir()` (`%APPDATA%` on Windows).
+   * Returns `Err(TrustError::NoConfigDir)` if no config root can be resolved.
+2. **`trust_store_path(config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
+   * Resolves `<config_dir>/envlock/trusted.toml`.
+3. **`canonical_repo_key(repo_root: &Path) -> Result<String, TrustError>`:**
+   * Calls `fs::canonicalize(repo_root)` and normalizes to a deterministic UTF-8 string (stripping the Windows `\\?\` verbatim UNC prefix when present so paths from different callers match reliably).
+
+### 8.4 Atomic `0o600` I/O, Symlink Refusal & Core Operations
+
+* **`TrustError` (`thiserror`):** Typed variants covering `NoConfigDir`, `SymlinkDetected(PathBuf)`, `UnsupportedVersion { found, expected }`, `Canonicalize { path, source }`, `ParseError`, `SerializeError`, and `Io`.
+* **`load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError>`:**
+  * Returns an empty v1 `TrustStore` if `trusted.toml` does not exist yet.
+  * Refuses symlinks via `fs::symlink_metadata` on both `<config_dir>/envlock` and `trusted.toml` (`TrustError::SymlinkDetected`).
+  * Parses TOML and enforces `version == 1`.
+* **`save_trust_store(store: &TrustStore, config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
+  * Creates `<config_dir>/envlock` if missing (setting `0o700` directory mode on `#[cfg(unix)]`) and refuses symlinks on both the directory and `trusted.toml`.
+  * Serializes TOML normalized to LF (`\n`).
+  * Writes atomically via a unique sibling temp file opened with `create_new(true)` (and `mode(0o600)` + `fs::set_permissions(..., 0o600)` on `#[cfg(unix)]`), calls `write_all` + `sync_all`, and atomically `fs::rename`s onto `trusted.toml` (cleaning up the temp file on any error).
+* **`find_untrusted_recipients(repo_root: &Path, env: &str, recipients: &[(String, String)], config_dir: Option<&Path>) -> Result<Vec<UntrustedRecipient>, TrustError>`:**
+  * Looks up the approved `BTreeSet<String>` for `(canonical_repo_key(repo_root)?, env)`.
+  * Returns every `(alias, fingerprint)` in input order whose `fingerprint` is absent from the approved set—catching **both** newly added aliases (`lead-laptop`) and key swaps under an existing alias (`alice`).
+* **`record_trusted_recipients(repo_root: &Path, env: &str, fingerprints: &[String], config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
+  * Inserts `fingerprints` into `store.repos[repo_key][env]` and persists atomically via `save_trust_store`.
+  * Invoked automatically when `envlock init` initializes a new environment, when `envlock add` pins confirmed recipient(s), and when `envlock lock` succeeds after the user confirms untrusted recipient(s) via `[y/N]` or `--yes`.

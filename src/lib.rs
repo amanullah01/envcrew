@@ -9,6 +9,7 @@ pub mod diff;
 pub mod env_parser;
 pub mod git;
 pub mod github;
+pub mod trust;
 
 use anyhow::Result;
 
@@ -31,7 +32,7 @@ pub fn run(cli: Cli) -> Result<()> {
             yes,
         } => commands::add::run(target, env, name, yes),
         Commands::Remove { alias, env, all } => commands::remove::run(alias, env, all),
-        Commands::Lock { env } => commands::lock::run(&env),
+        Commands::Lock { env, yes } => commands::lock::run(&env, yes),
         Commands::Unlock {
             env,
             identity,

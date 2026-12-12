@@ -1,7 +1,7 @@
-# Business Requirements Document (BRD) — `envlock` (v0.1 MVP)
+# Business Requirements Document (BRD) — `envlock` (v0.1 – v0.2)
 
 > **Document ID:** `DOC-BRD-01`
-> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Version:** `1.1.0` (v0.2 Security Hardening)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md) | [RULES.md](./RULES.md)
 
@@ -33,9 +33,9 @@ Small engineering teams and startups face an acute operational gap in managing l
 | `BG-01` | **Zero-Cloud Git-Native Secret Storage** | Encrypt `.env` into ASCII-armored `.env.enc` committed safely to Git with zero hosted servers or SaaS accounts. | `FEAT-04`, `FEAT-07` |
 | `BG-02` | **Zero-Key-Ceremony Onboarding via GitHub SSH Keys** | Onboard a teammate in `< 10 seconds` via `envlock add @username` using their existing GitHub SSH public keys (`ssh-ed25519` / `ssh-rsa`) or native `age` keys. | `FEAT-02`, `FEAT-06` |
 | `BG-03` | **Eliminate `.env` / `.env.example` Drift** | Automatically sync value-stripped `.env.example` on every `lock` and detect missing/extra keys in CI/CD via `envlock check`. | `FEAT-03`, `FEAT-07`, `FEAT-08` |
-| `BG-04` | **Prevent Accidental Plaintext Leaks** | Enforce `.gitignore` rules and provide an optional cross-platform Git `pre-commit` hook during `envlock init`. | `FEAT-05` |
-| `BG-05` | **Single Static Cross-Platform Binary** | Deliver a pure-Rust static CLI compiling cleanly on Linux, macOS, and Windows (`x86_64` & `aarch64`) with zero external runtime binaries (`ssh`, `age`, `git`, `openssl`). | `FEAT-01`, `FEAT-04`, `FEAT-09` |
-| `BG-06` | **Auditable Security & Zero Telemetry** | Enforce TOFU key pinning with SHA-256 fingerprint verification, strict key-format allowlisting, and zero analytics/telemetry calls. | `FEAT-04`, `FEAT-06`, `FEAT-09` |
+| `BG-04` | **Prevent Accidental Plaintext Leaks** | Enforce `.gitignore` rules (at `init`, `lock`, and `unlock`), strict `.env*` role paths, and an optional cross-platform Git `pre-commit` hook during `envlock init`. | `FEAT-05`, `FEAT-10`, `FEAT-12` |
+| `BG-05` | **Single Static Cross-Platform Binary** | Deliver a pure-Rust static CLI compiling cleanly on Linux, macOS, and Windows (`x86_64` & `aarch64`) with zero external runtime binaries (`ssh`, `age`, `git`, `openssl`). | `FEAT-01`, `FEAT-04`, `FEAT-09`, `FEAT-13` |
+| `BG-06` | **Auditable Security & Zero Telemetry** | Enforce TOFU key pinning with SHA-256 fingerprint verification, out-of-repo local recipient trust (`trusted.toml`) + `lock` fingerprint audit, strict key-format allowlisting, and zero analytics/telemetry calls. | `FEAT-04`, `FEAT-06`, `FEAT-09`, `FEAT-11`, `FEAT-13` |
 
 ---
 
@@ -77,9 +77,10 @@ Small engineering teams and startups face an acute operational gap in managing l
 | Risk ID | Risk Description | Impact | Mitigation Strategy |
 | :--- | :--- | :--- | :--- |
 | `RSK-01` | **Git History Retention After Member Removal:** Removing a recipient from `.envlock.toml` prevents decrypting *future* commits, not historical `.env.enc` blobs in Git history. | High | `envlock remove` prints a mandatory, prominent red/yellow security warning instructing immediate `envlock lock` AND rotation of previously exposed secrets (`FEAT-06`). |
-| `RSK-02` | **GitHub Key Spoofing / MITM / Silent Key Swap:** Dynamically fetching keys on every `lock` would expose teams to GitHub account compromise or network tampering. | High | Enforce **Trust-On-First-Use (TOFU)**: fetch keys *only* during `envlock add`, display SHA-256 fingerprints for human confirmation, and pin exact key strings in `.envlock.toml`. `lock` is 100% offline (`FEAT-04`, `FEAT-06`, `FEAT-07`). |
+| `RSK-02` | **GitHub Key Spoofing / MITM / Silent Key Swap:** Dynamically fetching keys on every `lock` would expose teams to GitHub account compromise or network tampering. | High | Enforce **Trust-On-First-Use (TOFU)**: fetch keys *only* during `envlock add`, display SHA-256 fingerprints for human confirmation, pin exact key strings in `.envlock.toml`, and record approved fingerprints in `<config_dir>/envlock/trusted.toml`. `lock` is 100% offline (`FEAT-04`, `FEAT-06`, `FEAT-07`, `FEAT-11`). |
 | `RSK-03` | **Unsupported GitHub SSH Key Types (`ecdsa-*`, `sk-*`):** Developers with hardware FIDO/ECDSA keys on GitHub could cause silent failures or cryptic `age` errors. | Medium | Filter `https://github.com/<user>.keys` strictly to `ssh-ed25519` and `ssh-rsa`, emitting a clear, actionable notice when unsupported key types are skipped (`FEAT-04`, `FEAT-06`). |
-| `RSK-04` | **Cross-OS Line-Ending Corruption (Windows CRLF vs Unix LF):** Mixed OS teams often see noisy Git diffs or false-positive key drift due to `\r\n` vs `\n`. | Medium | Parse both LF and CRLF transparently; always normalize generated `.env.example`, `.env.enc`, and `.git/hooks/pre-commit` to LF (`\n`) (`FEAT-03`, `FEAT-05`, `FEAT-08`). |
+| `RSK-04` | **Cross-OS Line-Ending Corruption (Windows CRLF vs Unix LF):** Mixed OS teams often see noisy Git diffs or false-positive key drift due to `\r\n` vs `\n`. | Medium | Parse both LF and CRLF transparently; always normalize generated `.env.example`, `.env.enc`, `trusted.toml`, and `.git/hooks/pre-commit` to LF (`\n`) (`FEAT-03`, `FEAT-05`, `FEAT-08`, `FEAT-11`). |
+| `RSK-05` | **Silent Recipient Injection or Path Abuse via Malicious `.envlock.toml` PR / Branch:** An attacker with branch write access modifies `.envlock.toml` to inject an unauthorized recipient key (or swap an existing alias's key, or point output paths at repo scripts) hoping a victim runs `envlock lock`. | High | Enforce strict `.env*` basename role validation & runtime `.gitignore` coverage (`FEAT-10`), persist approved recipient `SHA256:...` fingerprints out-of-repo in `<config_dir>/envlock/trusted.toml` (`0o600` on Unix) so `envlock lock` always prints all recipient fingerprints and blocks unapproved additions/key swaps behind a warning + `[y/N]` confirmation gate (`FEAT-11`), and document `.github/CODEOWNERS` protection (`/.envlock.toml`) as repository-level defense-in-depth (`FEAT-11`). |
 
 ---
 
@@ -96,3 +97,7 @@ Small engineering teams and startups face an acute operational gap in managing l
 | `FEAT-07` | Secret Lock & Unlock Commands | `BG-01`, `BG-03` | [FEAT-07-lock-unlock-commands.md](./features/FEAT-07-lock-unlock-commands.md) |
 | `FEAT-08` | Environment Drift Checker | `BG-03` | [FEAT-08-drift-checker.md](./features/FEAT-08-drift-checker.md) |
 | `FEAT-09` | End-to-End Integration Suite, Quality Gates & Release Docs | `BG-05`, `BG-06` | [FEAT-09-e2e-quality-release-docs.md](./features/FEAT-09-e2e-quality-release-docs.md) |
+| `FEAT-10` | Config File-Role Path Enforcement & `.gitignore` Runtime Guard | `BG-04`, `BG-06` | [FEAT-10-config-role-paths-gitignore-guard.md](./features/FEAT-10-config-role-paths-gitignore-guard.md) |
+| `FEAT-11` | Local Recipient Trust Store & `lock` Recipient Auditability | `BG-06` | [FEAT-11-local-recipient-trust-store.md](./features/FEAT-11-local-recipient-trust-store.md) |
+| `FEAT-12` | `.env.example` Comment Scrubbing & Pre-Commit Hook Hardening | `BG-03`, `BG-04` | [FEAT-12-comment-scrubbing-hook-hardening.md](./features/FEAT-12-comment-scrubbing-hook-hardening.md) |
+| `FEAT-13` | Selective Multi-Key Pinning, Atomic/Zeroize I/O & Supply Chain | `BG-05`, `BG-06` | [FEAT-13-key-selection-atomic-io-supply-chain.md](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) |

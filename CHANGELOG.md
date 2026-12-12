@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `envlock lock` now checks every recipient fingerprint against a local trust store outside the repository (`<CONFIG_DIR>/envlock/trusted.toml`, override with `ENVLOCK_CONFIG_DIR`), so a recipient injected or swapped in `.envlock.toml` needs `[y/N]` approval.
+- `.envlock.toml` aliases and paths containing control or text-direction characters are rejected, so they cannot hide that warning.
+
+### Changed
+
+- `envlock lock` prints every recipient's `SHA256:` fingerprint and accepts `--yes` / `-y`. **Upgrade note:** the first `lock` on each machine asks for approval once; non-interactive scripts and CI that run `lock` must pass `--yes`.
+
 ## [0.1.0] - 2026-12-12
 
 First public MVP release.
