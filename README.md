@@ -278,7 +278,7 @@ encrypted = ".env.prod.enc"
 recipients = ["aman", "prod-ci"]
 ```
 
-Rules enforced on load: `version` must be `1`; environment names use letters, digits, `-` or `_`; `file`/`encrypted`/`example` must be relative paths without `..`; every alias in `[env.*].recipients` must exist in `[recipients]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
+Rules enforced on load: `version` must be `1`; environment names use letters, digits, `-` or `_`; `file`/`encrypted`/`example` must be unique relative paths inside the repository whose basenames match `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` respectively (preventing arbitrary file overwrites and ensuring `.gitignore` + hook coverage); every alias in `[env.*].recipients` must exist in `[recipients]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
 
 ---
 
@@ -290,13 +290,14 @@ Rules enforced on load: `version` must be `1`; environment names use letters, di
 4. **Local File & Log Hygiene:** Unlocked `.env` files are written with `0600` (`rw-------`) permissions on Unix, and error/diff outputs never echo plaintext secret values.
 5. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
 6. **Zero Telemetry:** `envlock` sends zero analytics, crash reports, or usage telemetry.
-7. **Path & Symlink Safety:** `lock`, `unlock`, `init`, and `check` refuse to read or write secret files through symlinks or paths escaping the repository root.
+7. **Path, Role & `.gitignore` Safety:** `.envlock.toml` enforces `.env` / `.env.<name>` / `.env*.enc` / `.env*.example` filename roles so ciphertext or examples can never overwrite repository scripts/code; `lock` and `unlock` verify `.gitignore` covers `.env` and `.env.*` inside Git repositories; and all commands refuse symlinks or paths escaping the repository root.
 
 ### Threat Model at a Glance
 
 | Threat | Mitigation |
 | :--- | :--- |
-| Plaintext `.env` committed by accident | `.gitignore` patterns plus the `envlock init --hook` pre-commit block |
+| Plaintext `.env` committed by accident | `.gitignore` patterns (enforced at `init`, `lock`, and `unlock`) plus the `envlock init --hook` pre-commit block |
+| Arbitrary repo file overwrite via hostile `.envlock.toml` | Strict `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` basename role validation in `config.rs` |
 | Swapped or malicious GitHub key | TOFU fingerprint confirmation at `add` time; keys pinned verbatim, never re-fetched |
 | Network attacker during `lock`/`unlock` | Those commands make no network calls; the only fetch (`add @user`) uses HTTPS via `rustls` |
 | Malicious recipient type triggering plugin execution | `age1plugin…`, `ecdsa-*`, and `sk-*` keys rejected; no external binaries are ever spawned |

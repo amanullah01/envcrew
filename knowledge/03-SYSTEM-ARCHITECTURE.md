@@ -100,7 +100,8 @@ Every feature and PR **must** preserve all eight security invariants:
 
 | Threat | Attack Vector | Architectural Defense |
 | :--- | :--- | :--- |
-| **Plaintext Secret Commit** | Developer runs `git add .` including `.env` | `envlock init` enforces `.gitignore` patterns + optional LF `pre-commit` hook blocking staged `.env` / `.env.*` (`FEAT-05`). |
+| **Plaintext Secret Commit** | Developer runs `git add .` including `.env` | `envlock init` enforces `.gitignore` patterns, `lock`/`unlock` verify `.gitignore` coverage at runtime in Git repos, + optional LF `pre-commit` hook blocking staged `.env` / `.env.*` (`FEAT-05`, `FEAT-10`). |
+| **Arbitrary Repo File Overwrite** | Malicious `.envlock.toml` points `file` or `example` at `scripts/setup.sh` or `Makefile` | `config.rs` strictly restricts profile basenames to `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` (`FEAT-10`). |
 | **Arbitrary Code Execution via `age` Plugins** | Malicious `.envlock.toml` contains `age1plugin...` recipient | **Invariant #2:** `crypto.rs` explicitly allowlists only `age1...` (Bech32 x25519), `ssh-ed25519`, and `ssh-rsa`. Plugin strings are rejected before `age` dispatch (`FEAT-04`). |
 | **Remote Key Swap / GitHub Compromise** | Attacker adds rogue key to teammate's GitHub profile prior to `lock` | **Invariant #3 (TOFU):** Keys are fetched *only* during `envlock add`, verified by SHA-256 fingerprint, and pinned verbatim in `.envlock.toml`. `envlock lock` never touches the network (`FEAT-06`, `FEAT-07`). |
 | **Multi-User Local Read Exposure** | Shared Unix workstation or container reads unlocked `.env` | **Invariant #5:** `envlock unlock` creates/sets `.env` permissions to `0o600` (`rw-------`) via `#[cfg(unix)]` (`FEAT-04`, `FEAT-07`). |

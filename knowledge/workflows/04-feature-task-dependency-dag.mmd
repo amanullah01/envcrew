@@ -41,3 +41,19 @@ flowchart TD
     F06 --> F09
     F07 --> F09
     F08 --> F09
+
+    subgraph Wave5["Wave 5 — Core Security Hardening"]
+        F10["FEAT-10: Config Role Paths & .gitignore Guard (TASK-10-01..03)"]
+        F11["FEAT-11: Local Recipient Trust Store & lock Audit (TASK-11-01..03)"]
+        F12["FEAT-12: .env.example Scrubbing & Hook Hardening (TASK-12-01..03)"]
+    end
+
+    subgraph Wave6["Wave 6 — Defense-in-Depth & v0.2 Release"]
+        F13["FEAT-13: Multi-Key Selection, Atomic/Zeroize I/O & Supply Chain (TASK-13-01..04)"]
+    end
+
+    F09 --> F10
+    F10 --> F11
+    F10 --> F12
+    F11 --> F13
+    F12 --> F13

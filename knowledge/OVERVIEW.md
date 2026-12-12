@@ -1,7 +1,7 @@
 # `envlock` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.1 MVP`
+> **Project Version:** `v0.2 Security Hardening (Wave 5–6)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.1.0 released — all 9/9 features, 32/32 tasks, 35/35 tests green, and GitHub Release v0.1.0 published (5 platforms + SHA256SUMS)` |
-| **Features Completed** | `9 / 9` (`100%`) — *All `TC-01-01`..`TC-09-05` passing across Linux, macOS, and Windows* |
-| **Tasks Completed** | `32 / 32` (`100%`) |
-| **Test Cases Passed** | `35 / 35` (`100%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-05-01..03`, `TC-06-01..04`, `TC-07-01..03`, `TC-08-01..03`, `TC-09-01..05` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` *(`v0.1.0` published at https://github.com/amanullah01/envlock/releases/tag/v0.1.0)* |
-| **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | `v0.1.0 released — ready for post-MVP v0.2 planning` |
-| **Required Feature Branch** | `N/A` |
-| **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. `FEAT-08` merged via PR #9. `FEAT-09` merged via PR #11. |
+| **Current Phase** | `Wave 5 Security Hardening — FEAT-10 COMPLETED; next: FEAT-11 (TASK-11-01)` |
+| **Features Completed** | `10 / 13` (`76.9%`) — *`FEAT-01`..`FEAT-10` completed* |
+| **Tasks Completed** | `35 / 45` (`77.8%`) |
+| **Test Cases Passed** | `38 / 48` (`79.2%`) — `TC-01-01`..`TC-10-03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) — Local Recipient Trust Store & `lock` Recipient Auditability |
+| **Recommended Model Tier (Next Feature)** | `High-Reasoning` |
+| **Current / Next Task to Resume** | [TASK-11-01](./tasks/TASK-11-01-local-trust-store-module.md) (`NOT_STARTED`) |
+| **Required Feature Branch** | `feat/FEAT-11-local-recipient-trust-store` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) released on `main`. Post-`v0.1.0` security audit remediations tracked across Wave 5 (`FEAT-10`..`12`) and Wave 6 (`FEAT-13`). |
 | **Last Updated** | `2026-12-12` |
 
 ---
@@ -45,7 +45,7 @@
 
 ---
 
-## 3. Master Feature Registry & Dependency Matrix (`FEAT-01` – `FEAT-09`)
+## 3. Master Feature Registry & Dependency Matrix (`FEAT-01` – `FEAT-13`)
 
 > **Antigravity Model-Tier Hygiene ([RULES.md Rule 9](./RULES.md)):** Start a **fresh session per feature** using its recommended tier below, and **never switch models mid-feature** (preserves prompt cache):
 > * **`Fast / Efficient`** *(e.g., Gemini Flash)* — Scaffolding & straightforward CLI diffing
@@ -63,10 +63,14 @@
 | **3** | [FEAT-07](./features/FEAT-07-lock-unlock-commands.md) | Secret Lock & Unlock Commands (`lock`/`unlock`) | `Balanced Coding` | `feat/FEAT-07-lock-unlock-commands` | `FEAT-02..04` | `FEAT-09` | 3 | `TC-07-01..03` (3) | `COMPLETED` | [#8](https://github.com/amanullah01/envlock/pull/8) |
 | **3** | [FEAT-08](./features/FEAT-08-drift-checker.md) | Environment Drift Checker (`check`) | `Fast / Efficient` | `feat/FEAT-08-drift-checker` | `FEAT-02`, `FEAT-03` | `FEAT-09` | 3 | `TC-08-01..03` (3) | `COMPLETED` | [#9](https://github.com/amanullah01/envlock/pull/9) |
 | **4** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | E2E Integration Suite, Security Audit & Docs | `High-Reasoning` | `feat/FEAT-09-e2e-quality-release-docs` | `FEAT-05..08` | `v0.1 Release` | 3 | `TC-09-01..05` (5) | `COMPLETED` | [#11](https://github.com/amanullah01/envlock/pull/11) |
+| **5** | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Config File-Role Path Enforcement & `.gitignore` Guard | `Balanced Coding` | `feat/FEAT-10-config-role-paths-gitignore-guard` | `FEAT-09` | `FEAT-11`, `FEAT-12` | 3 | `TC-10-01..03` (3) | `COMPLETED` | `Opening` |
+| **5** | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Local Recipient Trust Store & `lock` Auditability | `High-Reasoning` | `feat/FEAT-11-local-recipient-trust-store` | `FEAT-10` | `FEAT-13` | 3 | `TC-11-01..03` (3) | `NOT_STARTED` | `Pending` |
+| **5** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | `.env.example` Comment Scrubbing & Hook Hardening | `High-Reasoning` | `feat/FEAT-12-comment-scrubbing-hook-hardening` | `FEAT-10` | `FEAT-13` | 3 | `TC-12-01..03` (3) | `NOT_STARTED` | `Pending` |
+| **6** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Selective Key Pinning, Atomic/Zeroize I/O & Supply Chain | `High-Reasoning` | `feat/FEAT-13-key-selection-atomic-io-supply-chain` | `FEAT-11`, `FEAT-12` | `v0.2 Release` | 4 | `TC-13-01..04` (4) | `NOT_STARTED` | `Pending` |
 
 ---
 
-## 4. Complete Master Task Registry (`TASK-01-01` – `TASK-09-03`)
+## 4. Complete Master Task Registry (`TASK-01-01` – `TASK-13-04`)
 
 > **Status Legend:** `NOT_STARTED` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `COMPLETED`
 
@@ -104,6 +108,19 @@
 | [TASK-09-01](./tasks/TASK-09-01-e2e-cli-integration-suite.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Build full E2E CLI lifecycle & revocation tests (`cli_integration.rs`) | `TASK-05-04`, `TASK-06-04`, `TASK-07-03`, `TASK-08-03` | `TASK-09-02` | `COMPLETED` | Done on `feat/FEAT-09-e2e-quality-release-docs` |
 | [TASK-09-02](./tasks/TASK-09-02-security-clippy-audit.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Execute security invariant audit (`INV-SEC-01..08`) & lint scan | `TASK-09-01` | `TASK-09-03` | `COMPLETED` | Done on `feat/FEAT-09-e2e-quality-release-docs` |
 | [TASK-09-03](./tasks/TASK-09-03-readme-license-release-pr.md) | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | Author `README.md`, dual licenses & OSS governance docs, final sync & PR | `TASK-09-02` | `v0.1 Release` | `COMPLETED` | Merged to `main` via PR #11 (`TC-09-05` green) |
+| [TASK-10-01](./tasks/TASK-10-01-config-role-filename-validation.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Enforce strict `.env` / `.env*.enc` / `.env*.example` filename roles (`config.rs`) | `TASK-09-03` | `TASK-10-02`, `TASK-10-03` | `COMPLETED` | Done on `feat/FEAT-10-config-role-paths-gitignore-guard` |
+| [TASK-10-02](./tasks/TASK-10-02-runtime-gitignore-coverage-guard.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Implement Git-repo `.gitignore` coverage guard (`git.rs`, `lock`, `unlock`) | `TASK-10-01` | `TASK-10-03` | `COMPLETED` | Done on `feat/FEAT-10-config-role-paths-gitignore-guard` |
+| [TASK-10-03](./tasks/TASK-10-03-test-docsync-pr.md) | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Security regression tests (`TC-10-01..03`), doc sync & Git PR (`FEAT-10`) | `TASK-10-01`, `TASK-10-02` | `FEAT-11`, `FEAT-12` | `COMPLETED` | `TC-10-01..03` green |
+| [TASK-11-01](./tasks/TASK-11-01-local-trust-store-module.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`) | `TASK-10-03` | `TASK-11-02`, `TASK-11-03` | `NOT_STARTED` | Queued |
+| [TASK-11-02](./tasks/TASK-11-02-wire-trust-init-add-lock.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Wire trust seeding in `init`/`add`, recipient audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `NOT_STARTED` | Queued |
+| [TASK-11-03](./tasks/TASK-11-03-test-docsync-pr.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` doc sync & PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `NOT_STARTED` | Queued |
+| [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Scrub commented-out `KEY=VAL`, strip inline comments & `--keep-inline-comments` | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
+| [TASK-12-02](./tasks/TASK-12-02-precommit-hook-hardening.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` (non-ASCII, `.ENV`, `ACMR`, `AGE` header) | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
+| [TASK-12-03](./tasks/TASK-12-03-test-docsync-pr.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Parser & Git hook security tests (`TC-12-01..03`), doc sync & PR (`FEAT-12`) | `TASK-12-01`, `TASK-12-02` | `FEAT-13` | `NOT_STARTED` | Queued |
+| [TASK-13-01](./tasks/TASK-13-01-selective-multi-key-pinning.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Add interactive multi-key selection & `--all-keys` flag to `envlock add` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |
+| [TASK-13-02](./tasks/TASK-13-02-atomic-secret-write-zeroize.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `write_secret_file` (atomic `.envlock-tmp`, `0o600`) & `Zeroizing` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |
+| [TASK-13-03](./tasks/TASK-13-03-ci-release-supply-chain-hardening.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `release.yml`, `ci.yml`, SHA pins, provenance, `cargo audit` & `README` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |
+| [TASK-13-04](./tasks/TASK-13-04-test-docsync-pr.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Full security regression suite (`TC-13-01..04`), doc sync, `CHANGELOG` & PR | `TASK-13-01..03` | `v0.2 Release` | `NOT_STARTED` | Queued |
 
 ---
 

@@ -162,24 +162,24 @@ fn tc_08_03_named_env_prod_sync_and_drift_across_examples_and_toml() {
 ci = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
 [env.prod]
-file = "deploy/prod.env"
-encrypted = "deploy/prod.env.enc"
-example = "deploy/prod.env.example"
+file = "deploy/.env.prod"
+encrypted = "deploy/.env.prod.enc"
+example = "deploy/.env.prod.example"
 recipients = ["ci"]
 "#,
     );
     fs::create_dir_all(dir.path().join("deploy")).expect("create deploy dir");
-    write_file(dir.path(), "deploy/prod.env.example", "DEPLOY_TOKEN=\n");
+    write_file(dir.path(), "deploy/.env.prod.example", "DEPLOY_TOKEN=\n");
     write_file(
         dir.path(),
-        "deploy/prod.env",
+        "deploy/.env.prod",
         "DEPLOY_TOKEN=deploy_secret_789\n",
     );
 
     check_cmd(dir.path(), &["--env", "prod", "--ci"])
         .success()
         .stdout(
-            predicate::str::contains("deploy/prod.env")
+            predicate::str::contains("deploy/.env.prod")
                 .and(predicate::str::contains("in sync"))
                 .and(predicate::str::contains("deploy_secret_789").not()),
         );
@@ -187,7 +187,7 @@ recipients = ["ci"]
     // Drift under configured .envlock.toml profile -> exit 1.
     write_file(
         dir.path(),
-        "deploy/prod.env",
+        "deploy/.env.prod",
         "EXTRA_DEPLOY=deploy_secret_789\n",
     );
     check_cmd(dir.path(), &["--env", "prod", "--ci"])
@@ -343,15 +343,15 @@ fn boundary_custom_profile_omitted_example_fallback_and_named_precedence() {
 ci = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
 [env.prod]
-file = "deploy/prod.env"
-encrypted = "deploy/prod.env.enc"
+file = "deploy/.env.prod"
+encrypted = "deploy/.env.prod.enc"
 recipients = ["ci"]
 "#,
     );
     fs::create_dir_all(dir.path().join("deploy")).expect("create deploy dir");
     write_file(
         dir.path(),
-        "deploy/prod.env",
+        "deploy/.env.prod",
         "SHARED_KEY=prod_secret_abc\n",
     );
     write_file(dir.path(), ".env.example", "SHARED_KEY=\n");
@@ -445,6 +445,11 @@ fn boundary_rejects_symlinks_for_env_example_named_example_config_and_parent_dir
     {
         let dir = TempDir::new().expect("tempdir");
         write_file(
+            outside.path(),
+            ".env.prod",
+            "OUTSIDE_KEY=outside_secret_val_555\n",
+        );
+        write_file(
             dir.path(),
             ".envlock.toml",
             r#"version = 1
@@ -453,8 +458,8 @@ fn boundary_rejects_symlinks_for_env_example_named_example_config_and_parent_dir
 ci = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
 [env.prod]
-file = "deploy/outside.secret"
-encrypted = "deploy/outside.enc"
+file = "deploy/.env.prod"
+encrypted = "deploy/.env.prod.enc"
 example = ".env.example"
 recipients = ["ci"]
 "#,

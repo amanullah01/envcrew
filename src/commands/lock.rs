@@ -10,6 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use crate::config::EnvlockConfig;
 use crate::crypto;
 use crate::env_parser;
+use crate::git;
 
 /// Execute `envlock lock [--env <ENV>]` in the current working directory.
 pub fn run(env: &str) -> Result<()> {
@@ -37,6 +38,8 @@ pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
     if let Some(ref example_path) = paths.example {
         crypto::ensure_path_within_repo(repo_root, example_path)?;
     }
+    // Refuse reading/locking plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
+    git::verify_gitignore_protects_secrets(repo_root)?;
 
     let plaintext = match fs::read(&paths.file) {
         Ok(bytes) => bytes,

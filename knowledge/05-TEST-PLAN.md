@@ -1,9 +1,9 @@
-# Master Test Plan & Automated Verification Matrix — `envlock` (v0.1 MVP)
+# Master Test Plan & Automated Verification Matrix — `envlock` (v0.1 – v0.2)
 
 > **Document ID:** `DOC-TEST-05`
-> **Version:** `1.0.0`
-> **Total Tracked Test Cases:** `35` (`TC-01-01` – `TC-09-05`)
-> **Test Cases Passed:** `35 / 35` (`100%`)
+> **Version:** `1.1.0`
+> **Total Tracked Test Cases:** `48` (`TC-01-01` – `TC-13-04`)
+> **Test Cases Passed:** `38 / 48` (`79.2%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -140,3 +140,44 @@
 | `TC-09-03` | E2E (`cli_integration.rs`) | Pre-commit hook enforcement | Initialize temporary `git init` repo -> `envlock init --hook` -> stage `.env` vs `.env.enc` + `.env.example` -> execute `.git/hooks/pre-commit` | Hook exits `1` blocking staged `.env`, and exits `0` allowing staged `.env.enc` & `.env.example` | `PASSED` |
 | `TC-09-04` | Static / Security Audit (`security_audit.rs`) | Codebase invariant scan (`INV-SEC-01..08`) | Automated scan across `src/` for `.unwrap()`, `.expect()`, `process::Command`, `reqwest` outside `github.rs`, and `cargo clippy -D warnings` | Zero violations across all 8 security invariants and zero panicking unwrap/expect calls in production `src/` | `PASSED` |
 | `TC-09-05` | Multi-OS GitHub CI | Cross-platform matrix (`ci.yml`) | Push PR & run `cargo test --all-targets --all-features` + `cargo build --release` on `ubuntu-latest`, `macos-latest`, and `windows-latest` | 100% of unit + E2E tests and release binary builds pass across Linux, macOS, and Windows | `PASSED` |
+
+---
+
+### 3.10 `FEAT-10` — Config File-Role Path Enforcement & `.gitignore` Runtime Guard ([FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-10-01` | Unit (`config.rs`) | Strict role filename validation | Validate `file = "scripts/setup.sh"`, `Makefile`, `.envrc`, `config/secrets.env`, `.husky/pre-commit`, and swapped `.enc` / `.example` roles vs `.env`, `.env.prod`, `apps/api/.env.staging` | Non-`.env*` or wrong-role filenames fail with `ConfigError::InvalidPath`; valid `.env` / `.env.<name>` / `.env*.enc` / `.env*.example` succeed | `PASSED` |
+| `TC-10-02` | Unit & CLI (`git.rs`, `lock`, `unlock`) | Git-repo `.gitignore` coverage guard | Inside a dir with `.git` but missing `.gitignore` (or missing `.env` / `.env.*`, or negating `!.env`), run `envlock lock` and `envlock unlock` | Both refuse to read/write plaintext secrets and instruct running `envlock init`; non-Git dirs and `envlock init`-guarded repos succeed | `PASSED` |
+| `TC-10-03` | E2E Security (`security_audit.rs`) | Arbitrary repo-file overwrite reproduction | Reproduce review Finding 2 (`file = "scripts/setup.sh"` or `example = "Makefile"`) and Finding 3 via black-box `envlock` CLI | CLI exits `1` refusing malicious `.envlock.toml`; `scripts/setup.sh` and `Makefile` remain untouched | `PASSED` |
+
+---
+
+### 3.11 `FEAT-11` — Local Recipient Trust Store & `lock` Auditability ([FEAT-11](./features/FEAT-11-local-recipient-trust-store.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-11-01` | Unit (`trust.rs`) | Out-of-repo fingerprint trust store | Save/load trusted fingerprints per `(canonical_repo, env)` in temp `config_dir`; detect added key and swapped key under existing alias | Untrusted new/swapped fingerprints returned accurately; `trusted.toml` written atomically with `0o600` on Unix | `PENDING` |
+| `TC-11-02` | CLI (`lock`, `init`, `add`) | Trust seeding & `lock` fingerprint display | Run `init` -> `add` -> `lock` with isolated `XDG_CONFIG_HOME` / `APPDATA` | `lock` prints each recipient alias + `SHA256:...` fingerprint and succeeds without double-prompting already-added keys | `PENDING` |
+| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` vs accepted `y` / `--yes`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) unless explicitly approved or `--yes` passed | `PENDING` |
+
+---
+
+### 3.12 `FEAT-12` — `.env.example` Comment Sanitization & Hook Hardening ([FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-12-01` | Unit (`env_parser.rs`) | Commented assignment & inline comment scrubbing | Generate `.env.example` from `.env` containing `# OLD_STRIPE=sk_live_OLDSECRET`, `# export DB_PW=hunter2`, and `API=abc # prev: sk_live_PREV` | Output scrubs to `# OLD_STRIPE=`, `# export DB_PW=`, and `API=` by default; zero old secrets leaked; `--keep-inline-comments` opt-in works | `PENDING` |
+| `TC-12-02` | CLI (`lock`) | Suspicious comment token warning (`INV-SEC-08`) | Lock `.env` containing `# token sk_live_123456789` prose comment | Emits line-number warning on `stderr` without echoing `sk_live_123456789` | `PENDING` |
+| `TC-12-03` | E2E (`cli_integration.rs` & `security_audit.rs`) | Pre-commit hook bypasses (`servicé/.env`, `.ENV`, rename, fake `.enc`) | Force-stage `servicé/.env`, `.ENV`, `git mv` rename, and plaintext `.env.enc` in real `git init` repo and execute `.git/hooks/pre-commit` | Hook exits `1` blocking all four bypass vectors, and exits `0` for valid `age`-armored `.env.enc` | `PENDING` |
+
+---
+
+### 3.13 `FEAT-13` — Selective Key Pinning, Atomic/Zeroized I/O & Supply-Chain Hardening ([FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-13-01` | Unit & CLI (`add`) | Multi-key selection & `--all-keys` guard | `envlock add` on multi-key source: interactive `[1]`, `1,2`, `all`, `n`, and `--yes` without vs with `--all-keys` | Interactive default pins key `[1]`; `--yes` without `--all-keys` refuses multi-key over-pinning; `--yes --all-keys` pins all | `PENDING` |
+| `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envlock-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envlock-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PENDING` |
+| `TC-13-03` | Static Audit (`security_audit.rs`) | CI & release workflow supply-chain audit | Inspect `ci.yml`, `release.yml`, and `dependabot.yml` | `release.yml` uses top-level `contents: read`, no `rust-cache`, provenance attestation, SHA-pinned actions, and `ci.yml` runs `cargo audit` + case-insensitive `.env` check | `PENDING` |
+| `TC-13-04` | Multi-OS GitHub CI | Full Wave 5–6 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-13-04` pass across all 3 OS targets | `PENDING` |
