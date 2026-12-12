@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-12
 
 First public MVP release.
 
@@ -22,6 +22,8 @@ First public MVP release.
 - Deterministic `.envlock.toml` schema (`version = 1`) with named environment profiles (`dev`, `prod`, …) and LF output.
 - Cross-platform support for Linux, macOS and Windows with a pure-Rust TLS stack (no OpenSSL).
 - End-to-end CLI integration suite (`tests/cli_integration.rs`) and automated static security audit (`tests/security_audit.rs`).
+- Automated cross-platform GitHub Release workflow (`.github/workflows/release.yml`) publishing pre-built Linux (`x86_64`, `aarch64`), macOS (`aarch64`, `x86_64`), and Windows (`x86_64`) archives plus `SHA256SUMS.txt`.
+- Comprehensive end-user setup & team workflow guide (`docs/GUIDE.md`).
 - Dual `MIT OR Apache-2.0` licensing, `SECURITY.md` and `CONTRIBUTING.md`.
 
 ### Security
