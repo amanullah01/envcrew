@@ -25,6 +25,8 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 | **Single Static Binary (Win/Mac/Linux)** | ✅ **Yes (pure Rust + `rustls`)** | ❌ Needs `gpg` + C++ build | ✅ Go binary | ⚠️ Requires network daemon/CLI |
 | **Pre-Commit Plaintext Leak Guard** | ✅ **Yes (`envlock init --hook`)** | ⚠️ Transparent filter | ⚠️ Manual hook | ⚠️ Manual hook |
 
+*Comparison reflects default out-of-the-box behavior as of `2026-12`; PRs to keep this table accurate are welcome.*
+
 ---
 
 ## Installation
