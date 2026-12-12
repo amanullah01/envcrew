@@ -9,7 +9,7 @@ use age::secrecy::ExposeSecret;
 use assert_cmd::Command;
 use envlock::commands::unlock::run_in_with_home;
 use envlock::config::{EnvProfile, EnvlockConfig};
-use envlock::crypto;
+use envlock::{crypto, trust};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
@@ -17,7 +17,32 @@ fn envlock_cmd(repo_root: &Path) -> Command {
     let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
     cmd.current_dir(repo_root);
     cmd.env_remove(crypto::ENVLOCK_IDENTITY_VAR);
+    cmd.env(trust::ENVLOCK_CONFIG_DIR_VAR, config_dir(repo_root));
     cmd
+}
+
+/// Per-test trust-store directory, so tests never touch the real user config.
+fn config_dir(repo_root: &Path) -> PathBuf {
+    repo_root.join(".test-config")
+}
+
+/// Mark every recipient in `cfg` as locally approved, as `init` / `add` would.
+fn trust_all(repo_root: &Path, cfg: &EnvlockConfig) {
+    for env_name in cfg.env.keys() {
+        let fingerprints: Vec<String> = cfg
+            .resolve_env_recipient_keys(env_name)
+            .expect("recipient keys")
+            .iter()
+            .map(|(_, key)| crypto::compute_fingerprint(key).expect("fingerprint"))
+            .collect();
+        trust::record_trusted_recipients(
+            repo_root,
+            env_name,
+            &fingerprints,
+            Some(&config_dir(repo_root)),
+        )
+        .expect("seed trust");
+    }
 }
 
 fn generate_ssh_key(
@@ -61,6 +86,7 @@ fn save_config(repo_root: &Path, env_name: &str, recipients: &[(&str, &str)]) {
             .expect("upsert recipient");
     }
     cfg.save_to_dir(repo_root).expect("save .envlock.toml");
+    trust_all(repo_root, &cfg);
 }
 
 #[cfg(unix)]
@@ -393,7 +419,13 @@ fn tc_07_02_run_in_with_home_discovers_ssh_and_config_identities() {
 
     let raw_env = b"MULTI_KEY=discovered_cleanly\n";
     fs::write(repo.path().join(".env"), raw_env).expect("write .env");
-    envlock::commands::lock::run_in(repo.path(), "dev").expect("lock");
+    envlock::commands::lock::run_in_with_options(
+        repo.path(),
+        Some(&config_dir(repo.path())),
+        "dev",
+        false,
+    )
+    .expect("lock");
 
     // Step 3: <home>/.ssh/id_ed25519
     fs::remove_file(repo.path().join(".env")).expect("remove .env");
@@ -515,6 +547,7 @@ fn tc_07_03_multi_env_prod_round_trip() {
     cfg.upsert_recipient("prod", "bob", &bob_pub)
         .expect("upsert prod");
     cfg.save_to_dir(repo.path()).expect("save .envlock.toml");
+    trust_all(repo.path(), &cfg);
 
     let dev_env = b"APP_ENV=development\n";
     let prod_env = b"APP_ENV=production\r\nSTRIPE_KEY=sk_live_prod_only\r\n";
@@ -575,6 +608,7 @@ fn challenge_non_utf8_env_lock_with_example_some_vs_none() {
     cfg.upsert_recipient("prod", "alice", &age_pub)
         .expect("upsert prod");
     cfg.save_to_dir(repo.path()).expect("save .envlock.toml");
+    trust_all(repo.path(), &cfg);
 
     let non_utf8 = b"API_SECRET=NEVER_LEAK_NON_UTF8_SECRET_\xff\xfe\xfd\n";
     fs::write(repo.path().join(".env"), non_utf8).expect("write non-utf8 .env");
@@ -922,4 +956,36 @@ fn challenge_lock_refuses_symlinked_tmp_file() {
         .stderr(predicate::str::contains("symlink"));
     assert_eq!(fs::read(&victim).expect("read victim"), b"UNTOUCHED");
     assert!(!repo.path().join(".env.enc").exists());
+}
+
+#[test]
+fn tc_11_02_init_add_seed_trust_and_lock_prints_fingerprints_without_prompting() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let alice = age::x25519::Identity::generate().to_public().to_string();
+    let bob = age::x25519::Identity::generate().to_public().to_string();
+
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    envlock_cmd(repo.path())
+        .args(["add", &bob, "--name", "bob", "--yes"])
+        .assert()
+        .success();
+    fs::write(repo.path().join(".env"), "API_KEY=secret_value\n").expect("write .env");
+
+    let alice_fp = crypto::compute_fingerprint(&alice).expect("alice fp");
+    let bob_fp = crypto::compute_fingerprint(&bob).expect("bob fp");
+
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .write_stdin("")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains(format!("alice ({alice_fp})"))
+                .and(predicate::str::contains(format!("bob ({bob_fp})")))
+                .and(predicate::str::contains("[y/N]").not()),
+        )
+        .stderr(predicate::str::contains("untrusted").not());
 }

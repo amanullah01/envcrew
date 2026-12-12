@@ -11,7 +11,13 @@ use predicates::prelude::*;
 use tempfile::TempDir;
 
 fn envlock() -> Command {
-    Command::cargo_bin("envlock").expect("binary built")
+    let mut cmd = Command::cargo_bin("envlock").expect("binary built");
+    // Keep `init` from seeding the developer's real trust store.
+    cmd.env(
+        "ENVLOCK_CONFIG_DIR",
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("init-cli-config"),
+    );
+    cmd
 }
 
 fn generate_ephemeral_ssh_ed25519(dir: &Path, filename: &str) -> String {

@@ -6,7 +6,8 @@ flowchart TD
     InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
     InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config & Check Guardrails"]
     DetectKey --> ValidateInitKey["Validate Public Key & Pin in [recipients] + [env.dev]"]
-    ValidateInitKey --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
+    ValidateInitKey --> SeedInitTrust["Record Fingerprint in Out-of-Repo trusted.toml"]
+    SeedInitTrust --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
     InitIdem --> UpdateIgnore
     UpdateIgnore --> HookFlag{"--hook passed?"}
     HookFlag -->|"Yes"| InstallHook["Write LF .git/hooks/pre-commit (0755 on Unix)"]
@@ -26,7 +27,8 @@ flowchart TD
     ShowFP --> ConfirmAdd{"--yes or User Confirms [y/N]?"}
     ConfirmAdd -->|"No"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
     ConfirmAdd -->|"Yes"| PinKey["Pin Key in .envlock.toml & Add Alias to [env.<env>]"]
-    PinKey --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
+    PinKey --> SeedAddTrust["Record Fingerprint in trusted.toml"]
+    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
 
     %% REMOVE FLOW
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
@@ -37,9 +39,15 @@ flowchart TD
     Dispatch -->|"lock"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
     LoadLockCfg --> CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
-    CheckRecip -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]
+    CheckRecip -->|"Yes"| AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
+    AuditFP --> Trusted{"All Fingerprints in trusted.toml?"}
+    Trusted -->|"Yes"| EncryptAge
+    Trusted -->|"No"| ConfirmTrust{"Warn: --yes or User Confirms [y/N]?"}
+    ConfirmTrust -->|"No / EOF"| AbortLock["Exit 1: Nothing Written"]
+    ConfirmTrust -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]["Encrypt .env -> ASCII-Armored LF .env.enc"]
     EncryptAge --> SyncExample["Losslessly Strip Values -> LF .env.example (Preserve Comments & Order)"]
-    SyncExample --> LockDone["Exit 0: Locked & Synced"]
+    SyncExample --> SaveTrust["Record Newly Approved Fingerprints"]
+    SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
     %% UNLOCK FLOW
     Dispatch -->|"unlock"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]

@@ -143,7 +143,7 @@ envlock init --hook
 ```
 
 What this does (100% offline):
-- Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`) and creates `.envlock.toml`. *(If you don't have a default SSH key, `envlock` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
+- Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`), creates `.envlock.toml`, and seeds your key's `SHA256:...` fingerprint into your local out-of-repo trust store (`<CONFIG_DIR>/envlock/trusted.toml`, `0600` on Unix). *(If you don't have a default SSH key, `envlock` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
 - Updates `.gitignore` so plaintext `.env` and `.env.*` files are never accidentally committed (while allowing `.env.enc` and `.env.example`).
 - Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file.
 
@@ -169,7 +169,7 @@ Run 'envlock lock' to re-encrypt secrets for the newly added recipient(s).
 ```
 
 **How to verify the fingerprint (recommended for high-trust teams):**
-Ask Sarah to run `ssh-keygen -lf ~/.ssh/id_ed25519.pub` and confirm her `SHA256:...` matches what `envlock` printed before typing `y`. Once confirmed, `envlock` pins the exact public key into `.envlock.toml` and never needs to contact GitHub again.
+Ask Sarah to run `ssh-keygen -lf ~/.ssh/id_ed25519.pub` and confirm her `SHA256:...` matches what `envlock` printed before typing `y`. Once confirmed, `envlock` pins the exact public key into `.envlock.toml`, records her approved fingerprint in your local `<CONFIG_DIR>/envlock/trusted.toml`, and never needs to contact GitHub again.
 
 Repeat `envlock add @<username>` for each teammate.
 
@@ -189,6 +189,7 @@ envlock lock
 ```
 
 What this does (100% offline):
+- Prints every recipient alias and `SHA256:...` fingerprint being encrypted to, and verifies them against your local out-of-repo trust store (`<CONFIG_DIR>/envlock/trusted.toml`, overridable via `ENVLOCK_CONFIG_DIR`). If `.envlock.toml` ever contains a recipient fingerprint you haven't approved on your machine yet (for example, pulled from a PR or modified externally), `envlock lock` warns on `stderr` and asks `[y/N]` before encrypting (or pass `--yes` / `-y` in non-interactive workflows).
 - Encrypts `.env` for everyone listed under `[env.dev]` in `.envlock.toml` and writes ASCII-armored `.env.enc`.
 - Automatically generates `.env.example` with all comments, blank lines, `export` prefixes, and key ordering preserved—and **every secret value stripped**:
   ```dotenv
@@ -206,6 +207,15 @@ git push
 ```
 
 > **Check:** `.env` is ignored by `.gitignore` and blocked by the pre-commit hook. Only `.env.enc` (encrypted), `.env.example` (no values), and `.envlock.toml` (public keys only) go into Git.
+
+### Step 5 — (Recommended) Protect `.envlock.toml` with `.github/CODEOWNERS`
+
+For defense-in-depth alongside every developer's local `trusted.toml` check during `envlock lock`, add `.envlock.toml` to `.github/CODEOWNERS` so GitHub requires security/lead approval on any PR modifying recipients:
+
+```text
+# .github/CODEOWNERS
+/.envlock.toml @your-org/security-leads
+```
 
 ---
 
@@ -389,3 +399,4 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `envlock init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
 | `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env` or `.env.*` file was staged (`git add -f .env`). | Unstage it with `git reset HEAD -- .env`, run `envlock lock`, and stage `.env.enc` + `.env.example` instead. |
 | `envlock check` exits `1` with drift | You added/removed a key in `.env` without updating `.env.example` (or vice versa). | Run `envlock lock` to sync `.env.example` from `.env`, or add the missing key to your local `.env`. |
+| `aborted — untrusted recipient(s) in .envlock.toml were not approved` | `.envlock.toml` contains a newly added recipient or changed key whose `SHA256:...` fingerprint is not yet recorded in your local `<CONFIG_DIR>/envlock/trusted.toml` (e.g., pulled from a teammate's PR or run in a non-TTY shell). | 1) Inspect `git log -p .envlock.toml` and verify the printed `SHA256:...` fingerprint matches your teammate's expected key.<br>2) Run `envlock lock` interactively and type `y` once to approve and save to `trusted.toml` (or pass `envlock lock --yes` in trusted non-interactive scripts). |

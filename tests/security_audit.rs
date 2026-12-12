@@ -10,7 +10,8 @@
 
 use age::secrecy::ExposeSecret;
 use assert_cmd::Command;
-use envlock::crypto;
+use envlock::config::EnvlockConfig;
+use envlock::{crypto, trust};
 use predicates::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -176,6 +177,10 @@ fn envlock_cmd(repo_root: &Path) -> Command {
     cmd.current_dir(repo_root);
     cmd.env_remove(crypto::ENVLOCK_IDENTITY_VAR);
     cmd.env("NO_COLOR", "1");
+    cmd.env(
+        trust::ENVLOCK_CONFIG_DIR_VAR,
+        repo_root.join(".test-config"),
+    );
     cmd
 }
 
@@ -313,6 +318,93 @@ fn tc_10_03_arbitrary_repo_file_overwrite_and_unprotected_gitignore_are_refused(
             .assert()
             .success();
         assert!(repo.path().join(".env").exists());
-        envlock_cmd(repo.path()).arg("lock").assert().success();
+        // `init` on an existing config never auto-trusts its recipients, so
+        // the first `lock` on this machine needs explicit approval.
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes"])
+            .assert()
+            .success();
     }
+}
+
+#[test]
+fn tc_11_03_injected_recipient_blocks_lock_until_explicitly_approved() {
+    let victim = age::x25519::Identity::generate().to_public().to_string();
+    let attacker = age::x25519::Identity::generate().to_public().to_string();
+    let attacker_fp = crypto::compute_fingerprint(&attacker).expect("attacker fp");
+
+    // `lead-laptop` is a newly injected alias; `alice` is a key swap under a
+    // trusted alias. Each must be caught.
+    for alias in ["lead-laptop", "alice"] {
+        for approval in ["interactive", "flag"] {
+            let repo = TempDir::new().expect("repo");
+            envlock_cmd(repo.path())
+                .args(["init", "--key", &victim, "--name", "alice", "--yes"])
+                .assert()
+                .success();
+            fs::write(repo.path().join(".env"), "DB_PASS=secret_value\n").expect("write .env");
+            envlock_cmd(repo.path()).arg("lock").assert().success();
+            let enc_path = repo.path().join(".env.enc");
+            let before = fs::read(&enc_path).expect("read .env.enc");
+
+            let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+            cfg.recipients.insert(alias.to_string(), attacker.clone());
+            let profile = cfg.env.get_mut("dev").expect("dev profile");
+            if !profile.recipients.iter().any(|r| r == alias) {
+                profile.recipients.push(alias.to_string());
+            }
+            cfg.save_to_dir(repo.path()).expect("inject recipient");
+
+            for declined in ["", "n\n"] {
+                envlock_cmd(repo.path())
+                    .arg("lock")
+                    .write_stdin(declined)
+                    .assert()
+                    .code(1)
+                    .stderr(
+                        predicate::str::contains(alias)
+                            .and(predicate::str::contains(attacker_fp.as_str()))
+                            .and(predicate::str::contains("aborted"))
+                            .and(predicate::str::contains("secret_value").not()),
+                    );
+                assert_eq!(fs::read(&enc_path).expect("read .env.enc"), before);
+            }
+
+            let mut approve = envlock_cmd(repo.path());
+            if approval == "flag" {
+                approve.args(["lock", "--yes"]);
+            } else {
+                approve.arg("lock").write_stdin("y\n");
+            }
+            // The warning is still shown when approval comes from `--yes`.
+            approve
+                .assert()
+                .success()
+                .stderr(predicate::str::contains(attacker_fp.as_str()));
+            assert_ne!(fs::read(&enc_path).expect("read .env.enc"), before);
+        }
+    }
+}
+
+#[test]
+fn tc_11_03_alias_with_terminal_escapes_is_rejected() {
+    let key = age::x25519::Identity::generate().to_public().to_string();
+    let repo = TempDir::new().expect("repo");
+    // TOML `\u001b[8m` = ANSI "conceal", which would hide the warning and prompt.
+    let toml = format!(
+        "version = 1\n[recipients]\n\"ci\\u001b[8m\" = \"{key}\"\n[env.dev]\n\
+         file = \".env\"\nencrypted = \".env.enc\"\nrecipients = [\"ci\\u001b[8m\"]\n"
+    );
+    fs::write(repo.path().join(".envlock.toml"), toml).expect("write config");
+    fs::write(repo.path().join(".env"), "A=1\n").expect("write .env");
+
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("invalid recipient alias")
+                .and(predicate::str::contains("\u{1b}[8m").not()),
+        );
+    assert!(!repo.path().join(".env.enc").exists());
 }

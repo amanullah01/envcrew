@@ -1,7 +1,7 @@
-# System & Security Architecture — `envlock` (v0.1 MVP)
+# System & Security Architecture — `envlock` (v0.1 – v0.2)
 
 > **Document ID:** `DOC-ARCH-03`
-> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Version:** `1.1.0` (v0.2 Security Hardening)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [02-PRD.md](./02-PRD.md) | [04-DESIGN.md](./04-DESIGN.md) | [RULES.md](./RULES.md) | [WORKFLOWS.md](./workflows/WORKFLOWS.md)
 
@@ -64,7 +64,8 @@ envlock/
 │   ├── crypto.rs                # age encrypt/decrypt, strict key validation, fingerprints, 0600 writer
 │   ├── env_parser.rs            # Lossless LF/CRLF .env parser, key extractor & .env.example stripper
 │   ├── github.rs                # Fetch & filter https://github.com/<user>.keys (ONLY network module)
-│   ├── git.rs                   # .gitignore pattern guard & LF-normalized pre-commit hook installer
+│   ├── git.rs                   # .gitignore pattern/coverage guard & LF-normalized pre-commit hook installer
+│   ├── trust.rs                 # Out-of-repo TOFU fingerprint trust store (<config_dir>/envlock/trusted.toml, 0600)
 │   └── diff.rs                  # Key-set drift calculation & colored terminal diff renderer
 └── tests/
     ├── cli_smoke.rs             # clap surface smoke tests (FEAT-01)
@@ -77,17 +78,18 @@ envlock/
     └── security_audit.rs        # Static INV-SEC scan of production src/ & Cargo.toml (FEAT-09: TC-09-04)
 ```
 
-> **Note on `src/lib.rs`:** Exporting the core domain modules (`cli`, `config`, `crypto`, `env_parser`, `github`, `git`, `diff`) via `src/lib.rs` while keeping `src/main.rs` as a thin binary wrapper keeps the exact module layout from the BRD while allowing integration tests and benchmarks to test internal invariants cleanly alongside `assert_cmd` binary tests.
+> **Note on `src/lib.rs`:** Exporting the core domain modules (`cli`, `config`, `crypto`, `env_parser`, `github`, `git`, `trust`, `diff`) via `src/lib.rs` while keeping `src/main.rs` as a thin binary wrapper keeps the exact module layout from the BRD while allowing integration tests and benchmarks to test internal invariants cleanly alongside `assert_cmd` binary tests.
 
 ### 3.1 Module Dependency Rules (Layered DAG)
 
-* **Presentation & Orchestration Layer (`main.rs`, `cli.rs`):** Depends on domain modules; owns terminal prompts, `stdout`/`stderr` rendering, and process exit codes (`0` / `1`).
-* **Domain Modules (`config.rs`, `crypto.rs`, `env_parser.rs`, `github.rs`, `git.rs`, `diff.rs`):**
+* **Presentation & Orchestration Layer (`main.rs`, `cli.rs`, `commands/*`):** Depends on domain modules; owns terminal prompts, `stdout`/`stderr` rendering, and process exit codes (`0` / `1`).
+* **Domain Modules (`config.rs`, `crypto.rs`, `env_parser.rs`, `github.rs`, `git.rs`, `trust.rs`, `diff.rs`):**
   * `config.rs` -> independent schema & path resolution (uses `crypto::validate_recipient` when validating recipient strings).
   * `env_parser.rs` -> pure string/bytes parser (zero I/O or network dependencies).
   * `crypto.rs` -> pure cryptographic & secure file-permission routines (zero network dependencies).
   * `github.rs` -> depends on `reqwest` and `crypto.rs` (for key validation & SHA-256 fingerprint computation).
   * `git.rs` -> filesystem helper for `.gitignore` and `.git/hooks/pre-commit` (zero network or crypto dependencies).
+  * `trust.rs` -> out-of-repo `<config_dir>/envlock/trusted.toml` persistence (`0o600` atomic I/O, symlink refusal, `ENVLOCK_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution; zero network or crypto dependencies).
   * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.
 
 ---
@@ -102,6 +104,7 @@ Every feature and PR **must** preserve all eight security invariants:
 | :--- | :--- | :--- |
 | **Plaintext Secret Commit** | Developer runs `git add .` including `.env` | `envlock init` enforces `.gitignore` patterns, `lock`/`unlock` verify `.gitignore` coverage at runtime in Git repos, + optional LF `pre-commit` hook blocking staged `.env` / `.env.*` (`FEAT-05`, `FEAT-10`). |
 | **Arbitrary Repo File Overwrite** | Malicious `.envlock.toml` points `file` or `example` at `scripts/setup.sh` or `Makefile` | `config.rs` strictly restricts profile basenames to `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` (`FEAT-10`). |
+| **Silent Recipient Injection / Key Swap in `.envlock.toml`** | Malicious PR or compromised branch adds attacker key (`lead-laptop`) or swaps `alice`'s key in `.envlock.toml` before victim runs `envlock lock` | **Invariant #3 & #5:** Approved recipient `SHA256:...` fingerprints are stored out-of-repo in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600`, symlink-guarded). `envlock lock` prints all recipient fingerprints and blocks unapproved additions/swaps behind a `stderr` warning + `[y/N]` prompt (unless `--yes`), paired with recommended `.github/CODEOWNERS` protection (`FEAT-11`). |
 | **Arbitrary Code Execution via `age` Plugins** | Malicious `.envlock.toml` contains `age1plugin...` recipient | **Invariant #2:** `crypto.rs` explicitly allowlists only `age1...` (Bech32 x25519), `ssh-ed25519`, and `ssh-rsa`. Plugin strings are rejected before `age` dispatch (`FEAT-04`). |
 | **Remote Key Swap / GitHub Compromise** | Attacker adds rogue key to teammate's GitHub profile prior to `lock` | **Invariant #3 (TOFU):** Keys are fetched *only* during `envlock add`, verified by SHA-256 fingerprint, and pinned verbatim in `.envlock.toml`. `envlock lock` never touches the network (`FEAT-06`, `FEAT-07`). |
 | **Multi-User Local Read Exposure** | Shared Unix workstation or container reads unlocked `.env` | **Invariant #5:** `envlock unlock` creates/sets `.env` permissions to `0o600` (`rw-------`) via `#[cfg(unix)]` (`FEAT-04`, `FEAT-07`). |
@@ -113,9 +116,9 @@ Every feature and PR **must** preserve all eight security invariants:
 
 1. **INV-SEC-01 (Zero Custom Crypto):** Exclusively use `age` crate (`ssh`, `armor`).
 2. **INV-SEC-02 (Strict Recipient Validation):** Accept only `age1...` (standard x25519, *not* `age1plugin...`), `ssh-ed25519`, and `ssh-rsa`. Reject `ecdsa-*`, `sk-*`, and unknown prefixes.
-3. **INV-SEC-03 (TOFU Key Pinning):** Outbound network allowed *only* in `envlock add @username`. `lock`, `unlock`, `check`, `init`, and `remove` are 100% offline.
+3. **INV-SEC-03 (TOFU Key Pinning & Out-of-Repo Fingerprint Verification):** Outbound network allowed *only* in `envlock add @username`. `init` and `add` record approved `SHA256:...` fingerprints per `(canonical_repo_root, env)` in `<CONFIG_DIR>/envlock/trusted.toml` outside Git, and `envlock lock` verifies every recipient fingerprint offline against `trusted.toml` (requiring `[y/N]` approval or `--yes` for new/changed keys). `lock`, `unlock`, `check`, `init`, and `remove` are 100% offline.
 4. **INV-SEC-04 (No Shelling Out):** Never call external `ssh`, `age`, or `git` executables via `std::process::Command`.
-5. **INV-SEC-05 (Restrictive File Permissions):** Set `0o600` on unlocked `.env` files on Unix (`#[cfg(unix)]`); compile cleanly on Windows without Unix imports.
+5. **INV-SEC-05 (Restrictive File Permissions):** Set `0o600` on unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` (with `0o700` on newly created `<CONFIG_DIR>/envlock`) on Unix (`#[cfg(unix)]`); compile cleanly on Windows without Unix imports.
 6. **INV-SEC-06 (Plaintext Leak Prevention):** Enforce `.gitignore` rules on `init` and provide LF-normalized `pre-commit` hook (`0o755` on Unix).
 7. **INV-SEC-07 (Zero Telemetry):** Zero analytics, crash reporting, or background network calls anywhere in the binary.
 8. **INV-SEC-08 (Memory & Error Hygiene):** Never log, display, or include plaintext secret values in errors, warnings, diffs, or panic messages.
@@ -128,6 +131,7 @@ Every feature and PR **must** preserve all eight security invariants:
 | :--- | :--- | :--- | :--- |
 | **Home Directory** | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`%USERPROFILE%`) |
 | **Fallback `age` Key Path** | `~/.config/envlock/key.txt` | `~/Library/Application Support/envlock/key.txt` | `%APPDATA%\envlock\key.txt` |
+| **Local Trust Store (`trusted.toml`)** | `$ENVLOCK_CONFIG_DIR` / `$XDG_CONFIG_HOME` / `~/.config/envlock/trusted.toml` (`0o600`) | `$ENVLOCK_CONFIG_DIR` / `$XDG_CONFIG_HOME` / `~/Library/Application Support/envlock/trusted.toml` (`0o600`) | `%ENVLOCK_CONFIG_DIR%` / `%APPDATA%\envlock\trusted.toml` (user ACLs) |
 | **TLS Stack** | `rustls-tls` (no `libssl-dev`) | `rustls-tls` | `rustls-tls` (no OpenSSL/vcpkg) |
 | **Unlocked `.env` Permissions** | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | User profile directory ACLs (no Unix syscall) |
 | **Pre-Commit Hook Mode & EOL** | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) (executed cleanly by Git for Windows `sh`) |

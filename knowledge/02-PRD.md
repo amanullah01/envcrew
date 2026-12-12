@@ -1,7 +1,7 @@
-# Product Requirements Document (PRD) — `envlock` (v0.1 MVP)
+# Product Requirements Document (PRD) — `envlock` (v0.1 – v0.2)
 
 > **Document ID:** `DOC-PRD-02`
-> **Version:** `1.0.0` (v0.1 MVP Baseline)
+> **Version:** `1.1.0` (v0.2 Security Hardening)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md) | [RULES.md](./RULES.md)
 
@@ -26,6 +26,7 @@
 | `US-05` | As a Developer, I want `envlock lock` to encrypt my `.env` into `.env.enc` offline and automatically update `.env.example` while keeping all my comments and key order intact. | P0 | `FEAT-03`, `FEAT-04`, `FEAT-07` |
 | `US-06` | As a Developer, I want `envlock unlock` to automatically find my SSH/age private key, prompt securely if passphrase-protected, warn before clobbering local changes, and set `0600` permissions. | P0 | `FEAT-04`, `FEAT-07` |
 | `US-07` | As a Developer or CI Runner, I want `envlock check` to report missing or extra keys between `.env` and `.env.example` with colored diffs and exit non-zero on drift. | P0 | `FEAT-03`, `FEAT-08` |
+| `US-08` | As a Developer, I want `envlock lock` to always display every recipient's `SHA256:...` fingerprint and prompt `[y/N]` before encrypting to any new or swapped recipient key in `.envlock.toml` that I have not locally approved in `<config_dir>/envlock/trusted.toml`. | P0 | `FEAT-11` |
 
 ---
 
@@ -61,7 +62,7 @@
   2. Resolves the initializer's public key (100% offline — `INV-SEC-03`):
      * Checks `<HOME>/.ssh/id_ed25519.pub` via `dirs::home_dir()`, then `<HOME>/.ssh/id_rsa.pub` (or `--key <TARGET>` if explicitly supplied as a local `.pub` file path or public key string; `@username` is rejected with guidance to use `envlock add @username` after initialization).
      * If no local `.pub` key is found (and `--yes` is not passed), prompts the user interactively for a local `.pub` file path or public key string (`age1...`, `ssh-ed25519`, `ssh-rsa`).
-  3. Validates the public key via `crypto.rs` and pins the initializer as the first recipient in `[recipients]` and `[env.dev]` (or `[env.<ENV>]`).
+  3. Validates the public key via `crypto.rs`, pins the initializer as the first recipient in `[recipients]` and `[env.dev]` (or `[env.<ENV>]`), and records the initializer's `SHA256:...` fingerprint in the out-of-repo local trust store (`<CONFIG_DIR>/envlock/trusted.toml`, `0o600` on Unix) for `(canonical_repo_root, <ENV>)` (`FEAT-11`). Re-running `envlock init` on an already-initialized environment does **not** blindly auto-trust pre-existing `.envlock.toml` recipients.
   4. Inspects `.gitignore` in the repository root. Appends missing secret-protection patterns safely:
      ```gitignore
      .env
@@ -93,7 +94,7 @@
   2. Computes and displays each key type, truncated/full key preview, and `SHA256:<base64>` fingerprint.
   3. Prompts user for `[y/N]` confirmation (bypassed when `--yes` is passed).
   4. Determines recipient alias (`--name <ALIAS>`, defaulting to `<username>` for `@username`, file stem for `.pub` path, or key comment/prompted alias; handles multi-key GitHub accounts cleanly via indexed aliases like `alice`, `alice-2` or user selection as specified in `04-DESIGN.md`).
-  5. Saves pinned key(s) in `[recipients]` and appends alias(es) to `[env.<ENV>].recipients` (creating `[env.<ENV>]` with standard defaults if adding to a new named environment).
+  5. Saves pinned key(s) in `[recipients]`, appends alias(es) to `[env.<ENV>].recipients` (creating `[env.<ENV>]` with standard defaults if adding to a new named environment), and records the confirmed `SHA256:...` fingerprint(s) in `<CONFIG_DIR>/envlock/trusted.toml` for `(canonical_repo_root, <ENV>)` so subsequent `envlock lock` runs on that workstation do not double-prompt (`FEAT-11`).
   6. Prints an explicit reminder: `Run 'envlock lock' (or 'envlock lock --env <ENV>') to re-encrypt secrets for the newly added recipient.`
 * **Acceptance Criteria:**
   * Keys are pinned verbatim in `.envlock.toml`.
@@ -117,18 +118,26 @@
 
 ---
 
-### 3.4 `envlock lock` (`FEAT-07`)
+### 3.4 `envlock lock` (`FEAT-07`, `FEAT-10`, `FEAT-11`)
 
-* **Synopsis:** `envlock lock [--env <ENV>]`
+* **Synopsis:** `envlock lock [--env <ENV>] [--yes|-y]`
 * **Functional Behavior:**
-  1. Loads `.envlock.toml` and looks up `[env.<ENV>]`.
+  1. Loads `.envlock.toml` (enforcing `.env*` role basenames per `FEAT-10`), verifies `.gitignore` covers `.env` and `.env.*` when inside a Git repository, and looks up `[env.<ENV>]`.
   2. Resolves all pinned recipient public keys for `<ENV>`. Fails immediately with an actionable error if `recipients` is empty (`0` recipients).
   3. **Offline Guarantee:** Never performs any network call.
   4. Reads plaintext env file (e.g., `.env` or `.env.prod`). Fails cleanly if plaintext file does not exist.
-  5. Encrypts the exact file bytes using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`) line endings, writing to `.env.enc` (or configured `encrypted` path).
-  6. **Lossless `.env.example` Auto-Sync:** If an `example` path is configured for `<ENV>` (default `.env.example` for `dev`), parses the plaintext `.env` (handling LF and CRLF), strips all values while preserving comments, blank lines, `export` prefixes, and exact key ordering, and writes `.env.example` with LF (`\n`) line endings.
+  5. **Always-On Recipient Fingerprint Audit (`FEAT-11`):** Parses each recipient public key, computes its `SHA256:...` fingerprint, and prints every `(alias, fingerprint)` being encrypted to on `stdout` (e.g., `Encrypting 'dev' for 2 recipients:` followed by `  - <alias> (SHA256:...)`).
+  6. **Out-of-Repo Local Recipient Trust Gate (`FEAT-11`):** Checks all `(alias, fingerprint)` pairs against the local trust store at `<CONFIG_DIR>/envlock/trusted.toml` (overridable via `ENVLOCK_CONFIG_DIR`). If one or more recipient fingerprints are not yet trusted for `(canonical_repo_root, <ENV>)` (catching both newly injected aliases and swapped keys under an existing alias):
+     * Always emits a prominent warning on `stderr` listing every untrusted alias and `SHA256:...` fingerprint (even when `--yes` is passed).
+     * Unless `--yes` (`-y`) is passed, prompts `Trust and encrypt to <N> new/changed recipient(s) for environment '<ENV>'? [y/N]: ` and aborts (`exit 1`) **before** writing `.env.enc`, `.env.example`, or `trusted.toml` if the user answers anything other than `y`/`yes` or if `stdin` reaches non-TTY EOF.
+  7. Encrypts the exact file bytes using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`) line endings, writing to `.env.enc` (or configured `encrypted` path).
+  8. **Lossless `.env.example` Auto-Sync:** If an `example` path is configured for `<ENV>` (default `.env.example` for `dev`), parses the plaintext `.env` (handling LF and CRLF), strips all values while preserving comments, blank lines, `export` prefixes, and exact key ordering, and writes `.env.example` with LF (`\n`) line endings.
+  9. If untrusted recipients were approved (`y`/`yes` or `--yes`), records their `SHA256:...` fingerprints in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix) after encryption succeeds.
 * **Acceptance Criteria:**
   * Resulting `.env.enc` decrypts bit-for-bit identically for every recipient in `[env.<ENV>].recipients`.
+  * `envlock lock` always prints every recipient alias and `SHA256:...` fingerprint on `stdout`.
+  * Normal `envlock init` -> `envlock add` -> `envlock lock` workflows succeed without redundant trust prompts because `init` and `add` seed `trusted.toml`.
+  * Externally injecting a new recipient or swapping an existing recipient's key in `.envlock.toml` triggers a `stderr` warning with the untrusted `SHA256:...` fingerprint and aborts (`exit 1`) on `n` or non-TTY EOF unless interactively confirmed (`y`) or `--yes` is passed.
   * `.env.example` preserves `# comments`, blank lines, and key order, contains zero secret values, and uses `\n` line endings even when input `.env` used `\r\n`.
 
 ---

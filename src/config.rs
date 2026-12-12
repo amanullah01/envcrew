@@ -46,6 +46,10 @@ pub enum ConfigError {
     NoRecipientsConfigured(String),
     #[error("invalid environment name {0:?} (use letters, digits, `-` or `_`; `enc` and `example` are reserved)")]
     InvalidEnvName(String),
+    #[error(
+        "invalid recipient alias {0:?} (control and text-direction characters are not allowed)"
+    )]
+    InvalidAlias(String),
     #[error("environment {env:?} uses an unsafe, duplicate, or non-.env path {path:?} (must be a unique relative path inside the repo using `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` filenames)")]
     InvalidPath { env: String, path: PathBuf },
     /// Location only — never the offending source line or value (serde
@@ -209,6 +213,13 @@ impl EnvlockConfig {
     /// target Git/CI internals or the config itself, overwrite non-`.env`
     /// repository files, or collide with each other (case-insensitively).
     fn validate(&self) -> Result<(), ConfigError> {
+        let listed = self.env.values().flat_map(|profile| &profile.recipients);
+        for alias in self.recipients.keys().chain(listed) {
+            if alias.chars().any(is_display_unsafe) {
+                return Err(ConfigError::InvalidAlias(alias.clone()));
+            }
+        }
+
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for (name, profile) in &self.env {
             validate_env_name(name)?;
@@ -219,7 +230,10 @@ impl EnvlockConfig {
                 profile.example.as_ref(),
             ];
             for path in paths.into_iter().flatten() {
-                if !is_safe_relative(path) || !seen.insert(path_key(path)) {
+                if path.to_string_lossy().chars().any(is_display_unsafe)
+                    || !is_safe_relative(path)
+                    || !seen.insert(path_key(path))
+                {
                     return Err(ConfigError::InvalidPath {
                         env: name.clone(),
                         path: path.clone(),
@@ -380,6 +394,13 @@ fn path_key(path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// Characters that let a committed string rewrite or hide terminal output,
+/// such as the untrusted-recipient warning in `lock` (`FEAT-11`).
+fn is_display_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Lowercased filename component of `path`, if any.

@@ -1,35 +1,79 @@
-//! `envlock lock` — strictly offline multi-recipient encryption and lossless
-//! `.env.example` synchronization (`FEAT-07` / `TASK-07-01`).
+//! `envlock lock` — strictly offline multi-recipient encryption, recipient
+//! fingerprint audit display, local TOFU trust-store verification (`FEAT-11`),
+//! and lossless `.env.example` synchronization (`FEAT-07` / `TASK-07-01`).
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
-use crate::crypto;
-use crate::env_parser;
-use crate::git;
+use crate::{crypto, env_parser, git, trust};
 
-/// Execute `envlock lock [--env <ENV>]` in the current working directory.
-pub fn run(env: &str) -> Result<()> {
+/// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
+pub fn run(env: &str, yes: bool) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in(&cwd, env)
+    run_in_with_options(&cwd, None, env, yes)
 }
 
-/// Execute `envlock lock` relative to `repo_root` (100% offline, `INV-SEC-03`).
+/// Execute `envlock lock` relative to `repo_root` with default interactive
+/// untrusted-recipient confirmation (`yes = false`, 100% offline, `INV-SEC-03`).
 pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
+    run_in_with_options(repo_root, None, env, false)
+}
+
+/// Execute `envlock lock` relative to `repo_root` with an optional explicit
+/// trust-store `config_dir` and `--yes` non-interactive approval flag.
+pub fn run_in_with_options(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    yes: bool,
+) -> Result<()> {
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
+    run_in_with_io(
+        repo_root,
+        config_dir,
+        env,
+        yes,
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// trust-store `config_dir` and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    yes: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
     let config = EnvlockConfig::load_from_dir(repo_root)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
 
     let mut recipient_keys = Vec::with_capacity(recipient_pairs.len());
+    let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
     for (alias, key) in recipient_pairs {
         crypto::parse_recipient(&key).with_context(|| {
             format!("invalid pinned recipient key for `{alias}` in `.envlock.toml`")
         })?;
+        let fingerprint = crypto::compute_fingerprint(&key).with_context(|| {
+            format!("failed to compute fingerprint for recipient `{alias}` in `.envlock.toml`")
+        })?;
         recipient_keys.push(key);
+        alias_fingerprints.push((alias, fingerprint));
     }
 
     // Refuse symlinks and paths escaping the repository boundary.
@@ -59,7 +103,7 @@ pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
         }
     };
 
-    // Generate `.env.example` before writing `.env.enc` so syntax errors abort cleanly.
+    // Generate `.env.example` before prompting or writing `.env.enc` so syntax errors abort cleanly.
     let example_text = if paths.example.is_some() {
         let utf8 = std::str::from_utf8(&plaintext).map_err(|_| {
             anyhow!(
@@ -77,6 +121,52 @@ pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
     } else {
         None
     };
+
+    let recipient_count = recipient_keys.len();
+    let noun = if recipient_count == 1 {
+        "recipient"
+    } else {
+        "recipients"
+    };
+    writeln!(stdout, "Encrypting `{env}` for {recipient_count} {noun}:")?;
+    for (alias, fingerprint) in &alias_fingerprints {
+        writeln!(stdout, "  - {alias} ({fingerprint})")?;
+    }
+
+    let untrusted =
+        trust::find_untrusted_recipients(repo_root, env, &alias_fingerprints, config_dir)
+            .context("failed to verify recipients against local trust store")?;
+    if !untrusted.is_empty() {
+        writeln!(
+            stderr,
+            "{} untrusted recipient(s) in `.envlock.toml` for environment `{env}`:",
+            "warning:".yellow().bold()
+        )?;
+        for entry in &untrusted {
+            writeln!(stderr, "  - {} ({})", entry.alias, entry.fingerprint)?;
+        }
+
+        if !yes {
+            write!(
+                stdout,
+                "Trust and encrypt to {} new/changed recipient(s) for environment '{env}'? [y/N]: ",
+                untrusted.len()
+            )?;
+            stdout.flush()?;
+
+            let mut answer = String::new();
+            let bytes_read = reader
+                .read_line(&mut answer)
+                .context("failed to read confirmation from stdin")?;
+            let approved = bytes_read > 0
+                && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+            if !approved {
+                bail!(
+                    "aborted — untrusted recipient(s) in `.envlock.toml` were not approved (pass `--yes` to approve non-interactively)"
+                );
+            }
+        }
+    }
 
     let armored = crypto::encrypt_armored(&plaintext, &recipient_keys)
         .context("failed to encrypt environment secrets")?;
@@ -106,18 +196,22 @@ pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
         })?;
     }
 
-    let recipient_count = recipient_keys.len();
-    let noun = if recipient_count == 1 {
-        "recipient"
-    } else {
-        "recipients"
-    };
-    println!(
+    if !untrusted.is_empty() {
+        let approved_fps: Vec<String> = untrusted
+            .iter()
+            .map(|entry| entry.fingerprint.clone())
+            .collect();
+        trust::record_trusted_recipients(repo_root, env, &approved_fps, config_dir)
+            .context("failed to persist approved recipient(s) in local trust store")?;
+    }
+
+    writeln!(
+        stdout,
         "Locked `{env}` -> `{}` ({recipient_count} {noun})",
         paths.encrypted.display()
-    );
+    )?;
     if let Some(ref example_path) = paths.example {
-        println!("Synced example -> `{}`", example_path.display());
+        writeln!(stdout, "Synced example -> `{}`", example_path.display())?;
     }
 
     Ok(())
@@ -174,24 +268,31 @@ fn write_lf_atomic(target: &Path, contents: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::config::ConfigError;
+    use std::io::Cursor;
     use tempfile::TempDir;
 
-    fn setup_age_repo() -> (TempDir, age::x25519::Identity) {
+    fn setup_age_repo() -> (TempDir, TempDir, age::x25519::Identity) {
         let dir = TempDir::new().expect("tempdir");
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let id = age::x25519::Identity::generate();
         let pub_key = id.to_public().to_string();
+        let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
 
         let mut cfg = EnvlockConfig::default();
         cfg.upsert_recipient("dev", "alice", &pub_key)
             .expect("upsert");
         cfg.save_to_dir(dir.path()).expect("save");
-        (dir, id)
+        trust::record_trusted_recipients(dir.path(), "dev", &[fp], Some(cfg_dir.path()))
+            .expect("seed trust");
+        (dir, cfg_dir, id)
     }
 
     #[test]
     fn lock_fails_when_config_missing() {
         let dir = TempDir::new().expect("tempdir");
-        let err = run_in(dir.path(), "dev").expect_err("missing config must fail");
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        let err = run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false)
+            .expect_err("missing config must fail");
         assert!(err.downcast_ref::<ConfigError>().is_some());
         assert!(matches!(
             err.downcast_ref::<ConfigError>(),
@@ -202,13 +303,15 @@ mod tests {
     #[test]
     fn lock_fails_when_zero_recipients_configured() {
         let dir = TempDir::new().expect("tempdir");
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let mut cfg = EnvlockConfig::default();
         cfg.env
             .insert("dev".to_string(), crate::config::EnvProfile::for_env("dev"));
         cfg.save_to_dir(dir.path()).expect("save");
         fs::write(dir.path().join(".env"), "KEY=val\n").expect("write .env");
 
-        let err = run_in(dir.path(), "dev").expect_err("0 recipients must fail");
+        let err = run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false)
+            .expect_err("0 recipients must fail");
         assert!(matches!(
             err.downcast_ref::<ConfigError>(),
             Some(ConfigError::NoRecipientsConfigured(ref e)) if e == "dev"
@@ -218,11 +321,27 @@ mod tests {
 
     #[test]
     fn lock_encrypts_crlf_env_and_writes_lf_enc_and_example() {
-        let (dir, id) = setup_age_repo();
+        let (dir, cfg_dir, id) = setup_age_repo();
         let raw_env = b"# App config\r\nexport DATABASE_URL=postgres://user:super_secret_pw@db/app\r\nAPI_KEY=\"my_secret_123\" # prod token\r\n";
         fs::write(dir.path().join(".env"), raw_env).expect("write crlf .env");
 
-        run_in(dir.path(), "dev").expect("lock succeeds");
+        let mut input = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("lock succeeds");
+
+        let stdout_str = String::from_utf8(out).expect("utf8");
+        assert!(stdout_str.contains("alice (SHA256:"));
+        assert!(err.is_empty(), "no untrusted warning when already trusted");
 
         let enc_bytes = fs::read(dir.path().join(".env.enc")).expect("read .env.enc");
         assert!(!enc_bytes.contains(&b'\r'), ".env.enc must be strictly LF");
@@ -241,11 +360,95 @@ mod tests {
     }
 
     #[test]
+    fn lock_blocks_untrusted_recipient_until_approved_or_yes() {
+        let (dir, cfg_dir, _alice_id) = setup_age_repo();
+        fs::write(dir.path().join(".env"), "API_KEY=secret\n").expect("write .env");
+
+        let attacker_id = age::x25519::Identity::generate();
+        let attacker_pub = attacker_id.to_public().to_string();
+        let attacker_fp = crypto::compute_fingerprint(&attacker_pub).expect("fp");
+
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.upsert_recipient("dev", "lead-laptop", &attacker_pub)
+            .expect("inject recipient");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        // 1. Non-TTY EOF aborts without writing .env.enc
+        let mut eof_in = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let eof_err = run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut eof_in,
+            &mut out,
+            &mut err,
+        )
+        .expect_err("EOF must abort untrusted lock");
+        assert!(eof_err.to_string().contains("aborted"));
+        let stderr_str = String::from_utf8(err).expect("utf8");
+        assert!(stderr_str.contains("lead-laptop"));
+        assert!(stderr_str.contains(&attacker_fp));
+        assert!(!dir.path().join(".env.enc").exists());
+
+        // 2. Explicit 'n' aborts without writing .env.enc
+        let mut no_in = Cursor::new(b"n\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut no_in,
+            &mut out,
+            &mut err,
+        )
+        .expect_err("declined confirmation must abort");
+        assert!(!dir.path().join(".env.enc").exists());
+
+        // 3. Explicit 'y' approves, encrypts, and persists trust for subsequent runs
+        let mut yes_in = Cursor::new(b"y\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut yes_in,
+            &mut out,
+            &mut err,
+        )
+        .expect("confirmed untrusted recipient succeeds");
+        assert!(dir.path().join(".env.enc").exists());
+
+        // 4. Subsequent non-interactive run succeeds without warning or prompting
+        let mut next_in = Cursor::new(b"");
+        let mut next_out = Vec::new();
+        let mut next_err = Vec::new();
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut next_in,
+            &mut next_out,
+            &mut next_err,
+        )
+        .expect("subsequent lock trusts previously approved fingerprint");
+        assert!(next_err.is_empty());
+    }
+
+    #[test]
     fn lock_non_utf8_env_fails_without_leaking_bytes_when_example_enabled() {
-        let (dir, _id) = setup_age_repo();
+        let (dir, cfg_dir, _id) = setup_age_repo();
         fs::write(dir.path().join(".env"), b"SECRET=\xff\xfe\xfd\n").expect("write binary .env");
 
-        let err = run_in(dir.path(), "dev").expect_err("non-utf8 must fail");
+        let err = run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false)
+            .expect_err("non-utf8 must fail");
         assert!(err.to_string().contains("UTF-8"));
         assert!(!dir.path().join(".env.enc").exists());
     }
@@ -255,13 +458,14 @@ mod tests {
     fn lock_refuses_symlinked_env_and_example_files() {
         use std::os::unix::fs::symlink;
 
-        let (dir, _id) = setup_age_repo();
+        let (dir, cfg_dir, _id) = setup_age_repo();
         let outside = TempDir::new().expect("outside");
         let outside_env = outside.path().join("secret.env");
         fs::write(&outside_env, "KEY=secret\n").expect("write outside");
 
         symlink(&outside_env, dir.path().join(".env")).expect("symlink .env");
-        let err = run_in(dir.path(), "dev").expect_err("symlinked .env must fail");
+        let err = run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false)
+            .expect_err("symlinked .env must fail");
         assert!(err.to_string().contains("symlink"));
     }
 }

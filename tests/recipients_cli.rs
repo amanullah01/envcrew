@@ -26,6 +26,7 @@ const SAMPLE_AGE_PLUGIN: &str = "age1pluginyubikey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 fn envlock_in(dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
     cmd.current_dir(dir);
+    cmd.env("ENVLOCK_CONFIG_DIR", dir.join(".test-config"));
     cmd
 }
 

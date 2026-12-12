@@ -102,6 +102,8 @@ impl Team {
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
+            // `XDG_CONFIG_HOME` is ignored on Windows; this isolates every OS.
+            .env("ENVLOCK_CONFIG_DIR", self.home.path().join(".config"))
             .env("NO_COLOR", "1");
         cmd
     }

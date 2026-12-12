@@ -13,7 +13,7 @@ use owo_colors::OwoColorize;
 
 use crate::config::{ConfigError, EnvlockConfig};
 use crate::crypto::{self, CryptoError, ValidatedRecipient};
-use crate::github;
+use crate::{github, trust};
 
 #[derive(Debug, Clone)]
 struct CandidateKey {
@@ -64,6 +64,25 @@ pub fn run_in(
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
+    target: &str,
+    env: &str,
+    name: Option<&str>,
+    yes: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_config_and_io(
+        repo_root, None, target, env, name, yes, reader, stdout, stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock add` accepting an explicit
+/// trust-store `config_dir` and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
     target: &str,
     env: &str,
     name: Option<&str>,
@@ -152,8 +171,11 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         pinned.push((alias, candidate.fingerprint.clone()));
     }
 
-    // 6. Save config atomically (LF-normalized).
+    // 6. Save config atomically (LF-normalized) and record approved fingerprints in local trust store.
     config.save_to_dir(repo_root)?;
+    let fingerprints: Vec<String> = pinned.iter().map(|(_, fp)| fp.clone()).collect();
+    trust::record_trusted_recipients(repo_root, env, &fingerprints, config_dir)
+        .context("failed to record recipient(s) in local trust store")?;
 
     for (alias, fingerprint) in &pinned {
         writeln!(
@@ -511,12 +533,14 @@ mod tests {
     #[test]
     fn add_inline_age_key_with_yes_pins_config_and_prints_reminder() {
         let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let mut input = Cursor::new(b"");
         let mut out = Vec::new();
         let mut err = Vec::new();
 
-        run_in_with_io(
+        run_in_with_config_and_io(
             dir.path(),
+            Some(cfg_dir.path()),
             SAMPLE_AGE,
             "prod",
             Some("prod-ci"),
@@ -534,6 +558,16 @@ mod tests {
         );
         assert_eq!(loaded.env["prod"].recipients, vec!["prod-ci"]);
 
+        let fp = crypto::compute_fingerprint(SAMPLE_AGE).expect("fp");
+        let untrusted = trust::find_untrusted_recipients(
+            dir.path(),
+            "prod",
+            &[("prod-ci".to_string(), fp)],
+            Some(cfg_dir.path()),
+        )
+        .expect("check trust");
+        assert!(untrusted.is_empty(), "added key must be trusted locally");
+
         let stdout_str = String::from_utf8(out).expect("utf8");
         assert!(stdout_str.contains("SHA256:"));
         assert!(stdout_str.contains("envlock lock --env prod"));
@@ -542,14 +576,16 @@ mod tests {
     #[test]
     fn add_declined_confirmation_leaves_config_untouched() {
         let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
 
         let mut input = Cursor::new(b"n\n");
         let mut out = Vec::new();
         let mut err = Vec::new();
 
-        let err_res = run_in_with_io(
+        let err_res = run_in_with_config_and_io(
             dir.path(),
+            Some(cfg_dir.path()),
             SAMPLE_ED25519,
             "dev",
             None,
@@ -563,19 +599,24 @@ mod tests {
         assert!(err_res.to_string().contains("cancelled"));
         let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
         assert_eq!(before, after);
+        assert!(!trust::trust_store_path(Some(cfg_dir.path()))
+            .expect("path")
+            .exists());
     }
 
     #[test]
     fn add_rejects_plugin_and_ecdsa_without_modifying_config() {
         let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
 
         for bad in ["age1pluginyubikey1qqqqqq", SAMPLE_ECDSA] {
             let mut input = Cursor::new(b"");
             let mut out = Vec::new();
             let mut err = Vec::new();
-            run_in_with_io(
+            run_in_with_config_and_io(
                 dir.path(),
+                Some(cfg_dir.path()),
                 bad,
                 "dev",
                 None,
@@ -594,6 +635,7 @@ mod tests {
     #[test]
     fn add_multiline_pub_file_filters_unsupported_ssh_keys() {
         let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let pub_path = dir.path().join("team.pub");
         fs::write(&pub_path, format!("{SAMPLE_ECDSA}\r\n{SAMPLE_ED25519}\r\n"))
             .expect("write team.pub");
@@ -602,8 +644,9 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
 
-        run_in_with_io(
+        run_in_with_config_and_io(
             dir.path(),
+            Some(cfg_dir.path()),
             "team.pub",
             "dev",
             None,
@@ -626,12 +669,14 @@ mod tests {
     #[test]
     fn add_missing_pub_file_reports_file_error() {
         let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
         let mut input = Cursor::new(b"");
         let mut out = Vec::new();
         let mut err = Vec::new();
 
-        let err_res = run_in_with_io(
+        let err_res = run_in_with_config_and_io(
             dir.path(),
+            Some(cfg_dir.path()),
             "missing.pub",
             "dev",
             None,
