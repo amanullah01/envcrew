@@ -75,6 +75,11 @@ pub enum GitError {
         .0.display()
     )]
     UnsupportedExistingHook(PathBuf),
+    #[error(
+        "`.gitignore` in `{}` does not protect plaintext `.env` / `.env.*` secrets ({reason}) — run `envlock init` to restore secret-protection patterns",
+        .repo_root.display()
+    )]
+    UnprotectedPlaintextSecrets { repo_root: PathBuf, reason: String },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -91,6 +96,88 @@ pub struct GitignoreUpdate {
 pub struct HookInstallStatus {
     pub created: bool,
     pub updated_existing: bool,
+}
+
+/// Defense-in-depth runtime check (`FEAT-10` / `TASK-10-02`, `INV-SEC-06`):
+/// when `repo_root` is a Git repository (`.git` exists), verify `<repo_root>/.gitignore`
+/// ignores `.env` and `.env.*` and does not re-include plaintext `.env` files.
+///
+/// Standalone non-Git directories (no `.git` entry) return `Ok(())` without
+/// requiring `.gitignore`.
+pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitError> {
+    let git_entry = repo_root.join(".git");
+    if fs::symlink_metadata(&git_entry).is_err() {
+        return Ok(());
+    }
+
+    let gitignore_path = repo_root.join(".gitignore");
+    reject_symlink(&gitignore_path)?;
+    crypto::ensure_path_within_repo(repo_root, &gitignore_path).map_err(map_path_check)?;
+
+    let raw = match fs::read_to_string(&gitignore_path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(GitError::UnprotectedPlaintextSecrets {
+                repo_root: repo_root.to_path_buf(),
+                reason: "missing `.gitignore`".to_string(),
+            });
+        }
+        Err(err) => return Err(GitError::Io(err)),
+    };
+
+    let normalized = normalize_lf(&raw);
+    let mut covers_dot_env = false;
+    let mut covers_dot_env_glob = false;
+
+    for raw_line in normalized.split('\n') {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cleaned = line.strip_prefix('/').unwrap_or(line);
+        match cleaned {
+            ".env" | ".env*" => {
+                covers_dot_env = true;
+                if cleaned == ".env*" {
+                    covers_dot_env_glob = true;
+                }
+            }
+            ".env.*" => {
+                covers_dot_env_glob = true;
+            }
+            _ => {}
+        }
+
+        if let Some(negated) = line.strip_prefix('!') {
+            let neg_clean = negated.trim().strip_prefix('/').unwrap_or(negated.trim());
+            let neg_lower = neg_clean.to_ascii_lowercase();
+            let safe_negation = neg_lower.ends_with(".enc") || neg_lower.ends_with(".example");
+            let targets_env = neg_lower == ".env"
+                || neg_lower.starts_with(".env.")
+                || neg_lower.starts_with(".env*");
+            if targets_env && !safe_negation {
+                return Err(GitError::UnprotectedPlaintextSecrets {
+                    repo_root: repo_root.to_path_buf(),
+                    reason: format!("negation rule `!{neg_clean}` exposes plaintext `.env` files"),
+                });
+            }
+        }
+    }
+
+    if !covers_dot_env || !covers_dot_env_glob {
+        let missing = match (covers_dot_env, covers_dot_env_glob) {
+            (false, false) => "missing `.env` and `.env.*`",
+            (false, true) => "missing `.env`",
+            (true, false) => "missing `.env.*`",
+            (true, true) => "",
+        };
+        return Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: missing.to_string(),
+        });
+    }
+
+    Ok(())
 }
 
 /// Ensure all required `envlock` secret-protection patterns are present in
@@ -567,5 +654,40 @@ mod tests {
         .expect("write py hook");
         let err = install_pre_commit_hook(py_dir.path()).expect_err("must reject python hook");
         assert!(matches!(err, GitError::UnsupportedExistingHook(_)));
+    }
+
+    // TC-10-02
+    #[test]
+    fn tc_10_02_verify_gitignore_protects_secrets_in_git_repos() {
+        // Non-Git directory (no .git) passes without requiring .gitignore
+        let standalone = TempDir::new().expect("tempdir");
+        verify_gitignore_protects_secrets(standalone.path())
+            .expect("non-git dir does not require .gitignore");
+
+        // Git repo missing .gitignore fails
+        let repo = init_fake_git_repo();
+        let err = verify_gitignore_protects_secrets(repo.path())
+            .expect_err("git repo without .gitignore must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // Git repo missing `.env.*` fails
+        fs::write(repo.path().join(".gitignore"), ".env\n").expect("write partial");
+        let err = verify_gitignore_protects_secrets(repo.path())
+            .expect_err("git repo missing .env.* must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // Git repo with `envlock init` patterns passes
+        ensure_gitignore_patterns(repo.path()).expect("ensure patterns");
+        verify_gitignore_protects_secrets(repo.path()).expect("guarded git repo passes");
+
+        // Git repo with dangerous negation `!.env.prod` fails
+        fs::write(
+            repo.path().join(".gitignore"),
+            ".env\n.env.*\n!.env.enc\n!.env.prod\n",
+        )
+        .expect("write unsafe negation");
+        let err = verify_gitignore_protects_secrets(repo.path())
+            .expect_err("negated plaintext .env.prod must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
     }
 }

@@ -9,6 +9,7 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::config::EnvlockConfig;
 use crate::crypto;
+use crate::git;
 
 /// Execute `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
 /// current working directory.
@@ -114,6 +115,8 @@ fn run_in_with_env(
     // Refuse symlinks and paths escaping the repository boundary.
     crypto::ensure_path_within_repo(repo_root, &paths.encrypted)?;
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
+    // Refuse writing decrypted plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
+    git::verify_gitignore_protects_secrets(repo_root)?;
 
     let ciphertext = match fs::read(&paths.encrypted) {
         Ok(bytes) => bytes,

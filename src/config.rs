@@ -46,7 +46,7 @@ pub enum ConfigError {
     NoRecipientsConfigured(String),
     #[error("invalid environment name {0:?} (use letters, digits, `-` or `_`; `enc` and `example` are reserved)")]
     InvalidEnvName(String),
-    #[error("environment {env:?} uses an unsafe or duplicate path {path:?} (must be a unique relative path inside the repo, not `.git`, `.github` or `.envlock.toml`)")]
+    #[error("environment {env:?} uses an unsafe, duplicate, or non-.env path {path:?} (must be a unique relative path inside the repo using `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` filenames)")]
     InvalidPath { env: String, path: PathBuf },
     /// Location only — never the offending source line or value (serde
     /// messages quote values), which could be a secret if the file is not
@@ -206,12 +206,13 @@ impl EnvlockConfig {
     }
 
     /// Reject env names and paths that could escape the repository root,
-    /// target Git/CI internals or the config itself, or collide with each
-    /// other (case-insensitively).
+    /// target Git/CI internals or the config itself, overwrite non-`.env`
+    /// repository files, or collide with each other (case-insensitively).
     fn validate(&self) -> Result<(), ConfigError> {
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for (name, profile) in &self.env {
             validate_env_name(name)?;
+            validate_profile_roles(name, profile)?;
             let paths = [
                 Some(&profile.file),
                 Some(&profile.encrypted),
@@ -379,6 +380,65 @@ fn path_key(path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// Lowercased filename component of `path`, if any.
+fn file_name_lower(path: &Path) -> Option<String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+}
+
+/// Enforce `.env`-family basenames per role (`FEAT-10` / `TASK-10-01`) so a
+/// hostile `.envlock.toml` can never trick `unlock` or `lock` into overwriting
+/// arbitrary scripts/code (`scripts/setup.sh`, `Makefile`, `.envrc`), and every
+/// plaintext path is covered by `.env` / `.env.*` in `.gitignore` and hooks.
+fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), ConfigError> {
+    let invalid = |path: &Path| ConfigError::InvalidPath {
+        env: env_name.to_string(),
+        path: path.to_path_buf(),
+    };
+
+    // 1. Plaintext file: `.env` or `.env.<non-empty>`, never ending in `.enc`,
+    //    `.example`, `.tmp`, or `.envlock-tmp`.
+    let plain_name = file_name_lower(&profile.file).ok_or_else(|| invalid(&profile.file))?;
+    let valid_plain_prefix = plain_name == ".env"
+        || plain_name
+            .strip_prefix(".env.")
+            .is_some_and(|suffix| !suffix.is_empty());
+    let forbidden_plain_suffix = plain_name.ends_with(".enc")
+        || plain_name.ends_with(".example")
+        || plain_name.ends_with(".tmp")
+        || plain_name.ends_with(".envlock-tmp");
+    if !valid_plain_prefix || forbidden_plain_suffix {
+        return Err(invalid(&profile.file));
+    }
+
+    // 2. Encrypted file: `.env.enc` or `.env.<non-empty>.enc`.
+    let enc_name =
+        file_name_lower(&profile.encrypted).ok_or_else(|| invalid(&profile.encrypted))?;
+    let valid_enc = enc_name == ".env.enc"
+        || enc_name
+            .strip_prefix(".env.")
+            .and_then(|rest| rest.strip_suffix(".enc"))
+            .is_some_and(|mid| !mid.is_empty());
+    if !valid_enc {
+        return Err(invalid(&profile.encrypted));
+    }
+
+    // 3. Optional example file: `.env.example` or `.env.<non-empty>.example`.
+    if let Some(ref example_path) = profile.example {
+        let ex_name = file_name_lower(example_path).ok_or_else(|| invalid(example_path))?;
+        let valid_ex = ex_name == ".env.example"
+            || ex_name
+                .strip_prefix(".env.")
+                .and_then(|rest| rest.strip_suffix(".example"))
+                .is_some_and(|mid| !mid.is_empty());
+        if !valid_ex {
+            return Err(invalid(example_path));
+        }
+    }
+
+    Ok(())
 }
 
 /// A path is safe if it only descends from the repo root (no `..`, root or
@@ -765,6 +825,101 @@ recipients = ["aman", "prod-ci"]
         assert_eq!(
             EnvlockConfig::load_from_dir(dir.path()).expect("load"),
             config
+        );
+    }
+
+    // TC-10-01: Strict file-role basename enforcement (Findings 2 & 3).
+    #[test]
+    fn tc_10_01_rejects_arbitrary_repo_files_and_swapped_roles() {
+        let bad_plain_files = [
+            "scripts/setup.sh",
+            "Makefile",
+            "package.json",
+            ".envrc",
+            ".husky/pre-commit",
+            "config/secrets.env",
+            ".env.",
+            ".env.example",
+            ".env.prod.example",
+            ".env.enc",
+            ".env.prod.enc",
+            ".env.tmp",
+            ".env.envlock-tmp",
+        ];
+        for bad in bad_plain_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \"{bad}\"\nencrypted = \".env.enc\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "plaintext role must reject `{bad}`"
+            );
+        }
+
+        let bad_encrypted_files = [
+            "secrets.enc",
+            "scripts/setup.sh",
+            ".env",
+            ".env.prod",
+            ".env.example",
+            ".env..enc",
+            ".envenc",
+        ];
+        for bad in bad_encrypted_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \"{bad}\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "encrypted role must reject `{bad}`"
+            );
+        }
+
+        let bad_example_files = [
+            "Makefile",
+            "README.md",
+            "env.example",
+            ".env",
+            ".env.enc",
+            ".env..example",
+        ];
+        for bad in bad_example_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\nexample = \"{bad}\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "example role must reject `{bad}`"
+            );
+        }
+
+        // Valid `.env` / `.env.<name>` profiles (root and nested subdirectories) remain allowed.
+        let valid_nested = r#"version = 1
+
+[env.api_staging]
+file = "apps/api/.env.staging"
+encrypted = "apps/api/.env.staging.enc"
+example = "apps/api/.env.staging.example"
+recipients = []
+
+[env.web_dev]
+file = "apps/web/.env"
+encrypted = "apps/web/.env.enc"
+example = "apps/web/.env.example"
+recipients = []
+"#;
+        assert!(
+            EnvlockConfig::from_toml_str(valid_nested).is_ok(),
+            "nested .env* role filenames must be accepted"
         );
     }
 }
