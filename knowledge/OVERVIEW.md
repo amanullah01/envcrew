@@ -10,16 +10,16 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.1 MVP complete — FEAT-09 (PR #11) merged; all 9/9 features, 32/32 tasks & 35/35 tests green; ready for v0.1.0 release tag` |
+| **Current Phase** | `v0.1.0 released — all 9/9 features, 32/32 tasks, 35/35 tests green, and GitHub Release v0.1.0 published (5 platforms + SHA256SUMS)` |
 | **Features Completed** | `9 / 9` (`100%`) — *All `TC-01-01`..`TC-09-05` passing across Linux, macOS, and Windows* |
 | **Tasks Completed** | `32 / 32` (`100%`) |
 | **Test Cases Passed** | `35 / 35` (`100%`) — `TC-01-01..04`, `TC-02-01..04`, `TC-03-01..04`, `TC-04-01..05`, `TC-05-01..03`, `TC-06-01..04`, `TC-07-01..03`, `TC-08-01..03`, `TC-09-01..05` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` *(All `FEAT-01..09` merged to `main` — ready to tag `v0.1.0`)* |
+| **Current / Next Feature to Start** | `None` *(`v0.1.0` published at https://github.com/amanullah01/envlock/releases/tag/v0.1.0)* |
 | **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | `Prepare & push v0.1.0 annotated release tag (AGENTS.md §7)` |
+| **Current / Next Task to Resume** | `v0.1.0 released — ready for post-MVP v0.2 planning` |
 | **Required Feature Branch** | `N/A` |
 | **Git Repository Baseline Note** | Baseline docs, rules, test plan & CI committed on `main` (`origin` -> `amanullah01/envlock.git`). `FEAT-01` merged via PR #1. `FEAT-02` merged via PR #4. `FEAT-03` merged via PR #5. `FEAT-04` merged via PR #6. `FEAT-05` merged via PR #7. `FEAT-06` merged via PR #10. `FEAT-07` merged via PR #8. `FEAT-08` merged via PR #9. `FEAT-09` merged via PR #11. |
-| **Last Updated** | `2026-12-11` |
+| **Last Updated** | `2026-12-12` |
 
 ---
 
