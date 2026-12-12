@@ -89,12 +89,14 @@ cargo install --git https://github.com/amanullah01/envlock.git --locked
 
 ### 1. Initialize the repository *(Tech Lead — once per repo)*
 
+If you don't specify a key, `envlock init` automatically detects and uses your **default SSH public key** (`~/.ssh/id_ed25519.pub`, or falls back to `~/.ssh/id_rsa.pub`):
+
 ```bash
-# Uses ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
+# Default: auto-detects ~/.ssh/id_ed25519.pub (or id_rsa.pub), creates .envlock.toml,
 # adds .env patterns to .gitignore, and installs a Git pre-commit hook:
 envlock init --hook
 
-# Have multiple SSH keys? Pick a specific one:
+# Have multiple SSH keys? Pass a specific .pub key instead of the default:
 envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 ```
 
@@ -127,14 +129,16 @@ git push
 
 ### 4. Clone or pull & unlock secrets *(Teammate)*
 
+- **Added via your GitHub username (`@you`) using your default SSH key?** Just run `envlock unlock`—`envlock` automatically finds `~/.ssh/id_ed25519` (or `~/.ssh/id_rsa`) on your machine.
+- **Tech Lead pinned a specific custom key (or your GitHub key is at a non-default path)?** Pass that matching private key with `-i <path>` (or set `ENVLOCK_IDENTITY`).
+
 ```bash
 git pull
 
-# Decrypts .env.enc -> .env (0600 on Linux/macOS) using ~/.ssh/id_ed25519
-# (prompts securely if your SSH key has a passphrase):
+# Default (uses ~/.ssh/id_ed25519 or ~/.ssh/id_rsa; prompts securely if passphrase-protected):
 envlock unlock
 
-# Have multiple SSH keys? Specify which private key to use (or set ENVLOCK_IDENTITY):
+# If a specific non-default key was pinned for you (or you have multiple SSH keys):
 envlock unlock -i ~/.ssh/id_ed25519_work
 ```
 
@@ -184,11 +188,14 @@ error: environment `dev` has key drift (0 missing, 1 extra)
 Each environment has its own plaintext file, ciphertext, and recipient list, so production access can be narrower than development access:
 
 ```bash
-# Give only the lead and a CI key access to production
-envlock add @lead --env prod
-envlock add age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p --env prod --name prod-ci
+# 1. Add a team member to `prod` by their GitHub username (replace @amanullah01 with your own):
+envlock add @amanullah01 --env prod
 
-# .env.prod -> .env.prod.enc (dev files are never touched)
+# 2. (Optional) Add a CI/CD bot using a native `age` public key generated via `age-keygen`
+#    (`--name prod-ci` sets its alias in .envlock.toml):
+envlock add <age1-public-key> --env prod --name prod-ci
+
+# 3. Encrypt .env.prod -> .env.prod.enc (dev .env / .env.enc are never touched):
 envlock lock --env prod
 envlock unlock --env prod
 ```

@@ -222,11 +222,14 @@ git pull
 
 ### Step 2 — Unlock `.env.enc` into your local `.env`
 
-```bash
-envlock unlock
-```
-
-*(If your GitHub SSH key is at a custom path like `~/.ssh/id_ed25519_work`, run `envlock unlock -i ~/.ssh/id_ed25519_work` instead.)*
+- **If the Tech Lead added you with your GitHub username (`@you`)** and that key is your default SSH key on this machine (`~/.ssh/id_ed25519` or `~/.ssh/id_rsa`), just run:
+  ```bash
+  envlock unlock
+  ```
+- **If the Tech Lead pinned a specific custom key for you** (or your GitHub SSH key is saved at a non-default path like `~/.ssh/id_ed25519_work`), unlock using that exact matching private key:
+  ```bash
+  envlock unlock -i ~/.ssh/id_ed25519_work
+  ```
 
 What happens:
 1. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input).
@@ -294,11 +297,14 @@ Every environment has its own plaintext file, ciphertext file, and recipient lis
 | `staging` | `.env.staging` | `.env.staging.enc` | `.env.staging.example` *(optional)* |
 | `prod` | `.env.prod` | `.env.prod.enc` | `.env.prod.example` *(optional)* |
 
-**Example: setting up `prod` for only the lead and a CI key:**
+**Example: setting up `prod` for only one developer and a CI/CD bot:**
 
 ```bash
-envlock add @lead --env prod
-envlock add age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p --env prod --name prod-ci
+# Replace @amanullah01 with the GitHub username who should have prod access:
+envlock add @amanullah01 --env prod
+
+# Optional: add a native `age` public key (generated with `age-keygen`) for your CI/CD pipeline:
+envlock add <age1-public-key> --env prod --name prod-ci
 
 # Create .env.prod locally, then encrypt it:
 envlock lock --env prod
