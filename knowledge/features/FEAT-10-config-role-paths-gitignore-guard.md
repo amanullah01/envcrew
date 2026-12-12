@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet)* |
 | **Git Branch** | `feat/FEAT-10-config-role-paths-gitignore-guard` |
-| **PR Status** | `OPENING_SOON` |
+| **PR Status** | `MERGED` ([#17](https://github.com/amanullah01/envlock/pull/17)) |
 | **Required Test Cases** | `TC-10-01` .. `TC-10-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-09](./FEAT-09-e2e-quality-release-docs.md) (`v0.1.0` baseline) |
 | **Blocks (Features)** | [FEAT-11](./FEAT-11-local-recipient-trust-store.md), [FEAT-12](./FEAT-12-comment-scrubbing-hook-hardening.md) |
@@ -45,5 +45,5 @@ Remediate **Finding 2 (High)** and **Finding 3 (Medium)** from the `v0.1.0` secu
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** `TASK-10-01..03` COMPLETED; `TC-10-01..03` PASSED; ready for PR to `main`.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** Merged to `main` via PR #17 (`TASK-10-01..03`, `TC-10-01..03`, all 5 multi-OS CI checks green).
+* **PR Link:** [#17](https://github.com/amanullah01/envlock/pull/17) (merged)
