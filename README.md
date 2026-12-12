@@ -3,6 +3,7 @@
 > **Stop pasting `.env` files in Slack.** Commit encrypted secrets to Git using your team's existing GitHub SSH keys—zero cloud, zero config.
 
 [![CI](https://github.com/amanullah01/envlock/actions/workflows/ci.yml/badge.svg)](https://github.com/amanullah01/envlock/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/amanullah01/envlock?label=release&color=brightgreen)](https://github.com/amanullah01/envlock/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust: 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Linux | macOS | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational.svg)](#installation)
@@ -27,6 +28,8 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 ---
 
 ## Installation
+
+[![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github)](https://github.com/amanullah01/envlock/releases/latest)
 
 `envlock` ships as a **single self-contained binary** for **Linux**, **macOS**, and **Windows**—**no Rust toolchain or OpenSSL required**. All commands below automatically download the **latest release** from [GitHub Releases](https://github.com/amanullah01/envlock/releases/latest) (you can also verify checksums against [`SHA256SUMS.txt`](https://github.com/amanullah01/envlock/releases/latest/download/SHA256SUMS.txt)).
 
