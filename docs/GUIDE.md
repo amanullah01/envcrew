@@ -1,0 +1,379 @@
+# `envlock` Complete Setup & Team Usage Guide
+
+This guide walks you through everything you need to start using `envlock` with your team—from generating your first SSH key and handling multiple SSH keys, to onboarding teammates, managing `dev`/`prod` environments, and troubleshooting common issues.
+
+---
+
+## Table of Contents
+
+1. [Before You Start: Check or Generate an SSH Key](#1-before-you-start-check-or-generate-an-ssh-key)
+2. [Using a Specific Key When You Have Multiple SSH Keys](#2-using-a-specific-key-when-you-have-multiple-ssh-keys)
+3. [Tech Lead Setup: Initializing a Repository & Adding Teammates](#3-tech-lead-setup-initializing-a-repository--adding-teammates)
+4. [Teammate Onboarding: Cloning & Unlocking Secrets](#4-teammate-onboarding-cloning--unlocking-secrets)
+5. [Day-to-Day Team Workflow](#5-day-to-day-team-workflow)
+6. [Managing Multiple Environments (`dev`, `staging`, `prod`)](#6-managing-multiple-environments-dev-staging-prod)
+7. [Offboarding a Teammate Safely](#7-offboarding-a-teammate-safely)
+8. [Using `envlock` in CI/CD (Native `age` Key)](#8-using-envlock-in-cicd-native-age-key)
+9. [Troubleshooting & Common Mistakes](#9-troubleshooting--common-mistakes)
+
+---
+
+## 1. Before You Start: Check or Generate an SSH Key
+
+`envlock` uses your existing **SSH public/private key pair** (`ssh-ed25519` or `ssh-rsa`)—or a native [`age`](https://age-encryption.org/) key—so there is no account to create and no cloud vault to configure.
+
+> **Supported key types:** `ssh-ed25519` (recommended), `ssh-rsa`, and native `age1...` keys.
+> **Unsupported key types:** `ecdsa-*`, hardware security keys (`sk-*`), and `age1plugin...` keys are intentionally skipped/rejected for security.
+
+### Step 1A — Check if you already have an SSH key
+
+**Linux / macOS:**
+```bash
+ls -la ~/.ssh
+```
+
+**Windows (PowerShell):**
+```powershell
+Get-ChildItem "$HOME\.ssh"
+```
+
+If you see `id_ed25519` + `id_ed25519.pub` (or `id_rsa` + `id_rsa.pub`), you already have a compatible SSH key! Skip to **Step 1C** to make sure your public key is on GitHub.
+
+### Step 1B — Generate a new SSH key (if you don't have one)
+
+Run this on **Linux, macOS, or Windows (PowerShell / Git Bash)**:
+
+```bash
+ssh-keygen -t ed25519 -C "you@example.com"
+```
+
+1. When asked `Enter file in which to save the key`, press **Enter** to accept the default (`~/.ssh/id_ed25519`).
+2. When asked for a **passphrase**, enter a strong passphrase (recommended) or press Enter for no passphrase. `envlock unlock` will securely prompt you for your passphrase when decrypting.
+
+This creates two files:
+- `~/.ssh/id_ed25519` — your **private key** (**NEVER** share or commit this file).
+- `~/.ssh/id_ed25519.pub` — your **public key** (safe to upload to GitHub and share with teammates).
+
+### Step 1C — Upload your public key to GitHub (so teammates can add you with `@username`)
+
+1. Print your public key and copy the output:
+   - **Linux / macOS:** `cat ~/.ssh/id_ed25519.pub`
+   - **Windows (PowerShell):** `Get-Content "$HOME\.ssh\id_ed25519.pub"`
+2. Open **GitHub → Settings → SSH and GPG keys → New SSH key**.
+3. Give it a title (e.g., `Work Laptop`), paste the `.pub` line, and click **Add SSH key**.
+4. Verify GitHub serves your key publicly by opening `https://github.com/<your-username>.keys` in a browser (or running `curl https://github.com/<your-username>.keys`). You should see your `ssh-ed25519 ...` line.
+
+### Alternative: Don't want to use SSH or GitHub? Use a native `age` key
+
+If you prefer not to use SSH keys (or for a CI/CD bot):
+1. Generate a native `age` key with [`age-keygen`](https://github.com/FiloSottile/age):
+   ```bash
+   # Linux: ~/.config/envlock/key.txt
+   # macOS: ~/Library/Application Support/envlock/key.txt
+   # Windows: %APPDATA%\envlock\key.txt
+   mkdir -p ~/.config/envlock
+   age-keygen -o ~/.config/envlock/key.txt
+   ```
+2. Copy the `age1...` public key printed by `age-keygen` and use it with `envlock init --key age1...` or `envlock add age1... --name <alias>`.
+3. `envlock unlock` automatically checks `<CONFIG_DIR>/envlock/key.txt` if no SSH key is used.
+
+---
+
+## 2. Using a Specific Key When You Have Multiple SSH Keys
+
+Many developers have more than one SSH key (for example `~/.ssh/id_ed25519_personal` and `~/.ssh/id_ed25519_work`). Here is exactly how to control which key `envlock` uses at every step.
+
+### A. When running `envlock init` (Tech Lead)
+
+By default, `envlock init` auto-detects `~/.ssh/id_ed25519.pub` (or `~/.ssh/id_rsa.pub`). To use a **specific** key instead, pass `--key` and `--name`:
+
+```bash
+envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
+```
+
+### B. When running `envlock add` (Adding a teammate with multiple keys)
+
+- **Via GitHub (`envlock add @sarah`):** If Sarah has two compatible keys on GitHub (e.g., her work laptop and desktop), `envlock add @sarah` fetches and shows **both** keys with their `SHA256:` fingerprints, and after you confirm `y`, pins them as `sarah` and `sarah-2` in `.envlock.toml`. Sarah can then unlock using either machine.
+- **Pinning only ONE specific key:** Ask Sarah for that machine's public key string (`cat ~/.ssh/id_ed25519_work.pub`) or `.pub` file, and pass it directly:
+  ```bash
+  # Pass a .pub file path:
+  envlock add ./sarah_work.pub --name sarah-work
+
+  # Or pass the raw public key string directly:
+  envlock add "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI..." --name sarah-work
+  ```
+
+### C. When running `envlock unlock` (Decrypting with a non-default key)
+
+`envlock unlock` automatically searches for a private key in this order:
+1. `--identity <PATH>` (or `-i <PATH>`) flag
+2. `ENVLOCK_IDENTITY` environment variable
+3. `~/.ssh/id_ed25519`
+4. `~/.ssh/id_rsa`
+5. `<CONFIG_DIR>/envlock/key.txt`
+
+If your private key is stored at a custom path (e.g., `~/.ssh/id_ed25519_work`), you have two options:
+
+**Option 1 — Pass `-i` per command:**
+```bash
+envlock unlock -i ~/.ssh/id_ed25519_work
+```
+
+**Option 2 — Set `ENVLOCK_IDENTITY` in your shell profile** (so you can just run `envlock unlock`):
+```bash
+# Linux / macOS (~/.bashrc or ~/.zshrc)
+export ENVLOCK_IDENTITY="$HOME/.ssh/id_ed25519_work"
+```
+```powershell
+# Windows (PowerShell profile)
+$env:ENVLOCK_IDENTITY = "$HOME\.ssh\id_ed25519_work"
+```
+
+---
+
+## 3. Tech Lead Setup: Initializing a Repository & Adding Teammates
+
+You run these steps **once** in your project's Git repository root.
+
+### Step 1 — Initialize `envlock` in the repo
+
+```bash
+cd /path/to/your-project
+envlock init --hook
+```
+
+What this does (100% offline):
+- Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`) and creates `.envlock.toml`. *(If you don't have a default SSH key, `envlock` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
+- Updates `.gitignore` so plaintext `.env` and `.env.*` files are never accidentally committed (while allowing `.env.enc` and `.env.example`).
+- Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file.
+
+### Step 2 — Add your teammates using their GitHub usernames
+
+> **Important:** You do **NOT** need to pull code from your teammate or ask them to send you any key file! As long as your teammate has uploaded their SSH public key to GitHub (see [Step 1C](#step-1c--upload-your-public-key-to-github-so-teammates-can-add-you-with-username)), you simply run `envlock add @<their-github-username>` on your own machine.
+
+```bash
+envlock add @sarah
+```
+
+Example terminal output:
+```text
+Candidate recipient key(s) for environment `dev`:
+  [1] ssh-ed25519  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIORy...zkLzTN5 sarah@laptop  (SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY)
+Add recipient(s) to environment 'dev'? [y/N]: y
+added: Pinned recipient `sarah` (SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY) in environment `dev`.
+Run 'envlock lock' to re-encrypt secrets for the newly added recipient(s).
+```
+
+**How to verify the fingerprint (recommended for high-trust teams):**
+Ask Sarah to run `ssh-keygen -lf ~/.ssh/id_ed25519.pub` and confirm her `SHA256:...` matches what `envlock` printed before typing `y`. Once confirmed, `envlock` pins the exact public key into `.envlock.toml` and never needs to contact GitHub again.
+
+Repeat `envlock add @<username>` for each teammate.
+
+### Step 3 — Create your `.env` and encrypt it with `envlock lock`
+
+Make sure your local `.env` has your real development secrets:
+
+```dotenv
+# Database
+DATABASE_URL=postgres://dev:super_secret_pw@localhost:5432/myapp
+export STRIPE_KEY="sk_test_123456" # test mode key
+```
+
+Now run:
+```bash
+envlock lock
+```
+
+What this does (100% offline):
+- Encrypts `.env` for everyone listed under `[env.dev]` in `.envlock.toml` and writes ASCII-armored `.env.enc`.
+- Automatically generates `.env.example` with all comments, blank lines, `export` prefixes, and key ordering preserved—and **every secret value stripped**:
+  ```dotenv
+  # Database
+  DATABASE_URL=
+  export STRIPE_KEY= # test mode key
+  ```
+
+### Step 4 — Commit and push the safe files to Git
+
+```bash
+git add .envlock.toml .env.enc .env.example .gitignore
+git commit -m "chore: set up envlock encrypted dev secrets"
+git push
+```
+
+> **Check:** `.env` is ignored by `.gitignore` and blocked by the pre-commit hook. Only `.env.enc` (encrypted), `.env.example` (no values), and `.envlock.toml` (public keys only) go into Git.
+
+---
+
+## 4. Teammate Onboarding: Cloning & Unlocking Secrets
+
+Once the Tech Lead has pushed `.envlock.toml` and `.env.enc` to Git:
+
+### Step 1 — Install `envlock` and pull the repo
+
+Install the `envlock` binary (see [README Installation](../README.md#installation)), then:
+
+```bash
+git clone https://github.com/your-org/your-project.git
+cd your-project
+# Or if you already cloned the repo:
+git pull
+```
+
+### Step 2 — Unlock `.env.enc` into your local `.env`
+
+```bash
+envlock unlock
+```
+
+*(If your GitHub SSH key is at a custom path like `~/.ssh/id_ed25519_work`, run `envlock unlock -i ~/.ssh/id_ed25519_work` instead.)*
+
+What happens:
+1. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input).
+2. Decrypts `.env.enc` in memory and writes `.env` with `0600` (`rw-------`) permissions on Linux/macOS.
+3. You are ready to run your app!
+
+### Step 3 — (Optional) Install the pre-commit hook on your machine
+
+Git hooks aren't cloned automatically by Git. To get the same plaintext `.env` commit protection locally, run:
+
+```bash
+envlock init --hook
+```
+
+Because `.envlock.toml` already exists, `envlock init --hook` is safe and idempotent—it keeps all existing recipients untouched and simply installs `.git/hooks/pre-commit` on your machine.
+
+---
+
+## 5. Day-to-Day Team Workflow
+
+### When YOU add or change a secret in `.env`
+
+```bash
+# 1. Edit your local .env
+# 2. Re-encrypt .env.enc and auto-sync .env.example
+envlock lock
+
+# 3. Verify keys are in sync (optional)
+envlock check
+
+# 4. Commit and push the updated encrypted file + example
+git add .env.enc .env.example
+git commit -m "chore: add REDIS_URL to dev secrets"
+git push
+```
+
+### When a TEAMMATE pushes updated secrets
+
+```bash
+git pull
+envlock unlock
+```
+
+- If your local `.env` is identical to the decrypted file, `envlock` says it's already up to date.
+- If your local `.env` differs, `envlock` warns you and asks `Overwrite .env? [y/N]:` before replacing it (pass `--force` to skip the prompt).
+
+### Checking for missing/extra keys (`envlock check`)
+
+```bash
+envlock check        # Colored diff locally
+envlock check --ci   # Plain output for CI pipelines; exits 1 on drift
+```
+
+`envlock check` compares **key names only** between `.env.example` and `.env` (handling both Unix LF and Windows CRLF cleanly) and **never prints secret values**.
+
+---
+
+## 6. Managing Multiple Environments (`dev`, `staging`, `prod`)
+
+Every environment has its own plaintext file, ciphertext file, and recipient list—so you can give everyone access to `dev` while restricting `prod` to leads and CI.
+
+| Environment | Plaintext File | Encrypted File | Example File |
+| :--- | :--- | :--- | :--- |
+| `dev` *(default)* | `.env` | `.env.enc` | `.env.example` |
+| `staging` | `.env.staging` | `.env.staging.enc` | `.env.staging.example` *(optional)* |
+| `prod` | `.env.prod` | `.env.prod.enc` | `.env.prod.example` *(optional)* |
+
+**Example: setting up `prod` for only the lead and a CI key:**
+
+```bash
+envlock add @lead --env prod
+envlock add age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p --env prod --name prod-ci
+
+# Create .env.prod locally, then encrypt it:
+envlock lock --env prod
+
+# Commit only the encrypted file & updated config:
+git add .envlock.toml .env.prod.enc
+git commit -m "chore: add encrypted prod environment"
+```
+
+Teammates who are only in `[env.dev]` cannot decrypt `.env.prod.enc`.
+
+---
+
+## 7. Offboarding a Teammate Safely
+
+When someone leaves the team or should no longer have access:
+
+```bash
+# Remove from a single environment:
+envlock remove sarah --env prod
+
+# Or remove from ALL environments and [recipients]:
+envlock remove sarah --all
+```
+
+Then immediately do **both** of the following:
+1. **Rotate all sensitive credentials** Sarah previously had access to (API keys, DB passwords, tokens) in `.env` / `.env.prod`.
+2. **Re-encrypt and push:**
+   ```bash
+   envlock lock
+   git add .envlock.toml .env.enc .env.example
+   git commit -m "chore: revoke sarah and rotate dev secrets"
+   git push
+   ```
+
+> **Why rotation is mandatory:** `envlock remove` + `envlock lock` prevents Sarah from decrypting *new* commits, but she can still decrypt *historical* `.env.enc` commits already in Git history. Rotating the actual credentials neutralizes old commits.
+
+---
+
+## 8. Using `envlock` in CI/CD (Native `age` Key)
+
+For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `age` key instead of a personal SSH key:
+
+1. Generate a CI key locally:
+   ```bash
+   age-keygen -o ci-key.txt
+   ```
+2. Pin the `age1...` **public** key into `.envlock.toml` and re-lock:
+   ```bash
+   envlock add age1... --env prod --name prod-ci
+   envlock lock --env prod
+   ```
+3. Store the contents of `ci-key.txt` (`AGE-SECRET-KEY-1...`) as an encrypted CI secret (e.g., GitHub Actions secret `ENVLOCK_AGE_KEY`), then delete the local `ci-key.txt`.
+4. Decrypt in your workflow:
+   ```yaml
+   - name: Decrypt prod secrets
+     env:
+       ENVLOCK_IDENTITY: ${{ runner.temp }}/envlock-key.txt
+     run: |
+       printf '%s\n' "${{ secrets.ENVLOCK_AGE_KEY }}" > "$ENVLOCK_IDENTITY"
+       envlock unlock --env prod --force
+
+   - name: Check .env.example drift
+     run: envlock check --ci
+   ```
+
+---
+
+## 9. Troubleshooting & Common Mistakes
+
+| Error / Situation | Cause | Fix |
+| :--- | :--- | :--- |
+| `decryption failed: no matching identity or incorrect passphrase` | Either your public key wasn't pinned before the last `envlock lock`, you typed the wrong passphrase, or `envlock` picked a different SSH key than the one on GitHub. | 1) Run `envlock unlock -i ~/.ssh/<your-matching-key>`.<br>2) Confirm your alias is in `[env.<name>].recipients` in `.envlock.toml`.<br>3) Ask a teammate who can unlock to run `envlock add @you && envlock lock` and push. |
+| `no private key identity found` | No key exists at `~/.ssh/id_ed25519`, `~/.ssh/id_rsa`, or `<CONFIG_DIR>/envlock/key.txt`. | Pass `-i <path-to-private-key>`, set `ENVLOCK_IDENTITY`, or generate a key (see [Section 1](#1-before-you-start-check-or-generate-an-ssh-key)). |
+| `envlock add @user` skips a key (`ecdsa-*` or `sk-*`) | GitHub account only has ECDSA or hardware-backed `sk-*` keys, which `age` SSH encryption does not support. | Generate an `ssh-ed25519` key (`ssh-keygen -t ed25519`) and add it to GitHub, or use a native `age` key. |
+| `envlock init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
+| `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env` or `.env.*` file was staged (`git add -f .env`). | Unstage it with `git reset HEAD -- .env`, run `envlock lock`, and stage `.env.enc` + `.env.example` instead. |
+| `envlock check` exits `1` with drift | You added/removed a key in `.env` without updating `.env.example` (or vice versa). | Run `envlock lock` to sync `.env.example` from `.env`, or add the missing key to your local `.env`. |
