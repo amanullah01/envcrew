@@ -100,10 +100,11 @@ flowchart TD
     InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
     InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config & Check Guardrails"]
     DetectKey --> ValidateInitKey["Validate Public Key & Pin in [recipients] + [env.dev]"]
-    ValidateInitKey --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
+    ValidateInitKey --> SeedInitTrust["Record Fingerprint in Out-of-Repo trusted.toml"]
+    SeedInitTrust --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
     InitIdem --> UpdateIgnore
     UpdateIgnore --> HookFlag{"--hook passed?"}
-    HookFlag -->|"Yes"| InstallHook["Write LF .git/hooks/pre-commit (0755 on Unix)"]
+    HookFlag -->|"Yes"| InstallHook["Write/Upgrade Hardened LF .git/hooks/pre-commit (0755 on Unix)"]
     HookFlag -->|"No"| InitDone["Exit 0: Initialized"]
     InstallHook --> InitDone
 
@@ -119,18 +120,26 @@ flowchart TD
     ShowFP --> ConfirmAdd{"--yes or User Confirms [y/N]?"}
     ConfirmAdd -->|"No"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
     ConfirmAdd -->|"Yes"| PinKey["Pin Key in .envlock.toml & Add Alias to [env.<env>]"]
-    PinKey --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
+    PinKey --> SeedAddTrust["Record Fingerprint in trusted.toml"]
+    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
 
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
     RemoveAlias --> SaveRemove["Save Deterministic .envlock.toml"]
     SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
 
-    Dispatch -->|"lock"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
+    Dispatch -->|"lock [--keep-inline-comments]"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
     LoadLockCfg --> CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
-    CheckRecip -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]
-    EncryptAge --> SyncExample["Losslessly Strip Values -> LF .env.example (Preserve Comments & Order)"]
-    SyncExample --> LockDone["Exit 0: Locked & Synced"]
+    CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL & Warn Line Numbers on Suspicious Prose Comments"]
+    ScanComments --> AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
+    AuditFP --> Trusted{"All Fingerprints in trusted.toml?"}
+    Trusted -->|"Yes"| EncryptAge
+    Trusted -->|"No"| ConfirmTrust{"Warn: --yes or User Confirms [y/N]?"}
+    ConfirmTrust -->|"No / EOF"| AbortLock["Exit 1: Nothing Written"]
+    ConfirmTrust -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]
+    EncryptAge --> SyncExample["Write LF .env.example (Strip Values & Inline Comments Unless --keep-inline-comments)"]
+    SyncExample --> SaveTrust["Record Newly Approved Fingerprints"]
+    SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
     Dispatch -->|"unlock"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}

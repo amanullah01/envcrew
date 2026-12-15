@@ -184,7 +184,7 @@ Synced example -> `/home/aman/app/.env.example`
 $ cat .env.example
 # Database
 DATABASE_URL=
-export STRIPE_KEY= # test mode
+export STRIPE_KEY=
 
 $ envlock check --ci
 drift detected between .env.example and .env (0 missing, 1 extra):
@@ -242,7 +242,7 @@ Every environment-scoped command accepts `-e, --env <NAME>` (defaults to `dev`, 
 | `envlock init [--env <ENV>] [--hook] [--name <ALIAS>] [--key <TARGET>] [--yes]` | Initialize `.envlock.toml` offline, seed local recipient trust (`trusted.toml`), ensure `.gitignore` ignores plaintext `.env` files, and optionally install `.git/hooks/pre-commit`. |
 | `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` | Pin a recipient key from `@github_username`, a `.pub` file path, or a raw `ssh-ed25519` / `ssh-rsa` / `age1...` string after SHA-256 fingerprint confirmation, and record local trust in `trusted.toml`. |
 | `envlock remove <ALIAS> [--env <ENV>] [--all]` | Remove a recipient from an environment (or all environments) and display mandatory re-encryption + credential-rotation guidance. |
-| `envlock lock [--env <ENV>] [--yes]` | Print every recipient's `SHA256:...` fingerprint, verify recipients against the local out-of-repo trust store (`trusted.toml`; prompting `[y/N]` on unapproved additions/swaps unless `--yes` / `-y` is passed), encrypt `.env` -> `.env.enc` offline, and losslessly regenerate `.env.example`. |
+| `envlock lock [--env <ENV>] [--yes] [--keep-inline-comments]` | Print every recipient's `SHA256:...` fingerprint, verify recipients against the local out-of-repo trust store (`trusted.toml`; prompting `[y/N]` on unapproved additions/swaps unless `--yes` / `-y` is passed), encrypt `.env` -> `.env.enc` offline, and losslessly regenerate `.env.example` (scrubbing commented-out `KEY=VAL` lines and stripping inline `# comments` by default; pass `--keep-inline-comments` to retain safe inline notes, and watch `stderr` for line-number-only warnings if any kept comment matches a credential pattern). |
 | `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` | Decrypt `.env.enc` -> `.env` (`0600` on Unix), warning before overwriting local changes unless `--force` is passed. |
 | `envlock check [--env <ENV>] [--ci]` | Compare keys between `.env.example` and `.env` across LF/CRLF without printing secret values; exits `1` if keys drifted. |
 
@@ -290,22 +290,23 @@ Rules enforced on load: `version` must be `1`; environment names use letters, di
 1. **Audited Cryptography (`age` v1):** Uses the Rust [`age`](https://crates.io/crates/age) crate (`ssh` + `armor` features) exclusively in-process—zero custom crypto and zero shelling out to external `ssh`, `age`, or `git` binaries.
 2. **Trust-On-First-Use (TOFU) Key Pinning & Out-of-Repo Trust Store (`trusted.toml`):** `envlock` fetches `https://github.com/<user>.keys` **only** during `envlock add @user`, displays the OpenSSH-compatible `SHA256:...` fingerprint for verification, pins the exact public key string in `.envlock.toml`, and records approved recipient fingerprints per `(canonical_repo_path, env)` in an out-of-repo local trust store at `<CONFIG_DIR>/envlock/trusted.toml` (`0600` permissions on Unix; directory overridable via `ENVLOCK_CONFIG_DIR`). `envlock init` and `envlock add` seed local trust automatically, while `envlock lock` always prints every recipient's `SHA256:...` fingerprint and prompts `[y/N]` (aborting on decline or non-TTY EOF unless `--yes` / `-y` is passed) if `.envlock.toml` contains any unapproved recipient addition or swapped key. `lock`, `unlock`, and `check` are **100% offline**.
 3. **Strict Recipient Allowlist (Zero Plugin Execution):** Only `age1...` (native x25519), `ssh-ed25519`, and `ssh-rsa` keys are accepted. `age1plugin...`, `ecdsa-*`, and hardware `sk-*` keys are explicitly rejected or skipped to prevent arbitrary binary execution.
-4. **Local File & Log Hygiene:** Unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` are written with `0600` (`rw-------`) permissions on Unix, and error/diff outputs never echo plaintext secret values.
-5. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
-6. **Zero Telemetry:** `envlock` sends zero analytics, crash reports, or usage telemetry.
-7. **Path, Role & `.gitignore` Safety:** Aliases and paths containing control or text-direction characters are rejected. `.envlock.toml` enforces `.env` / `.env.<name>` / `.env*.enc` / `.env*.example` filename roles so ciphertext or examples can never overwrite repository scripts/code; `lock` and `unlock` verify `.gitignore` covers `.env` and `.env.*` inside Git repositories; and all commands refuse symlinks or paths escaping the repository root.
+4. **Local File, `.env.example` & Log Hygiene:** Unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` are written with `0600` (`rw-------`) permissions on Unix, and error/diff outputs never echo plaintext secret values. When generating `.env.example`, `envlock lock` scrubs commented-out variable assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) and strips inline `# comments` on assignments by default (opt in with `--keep-inline-comments` if you want to retain descriptive inline comments), while emitting an `INV-SEC-08`-safe line-number-only warning on `stderr` if any kept full-line comment matches a high-confidence credential prefix (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
+5. **Hardened Pre-Commit Plaintext Guard (`envlock init --hook`):** The LF-normalized `.git/hooks/pre-commit` hook runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths such as `servicé/.env` and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr`, blocking `.ENV`), and inspects staged `.env*.enc` blobs to confirm they begin with `-----BEGIN AGE ENCRYPTED FILE-----`. Re-running `envlock init --hook` idempotently upgrades older hooks.
+6. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
+7. **Zero Telemetry:** `envlock` sends zero analytics, crash reports, or usage telemetry.
+8. **Path, Role & `.gitignore` Safety:** Aliases and paths containing control or text-direction characters are rejected. `.envlock.toml` enforces `.env` / `.env.<name>` / `.env*.enc` / `.env*.example` filename roles so ciphertext or examples can never overwrite repository scripts/code; `lock` and `unlock` verify `.gitignore` covers `.env` and `.env.*` inside Git repositories; and all commands refuse symlinks or paths escaping the repository root.
 
 ### Threat Model at a Glance
 
 | Threat | Mitigation |
 | :--- | :--- |
-| Plaintext `.env` committed by accident | `.gitignore` patterns (enforced at `init`, `lock`, and `unlock`) plus the `envlock init --hook` pre-commit block |
+| Plaintext `.env` committed by accident | `.gitignore` patterns (enforced at `init`, `lock`, and `unlock`) plus the hardened `envlock init --hook` pre-commit block (non-ASCII paths, `.ENV`, `git mv` renames, and `.env*.enc` `age` armor verification) |
 | Arbitrary repo file overwrite via hostile `.envlock.toml` | Strict `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` basename role validation in `config.rs` |
 | Silent recipient injection or key swap in `.envlock.toml` | Out-of-repo fingerprint trust store (`<CONFIG_DIR>/envlock/trusted.toml`, `0600`) + `SHA256:...` audit & `[y/N]` gate on `envlock lock`, paired with `.github/CODEOWNERS` review |
 | Swapped or malicious GitHub key | TOFU fingerprint confirmation at `add` time; keys pinned verbatim, never re-fetched |
 | Network attacker during `lock`/`unlock` | Those commands make no network calls; the only fetch (`add @user`) uses HTTPS via `rustls` |
 | Malicious recipient type triggering plugin execution | `age1plugin…`, `ecdsa-*`, and `sk-*` keys rejected; no external binaries are ever spawned |
-| Secret leakage via logs, diffs, or examples | Parser AST never stores values; errors and drift reports print key names and line numbers only |
+| Secret leakage via logs, diffs, or `.env.example` comments | Parser AST never stores values; commented-out `KEY=VAL` lines are scrubbed and inline comments stripped by default (`--keep-inline-comments` opt-in); warnings, errors, and drift reports print key names and line numbers only |
 | Other local users reading `.env` | `0600` permissions on unlocked files and `trusted.toml` (Unix) |
 | Former teammate with old Git history | Out of scope for crypto: re-`lock` after `remove` and **rotate credentials** |
 
@@ -320,6 +321,42 @@ Because `.envlock.toml` defines which public keys receive encrypted secrets on `
 
 * **At Pull Request time (`CODEOWNERS`):** GitHub requires explicit sign-off from designated owners before any change to `[recipients]` or `[env.*]` in `.envlock.toml` can merge to `main`.
 * **At local encryption time (`trusted.toml`):** Even if an unreviewed branch or compromised PR injects a new recipient (or swaps an existing alias's public key) in `.envlock.toml`, `envlock lock` compares every recipient's `SHA256:...` fingerprint against your local out-of-repo `<CONFIG_DIR>/envlock/trusted.toml` (`~/.config/envlock/trusted.toml` on Linux, `~/Library/Application Support/envlock/trusted.toml` on macOS, `%APPDATA%\envlock\trusted.toml` on Windows; overridable via `ENVLOCK_CONFIG_DIR`), prints a warning on `stderr`, and refuses to encrypt unless you confirm `[y/N]` (or pass `--yes` / `-y`).
+
+### Team Best Practice: Server-Side Secret Scanning & Push Protection in CI
+
+Client-side `.git/hooks/pre-commit` hooks can be bypassed with `git commit --no-verify` or before a developer runs `envlock init --hook`. Enable **GitHub Secret Scanning + Push Protection** in repository settings and add a server-side CI check (such as [Gitleaks](https://github.com/gitleaks/gitleaks)) on Pull Requests:
+
+```yaml
+# .github/workflows/secret-scan.yml
+name: Secret Scan
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan commits and .env.example for leaked credentials
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Reject tracked plaintext .env files
+        run: |
+          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|example)$' || true)
+          if [ -n "$leaked" ]; then
+            echo "error: tracked plaintext .env file(s) found:"
+            echo "$leaked"
+            exit 1
+          fi
+```
 
 To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 
@@ -346,7 +383,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **1–4** | `FEAT-01`..`FEAT-09` | Core `v0.1.0` CLI (`init`, `add`, `remove`, `lock`, `unlock`, `check`), `age` SSH/x25519 crypto & multi-OS CI | `COMPLETED` |
 | **5** | `FEAT-10` | Config `.env*` role filename enforcement & runtime `.gitignore` coverage guard | `COMPLETED` |
 | **5** | `FEAT-11` | Out-of-repo local recipient trust store (`trusted.toml`), `lock` `SHA256:...` audit & `[y/N]` gate | `COMPLETED` |
-| **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `NOT_STARTED` |
+| **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `COMPLETED` |
 | **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `NOT_STARTED` |
 
 Before opening any Pull Request, ensure all checks pass cleanly:

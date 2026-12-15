@@ -408,3 +408,138 @@ fn tc_11_03_alias_with_terminal_escapes_is_rejected() {
         );
     assert!(!repo.path().join(".env.enc").exists());
 }
+
+#[test]
+fn tc_12_02_suspicious_prose_comment_warning_never_echoes_secret_tokens() {
+    let repo = TempDir::new().expect("repo");
+    let key = age::x25519::Identity::generate().to_public().to_string();
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &key, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+
+    let raw_env = "\
+CERT=\"line1\n\
+line2\"\n\
+# backup token sk_live_123456789\n\
+# aws key AKIAIOSFODNN7EXAMPLE\n\
+SECRET_VAL=top_secret_val_xyz\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+
+    let assert = envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("warning:")
+                .and(predicate::str::contains("3, 4"))
+                .and(predicate::str::contains("sk_live_123456789").not())
+                .and(predicate::str::contains("sk_live_").not())
+                .and(predicate::str::contains("AKIAIOSFODNN7EXAMPLE").not())
+                .and(predicate::str::contains("AKIA").not())
+                .and(predicate::str::contains("backup token").not())
+                .and(predicate::str::contains("top_secret_val_xyz").not()),
+        );
+    let out = assert.get_output();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("sk_live_123456789"));
+    assert!(!stdout.contains("AKIAIOSFODNN7EXAMPLE"));
+    assert!(!stdout.contains("top_secret_val_xyz"));
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_12_03_git_hook_hardening_blocks_bypass_vectors_in_real_repo() {
+    use std::process::Command as StdCommand;
+
+    let repo = TempDir::new().expect("repo");
+    let run_git = |args: &[&str]| {
+        let out = StdCommand::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .expect("git available");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.email", "audit@example.com"]);
+    run_git(&["config", "user.name", "Audit"]);
+
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    envlock_cmd(repo.path())
+        .args([
+            "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
+        ])
+        .assert()
+        .success();
+
+    let hook_path = repo.path().join(".git/hooks/pre-commit");
+    let hook_src = fs::read_to_string(&hook_path).expect("read installed hook");
+    assert!(hook_src.contains("core.quotePath=false"));
+    assert!(hook_src.contains("--diff-filter=ACMR"));
+    assert!(hook_src.contains("LC_ALL=C"));
+    assert!(hook_src.contains("-----BEGIN AGE ENCRYPTED FILE-----"));
+
+    fs::write(repo.path().join("seed.txt"), "SECRET=seed\n").expect("write seed");
+    run_git(&["add", "seed.txt", ".gitignore", ".envlock.toml"]);
+    run_git(&["commit", "-q", "-m", "seed"]);
+
+    let run_hook = || {
+        StdCommand::new(&hook_path)
+            .current_dir(repo.path())
+            .output()
+            .expect("exec hook")
+    };
+
+    // Bypass 1: non-ASCII path `servicé/.env`
+    fs::create_dir_all(repo.path().join("servicé")).expect("mkdir");
+    fs::write(repo.path().join("servicé/.env"), "S=1\n").expect("write");
+    run_git(&["add", "-f", "servicé/.env"]);
+    assert_eq!(run_hook().status.code(), Some(1));
+    run_git(&["reset", "-q", "HEAD", "--", "servicé/.env"]);
+
+    // Bypass 2: uppercase `.ENV`
+    fs::write(repo.path().join(".ENV"), "S=2\n").expect("write");
+    run_git(&["add", "-f", ".ENV"]);
+    assert_eq!(run_hook().status.code(), Some(1));
+    run_git(&["reset", "-q", "HEAD", "--", ".ENV"]);
+    fs::remove_file(repo.path().join(".ENV")).expect("rm");
+
+    // Bypass 3: staged rename `git mv seed.txt .env`
+    run_git(&["mv", "-f", "seed.txt", ".env"]);
+    assert_eq!(run_hook().status.code(), Some(1));
+    run_git(&["reset", "-q", "--hard", "HEAD"]);
+
+    // Bypass 4: plaintext / binary-NUL fake `.env.enc`
+    fs::write(repo.path().join(".env.enc"), b"PLAINTEXT=1\x00\n").expect("write fake");
+    run_git(&["add", ".env.enc"]);
+    assert_eq!(run_hook().status.code(), Some(1));
+    run_git(&["reset", "-q", "HEAD", "--", ".env.enc"]);
+
+    // Bypass 4b: NUL-prefixed fake `.env.enc` (tr must replace NUL, not delete it)
+    fs::write(
+        repo.path().join(".env.enc"),
+        b"\x00-----BEGIN AGE ENCRYPTED FILE-----\nSECRET=nul_bypass\n",
+    )
+    .expect("write nul-prefixed fake");
+    run_git(&["add", ".env.enc"]);
+    assert_eq!(
+        run_hook().status.code(),
+        Some(1),
+        "hook must reject .env.enc starting with NUL before armor header"
+    );
+    run_git(&["reset", "-q", "HEAD", "--", ".env.enc"]);
+
+    // Valid armored `.env.enc` + `.env.example` allowed (exit 0)
+    let armored = crypto::encrypt_armored(b"S=valid\n", &[age_pub]).expect("encrypt");
+    fs::write(repo.path().join(".env.enc"), armored).expect("write armored");
+    fs::write(repo.path().join(".env.example"), "S=\n").expect("write example");
+    run_git(&["add", ".env.enc", ".env.example"]);
+    assert!(run_hook().status.success());
+}

@@ -34,7 +34,7 @@ EMPTY_VAR=\r\n";
 const EXPECTED_EXAMPLE: &str = "# Payments service secrets\n\
 \n\
 export DATABASE_URL=\n\
-STRIPE_KEY= # rotate quarterly\n\
+STRIPE_KEY=\n\
 JWT_SECRET=\n\
 EMPTY_VAR=\n";
 
@@ -578,5 +578,127 @@ fn tc_09_03_pre_commit_hook_blocks_plaintext_and_allows_encrypted_artifacts() {
         allowed.status.success(),
         "hook must allow encrypted artifacts, stderr: {}",
         String::from_utf8_lossy(&allowed.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_12_03_pre_commit_hook_blocks_bypass_vectors_and_allows_armored_enc() {
+    let team = Team::generate();
+    let repo = TempDir::new().expect("repo tempdir");
+    let root = repo.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.email", "test@example.com"]);
+    git(root, &["config", "user.name", "Tester"]);
+
+    team.envlock(root)
+        .args([
+            "init",
+            "--hook",
+            "--key",
+            path_arg(&team.alice_pub_path),
+            "--name",
+            "alice",
+            "--yes",
+        ])
+        .assert()
+        .success();
+
+    // Baseline commit so `git mv` and staged renames operate against HEAD.
+    fs::write(root.join("plain.txt"), "API_KEY=renamed_secret_value\n").expect("write plain.txt");
+    git(root, &["add", "plain.txt", ".gitignore", ".envlock.toml"]);
+    git(root, &["commit", "-q", "-m", "initial commit"]);
+
+    // 1. Non-ASCII path `servicé/.env` -> blocked (exit 1).
+    fs::create_dir_all(root.join("servicé")).expect("mkdir servicé");
+    fs::write(root.join("servicé/.env"), "SECRET=non_ascii_secret\n")
+        .expect("write non-ascii .env");
+    git(root, &["add", "-f", "servicé/.env"]);
+    let non_ascii = run_hook(root);
+    assert_eq!(non_ascii.status.code(), Some(1), "must block servicé/.env");
+    assert!(
+        String::from_utf8_lossy(&non_ascii.stderr).contains("refusing to commit plaintext secret"),
+        "unexpected stderr for servicé/.env: {}",
+        String::from_utf8_lossy(&non_ascii.stderr)
+    );
+    git(root, &["reset", "-q", "HEAD", "--", "servicé/.env"]);
+
+    // 2. Uppercase `.ENV` -> blocked (exit 1).
+    fs::write(root.join(".ENV"), "SECRET=uppercase_secret\n").expect("write .ENV");
+    git(root, &["add", "-f", ".ENV"]);
+    let uppercase = run_hook(root);
+    assert_eq!(uppercase.status.code(), Some(1), "must block .ENV");
+    assert!(
+        String::from_utf8_lossy(&uppercase.stderr).contains("refusing to commit plaintext secret"),
+        "unexpected stderr for .ENV: {}",
+        String::from_utf8_lossy(&uppercase.stderr)
+    );
+    git(root, &["reset", "-q", "HEAD", "--", ".ENV"]);
+    fs::remove_file(root.join(".ENV")).expect("remove .ENV");
+
+    // 3. Staged rename `git mv plain.txt .env` -> blocked (exit 1).
+    git(root, &["mv", "-f", "plain.txt", ".env"]);
+    let renamed = run_hook(root);
+    assert_eq!(
+        renamed.status.code(),
+        Some(1),
+        "must block staged rename to .env"
+    );
+    assert!(
+        String::from_utf8_lossy(&renamed.stderr).contains("refusing to commit plaintext secret"),
+        "unexpected stderr for rename: {}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    git(root, &["reset", "-q", "--hard", "HEAD"]);
+
+    // 4a. Plaintext fake `.env.enc` -> blocked (exit 1).
+    fs::write(root.join(".env.enc"), "API_KEY=fake_plaintext_enc\n").expect("write fake .env.enc");
+    git(root, &["add", ".env.enc"]);
+    let fake_plain = run_hook(root);
+    assert_eq!(
+        fake_plain.status.code(),
+        Some(1),
+        "must block plaintext .env.enc"
+    );
+    assert!(
+        String::from_utf8_lossy(&fake_plain.stderr).contains("missing age armor header"),
+        "unexpected stderr for plaintext .env.enc: {}",
+        String::from_utf8_lossy(&fake_plain.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&fake_plain.stderr).contains("fake_plaintext_enc"),
+        "hook stderr must not leak fake .env.enc contents"
+    );
+    git(root, &["reset", "-q", "HEAD", "--", ".env.enc"]);
+
+    // 4b. Binary-NUL fake `.env.enc` -> blocked (exit 1).
+    fs::write(
+        root.join(".env.enc"),
+        b"\x00\x01\x02\x03BINARY_NUL_PAYLOAD\n",
+    )
+    .expect("write binary fake .env.enc");
+    git(root, &["add", ".env.enc"]);
+    let fake_bin = run_hook(root);
+    assert_eq!(
+        fake_bin.status.code(),
+        Some(1),
+        "must block binary-NUL .env.enc"
+    );
+    assert!(
+        String::from_utf8_lossy(&fake_bin.stderr).contains("missing age armor header"),
+        "unexpected stderr for binary .env.enc: {}",
+        String::from_utf8_lossy(&fake_bin.stderr)
+    );
+    git(root, &["reset", "-q", "HEAD", "--", ".env.enc"]);
+
+    // 5. Real `envlock lock` armored `.env.enc` + `.env.example` -> allowed (exit 0).
+    fs::write(root.join(".env"), RAW_ENV_CRLF).expect("write .env");
+    team.envlock(root).arg("lock").assert().success();
+    git(root, &["add", ".env.enc", ".env.example"]);
+    let allowed_real = run_hook(root);
+    assert!(
+        allowed_real.status.success(),
+        "hook must allow valid age-armored .env.enc + .env.example, stderr: {}",
+        String::from_utf8_lossy(&allowed_real.stderr)
     );
 }

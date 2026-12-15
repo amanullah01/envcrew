@@ -10,16 +10,16 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 5 Security Hardening — FEAT-11 COMPLETED (merged via PR #18); next: FEAT-12 (TASK-12-01)` |
-| **Features Completed** | `11 / 13` (`84.6%`) — *`FEAT-01`..`FEAT-11` completed* |
-| **Tasks Completed** | `38 / 45` (`84.4%`) |
-| **Test Cases Passed** | `41 / 48` (`85.4%`) — `TC-01-01`..`TC-11-03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) — `.env.example` Comment Scrubbing & Pre-Commit Hook Hardening |
-| **Recommended Model Tier (Next Feature)** | See `FEAT-12` row in §3 |
-| **Current / Next Task to Resume** | [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) (`NOT_STARTED`) |
-| **Required Feature Branch** | `feat/FEAT-12-comment-scrubbing-hook-hardening` |
+| **Current Phase** | `Wave 5 Security Hardening — FEAT-12 COMPLETED (PR Pending on feat/FEAT-12-comment-scrubbing-hook-hardening); next: FEAT-13 (TASK-13-01)` |
+| **Features Completed** | `12 / 13` (`92.3%`) — *`FEAT-01`..`FEAT-12` completed* |
+| **Tasks Completed** | `41 / 45` (`91.1%`) |
+| **Test Cases Passed** | `44 / 48` (`91.7%`) — `TC-01-01`..`TC-12-03` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) — Selective Key Pinning, Atomic/Zeroized I/O & Supply Chain |
+| **Recommended Model Tier (Next Feature)** | See `FEAT-13` row in §3 |
+| **Current / Next Task to Resume** | [TASK-13-01](./tasks/TASK-13-01-selective-multi-key-pinning.md) (`NOT_STARTED`) |
+| **Required Feature Branch** | `feat/FEAT-13-key-selection-atomic-io-supply-chain` |
 | **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) released on `main`. Post-`v0.1.0` security audit remediations tracked across Wave 5 (`FEAT-10`..`12`) and Wave 6 (`FEAT-13`). |
-| **Last Updated** | `2026-12-12` |
+| **Last Updated** | `2026-12-15` |
 
 ---
 
@@ -65,7 +65,7 @@
 | **4** | [FEAT-09](./features/FEAT-09-e2e-quality-release-docs.md) | E2E Integration Suite, Security Audit & Docs | `High-Reasoning` | `feat/FEAT-09-e2e-quality-release-docs` | `FEAT-05..08` | `v0.1 Release` | 3 | `TC-09-01..05` (5) | `COMPLETED` | [#11](https://github.com/amanullah01/envlock/pull/11) |
 | **5** | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Config File-Role Path Enforcement & `.gitignore` Guard | `Balanced Coding` | `feat/FEAT-10-config-role-paths-gitignore-guard` | `FEAT-09` | `FEAT-11`, `FEAT-12` | 3 | `TC-10-01..03` (3) | `COMPLETED` | [#17](https://github.com/amanullah01/envlock/pull/17) |
 | **5** | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Local Recipient Trust Store & `lock` Auditability | `High-Reasoning` | `feat/FEAT-11-local-recipient-trust-store` | `FEAT-10` | `FEAT-13` | 3 | `TC-11-01..03` (3) | `COMPLETED` | [#18](https://github.com/amanullah01/envlock/pull/18) |
-| **5** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | `.env.example` Comment Scrubbing & Hook Hardening | `High-Reasoning` | `feat/FEAT-12-comment-scrubbing-hook-hardening` | `FEAT-10` | `FEAT-13` | 3 | `TC-12-01..03` (3) | `NOT_STARTED` | `Pending` |
+| **5** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | `.env.example` Comment Scrubbing & Hook Hardening | `High-Reasoning` | `feat/FEAT-12-comment-scrubbing-hook-hardening` | `FEAT-10` | `FEAT-13` | 3 | `TC-12-01..03` (3) | `COMPLETED` | `Pending` |
 | **6** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Selective Key Pinning, Atomic/Zeroize I/O & Supply Chain | `High-Reasoning` | `feat/FEAT-13-key-selection-atomic-io-supply-chain` | `FEAT-11`, `FEAT-12` | `v0.2 Release` | 4 | `TC-13-01..04` (4) | `NOT_STARTED` | `Pending` |
 
 ---
@@ -114,9 +114,9 @@
 | [TASK-11-01](./tasks/TASK-11-01-local-trust-store-module.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Implement `src/trust.rs` local fingerprint trust store (`trusted.toml`) | `TASK-10-03` | `TASK-11-02`, `TASK-11-03` | `COMPLETED` | Merged to `main` via PR #18 |
 | [TASK-11-02](./tasks/TASK-11-02-wire-trust-init-add-lock.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Wire trust seeding in `init`/`add`, recipient audit & `--yes` prompt in `lock` | `TASK-11-01` | `TASK-11-03` | `COMPLETED` | Merged to `main` via PR #18 |
 | [TASK-11-03](./tasks/TASK-11-03-test-docsync-pr.md) | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Attack-reproduction tests (`TC-11-01..03`), `CODEOWNERS` doc sync & PR (`FEAT-11`) | `TASK-11-02` | `FEAT-13` | `COMPLETED` | Merged to `main` via PR #18 |
-| [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Scrub commented-out `KEY=VAL`, strip inline comments & `--keep-inline-comments` | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
-| [TASK-12-02](./tasks/TASK-12-02-precommit-hook-hardening.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` (non-ASCII, `.ENV`, `ACMR`, `AGE` header) | `TASK-10-03` | `TASK-12-03` | `NOT_STARTED` | Queued |
-| [TASK-12-03](./tasks/TASK-12-03-test-docsync-pr.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Parser & Git hook security tests (`TC-12-01..03`), doc sync & PR (`FEAT-12`) | `TASK-12-01`, `TASK-12-02` | `FEAT-13` | `NOT_STARTED` | Queued |
+| [TASK-12-01](./tasks/TASK-12-01-env-example-comment-sanitization.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Scrub commented-out `KEY=VAL`, strip inline comments & `--keep-inline-comments` | `TASK-10-03` | `TASK-12-03` | `COMPLETED` | Done on feat/FEAT-12-comment-scrubbing-hook-hardening |
+| [TASK-12-02](./tasks/TASK-12-02-precommit-hook-hardening.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` (non-ASCII, `.ENV`, `ACMR`, `AGE` header) | `TASK-10-03` | `TASK-12-03` | `COMPLETED` | Done on feat/FEAT-12-comment-scrubbing-hook-hardening |
+| [TASK-12-03](./tasks/TASK-12-03-test-docsync-pr.md) | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | Parser & Git hook security tests (`TC-12-01..03`), doc sync & PR (`FEAT-12`) | `TASK-12-01`, `TASK-12-02` | `FEAT-13` | `COMPLETED` | Done on feat/FEAT-12-comment-scrubbing-hook-hardening |
 | [TASK-13-01](./tasks/TASK-13-01-selective-multi-key-pinning.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Add interactive multi-key selection & `--all-keys` flag to `envlock add` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |
 | [TASK-13-02](./tasks/TASK-13-02-atomic-secret-write-zeroize.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `write_secret_file` (atomic `.envlock-tmp`, `0o600`) & `Zeroizing` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |
 | [TASK-13-03](./tasks/TASK-13-03-ci-release-supply-chain-hardening.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `release.yml`, `ci.yml`, SHA pins, provenance, `cargo audit` & `README` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `NOT_STARTED` | Queued |

@@ -10,7 +10,7 @@ flowchart TD
     SeedInitTrust --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
     InitIdem --> UpdateIgnore
     UpdateIgnore --> HookFlag{"--hook passed?"}
-    HookFlag -->|"Yes"| InstallHook["Write LF .git/hooks/pre-commit (0755 on Unix)"]
+    HookFlag -->|"Yes"| InstallHook["Write/Upgrade Hardened LF .git/hooks/pre-commit (0755 on Unix)"]
     HookFlag -->|"No"| InitDone["Exit 0: Initialized"]
     InstallHook --> InitDone
 
@@ -36,16 +36,17 @@ flowchart TD
     SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
 
     %% LOCK FLOW
-    Dispatch -->|"lock"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
+    Dispatch -->|"lock [--keep-inline-comments]"| LoadLockCfg["Load .envlock.toml & Resolve Pinned Recipients (100% Offline)"]
     LoadLockCfg --> CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
-    CheckRecip -->|"Yes"| AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
+    CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL & Warn Line Numbers on Suspicious Prose Comments"]
+    ScanComments --> AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
     AuditFP --> Trusted{"All Fingerprints in trusted.toml?"}
     Trusted -->|"Yes"| EncryptAge
     Trusted -->|"No"| ConfirmTrust{"Warn: --yes or User Confirms [y/N]?"}
     ConfirmTrust -->|"No / EOF"| AbortLock["Exit 1: Nothing Written"]
-    ConfirmTrust -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]["Encrypt .env -> ASCII-Armored LF .env.enc"]
-    EncryptAge --> SyncExample["Losslessly Strip Values -> LF .env.example (Preserve Comments & Order)"]
+    ConfirmTrust -->|"Yes"| EncryptAge["Encrypt .env -> ASCII-Armored LF .env.enc"]
+    EncryptAge --> SyncExample["Write LF .env.example (Strip Values & Inline Comments Unless --keep-inline-comments)"]
     SyncExample --> SaveTrust["Record Newly Approved Fingerprints"]
     SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 

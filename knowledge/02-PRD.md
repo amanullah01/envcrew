@@ -76,7 +76,7 @@
      * Verifies `.git/hooks` exists (fails with clear guidance if not a Git repository).
      * Writes `.git/hooks/pre-commit` strictly with LF (`\n`) line endings so it runs on Linux, macOS, and Git for Windows.
      * Marks `.git/hooks/pre-commit` executable (`0o755`) on Unix (`#[cfg(unix)]`).
-     * The hook inspects `git diff --cached --name-only --diff-filter=ACM` and aborts the commit if any staged path is `.env` or `.env.*` (excluding `*.enc` and `*.example`).
+     * The hook inspects `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (handling non-ASCII paths and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr '[:upper:]' '[:lower:]'`), aborts if any staged path matches `.env` or `.env.*` (excluding `*.enc` and `*.example`), and verifies staged `*.enc` blobs start with `-----BEGIN AGE ENCRYPTED FILE-----` (`FEAT-12`). Re-running `envlock init --hook` idempotently upgrades existing hook blocks.
 * **Acceptance Criteria:**
   * Running `envlock init --hook` in a fresh repo with `~/.ssh/id_ed25519.pub` creates valid `.envlock.toml`, updates `.gitignore` without duplicates, and installs an executable LF-only pre-commit hook.
 
@@ -118,9 +118,9 @@
 
 ---
 
-### 3.4 `envlock lock` (`FEAT-07`, `FEAT-10`, `FEAT-11`)
+### 3.4 `envlock lock` (`FEAT-07`, `FEAT-10`, `FEAT-11`, `FEAT-12`)
 
-* **Synopsis:** `envlock lock [--env <ENV>] [--yes|-y]`
+* **Synopsis:** `envlock lock [--env <ENV>] [--yes|-y] [--keep-inline-comments]`
 * **Functional Behavior:**
   1. Loads `.envlock.toml` (enforcing `.env*` role basenames per `FEAT-10`), verifies `.gitignore` covers `.env` and `.env.*` when inside a Git repository, and looks up `[env.<ENV>]`.
   2. Resolves all pinned recipient public keys for `<ENV>`. Fails immediately with an actionable error if `recipients` is empty (`0` recipients).
@@ -131,14 +131,18 @@
      * Always emits a prominent warning on `stderr` listing every untrusted alias and `SHA256:...` fingerprint (even when `--yes` is passed).
      * Unless `--yes` (`-y`) is passed, prompts `Trust and encrypt to <N> new/changed recipient(s) for environment '<ENV>'? [y/N]: ` and aborts (`exit 1`) **before** writing `.env.enc`, `.env.example`, or `trusted.toml` if the user answers anything other than `y`/`yes` or if `stdin` reaches non-TTY EOF.
   7. Encrypts the exact file bytes using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`) line endings, writing to `.env.enc` (or configured `encrypted` path).
-  8. **Lossless `.env.example` Auto-Sync:** If an `example` path is configured for `<ENV>` (default `.env.example` for `dev`), parses the plaintext `.env` (handling LF and CRLF), strips all values while preserving comments, blank lines, `export` prefixes, and exact key ordering, and writes `.env.example` with LF (`\n`) line endings.
+  8. **Lossless `.env.example` Auto-Sync & Comment Sanitization (`FEAT-03`, `FEAT-12`):** If an `example` path is configured for `<ENV>` (default `.env.example` for `dev`), parses the plaintext `.env` (handling LF and CRLF):
+     * Scrubs commented-out assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`, `# export OLD_KEY=secret` -> `# export OLD_KEY=`) while preserving prose comments.
+     * Strips trailing inline `# comments` on variable assignments by default; preserves them only when `--keep-inline-comments` is passed.
+     * Scans kept full-line comments for high-confidence credential prefixes (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.) via `scan_suspicious_comment_lines()` and emits an `INV-SEC-08`-safe line-number-only warning on `stderr` if any match.
+     * Preserves blank lines, `export` prefixes, and exact key ordering, and writes `.env.example` with LF (`\n`) line endings.
   9. If untrusted recipients were approved (`y`/`yes` or `--yes`), records their `SHA256:...` fingerprints in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix) after encryption succeeds.
 * **Acceptance Criteria:**
   * Resulting `.env.enc` decrypts bit-for-bit identically for every recipient in `[env.<ENV>].recipients`.
   * `envlock lock` always prints every recipient alias and `SHA256:...` fingerprint on `stdout`.
   * Normal `envlock init` -> `envlock add` -> `envlock lock` workflows succeed without redundant trust prompts because `init` and `add` seed `trusted.toml`.
   * Externally injecting a new recipient or swapping an existing recipient's key in `.envlock.toml` triggers a `stderr` warning with the untrusted `SHA256:...` fingerprint and aborts (`exit 1`) on `n` or non-TTY EOF unless interactively confirmed (`y`) or `--yes` is passed.
-  * `.env.example` preserves `# comments`, blank lines, and key order, contains zero secret values, and uses `\n` line endings even when input `.env` used `\r\n`.
+  * `.env.example` preserves prose `# comments`, blank lines, and key order, scrubs commented-out `KEY=VAL` assignments, omits inline assignment comments unless `--keep-inline-comments` is passed, warns on `stderr` by line number only for suspicious kept comments (`INV-SEC-08`), contains zero secret values, and uses `\n` line endings even when input `.env` used `\r\n`.
 
 ---
 

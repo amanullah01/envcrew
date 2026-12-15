@@ -36,15 +36,23 @@ const HOOK_END_MARKER: &str = "# <<< envlock pre-commit hook <<<";
 const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "# >>> envlock pre-commit hook >>>\n",
     "# Managed by envlock — blocks committing unencrypted .env files (INV-SEC-06).\n",
-    "git diff --cached --name-only --diff-filter=ACM | (\n",
+    "git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | (\n",
     "    blocked=0\n",
     "    while IFS= read -r file; do\n",
     "        [ -z \"$file\" ] && continue\n",
     "        base=\"${file##*/}\"\n",
-    "        case \"$base\" in\n",
+    "        lower_base=$(printf '%s' \"$base\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\n",
+    "        case \"$lower_base\" in\n",
     "            .env|.env.*)\n",
-    "                case \"$base\" in\n",
-    "                    *.enc|*.example) ;;\n",
+    "                case \"$lower_base\" in\n",
+    "                    *.example) ;;\n",
+    "                    *.enc)\n",
+    "                        first_line=$(git show \":$file\" 2>/dev/null | head -c 64 | LC_ALL=C tr '\\000' '?' | LC_ALL=C tr -d '\\r' | head -n 1)\n",
+    "                        if [ \"$first_line\" != \"-----BEGIN AGE ENCRYPTED FILE-----\" ]; then\n",
+    "                            printf 'error: refusing to commit unencrypted .enc file (missing age armor header): %s\\n' \"$file\" >&2\n",
+    "                            blocked=1\n",
+    "                        fi\n",
+    "                        ;;\n",
     "                    *)\n",
     "                        printf 'error: refusing to commit plaintext secret file: %s\\n' \"$file\" >&2\n",
     "                        blocked=1\n",
@@ -584,9 +592,15 @@ mod tests {
         assert!(text.starts_with("#!/bin/sh\n"));
         assert!(text.contains(HOOK_START_MARKER));
         assert!(text.contains(HOOK_END_MARKER));
-        assert!(text.contains("git diff --cached --name-only --diff-filter=ACM"));
+        assert!(text
+            .contains("git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR"));
+        assert!(text.contains("LC_ALL=C tr '[:upper:]' '[:lower:]'"));
+        assert!(text.contains("case \"$lower_base\" in"));
         assert!(text.contains(".env|.env.*)"));
-        assert!(text.contains("*.enc|*.example)"));
+        assert!(text.contains("*.example)"));
+        assert!(text.contains("*.enc)"));
+        assert!(text.contains("LC_ALL=C tr '\\000' '?'"));
+        assert!(text.contains("-----BEGIN AGE ENCRYPTED FILE-----"));
 
         #[cfg(unix)]
         {
@@ -599,6 +613,87 @@ mod tests {
         let status2 = install_pre_commit_hook(dir.path()).expect("idempotent");
         assert!(!status2.created);
         assert!(!status2.updated_existing);
+        assert_eq!(fs::read_to_string(&hook_path).expect("read"), text);
+    }
+
+    // TC-12-03
+    #[test]
+    fn tc_12_03_pre_commit_hook_upgrades_v010_marker_block_idempotently() {
+        let dir = init_fake_git_repo();
+        let hooks_dir = dir.path().join(".git").join("hooks");
+        fs::create_dir_all(&hooks_dir).expect("hooks");
+        let hook_path = hooks_dir.join("pre-commit");
+
+        let legacy_hook = concat!(
+            "#!/bin/sh\r\n\r\n",
+            "# >>> envlock pre-commit hook >>>\r\n",
+            "# Managed by envlock — blocks committing unencrypted .env files (INV-SEC-06).\r\n",
+            "git diff --cached --name-only --diff-filter=ACM | (\r\n",
+            "    blocked=0\r\n",
+            "    while IFS= read -r file; do\r\n",
+            "        [ -z \"$file\" ] && continue\r\n",
+            "        base=\"${file##*/}\"\r\n",
+            "        case \"$base\" in\r\n",
+            "            .env|.env.*)\r\n",
+            "                case \"$base\" in\r\n",
+            "                    *.enc|*.example) ;;\r\n",
+            "                    *)\r\n",
+            "                        printf 'error: refusing to commit plaintext secret file: %s\\n' \"$file\" >&2\r\n",
+            "                        blocked=1\r\n",
+            "                        ;;\r\n",
+            "                esac\r\n",
+            "                ;;\r\n",
+            "        esac\r\n",
+            "    done\r\n",
+            "    if [ \"$blocked\" -ne 0 ]; then\n",
+            "        exit 1\r\n",
+            "    fi\r\n",
+            ") || exit 1\r\n",
+            "# <<< envlock pre-commit hook <<<\r\n\r\n",
+            "echo \"custom post-envlock check\"\r\n",
+        );
+        fs::write(&hook_path, legacy_hook).expect("write legacy hook");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o644))
+                .expect("loosen hook mode");
+        }
+
+        let upgrade = install_pre_commit_hook(dir.path()).expect("upgrade legacy hook");
+        assert!(!upgrade.created);
+        assert!(upgrade.updated_existing);
+
+        let bytes = fs::read(&hook_path).expect("read upgraded hook");
+        assert!(
+            !bytes.contains(&b'\r'),
+            "upgraded hook must be strictly LF without CR bytes"
+        );
+        let text = String::from_utf8(bytes).expect("utf-8");
+        assert!(text
+            .contains("git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR"));
+        assert!(text.contains("LC_ALL=C tr '[:upper:]' '[:lower:]'"));
+        assert!(text.contains("LC_ALL=C tr '\\000' '?'"));
+        assert!(text.contains("-----BEGIN AGE ENCRYPTED FILE-----"));
+        assert!(!text.contains("--diff-filter=ACM |"));
+        assert_eq!(text.matches(HOOK_START_MARKER).count(), 1);
+        assert_eq!(text.matches(HOOK_END_MARKER).count(), 1);
+        assert_eq!(
+            text.matches("echo \"custom post-envlock check\"").count(),
+            1
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&hook_path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+        }
+
+        let rerun = install_pre_commit_hook(dir.path()).expect("idempotent re-run");
+        assert!(!rerun.created);
+        assert!(!rerun.updated_existing);
         assert_eq!(fs::read_to_string(&hook_path).expect("read"), text);
     }
 

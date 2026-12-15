@@ -14,8 +14,26 @@ use crate::{crypto, env_parser, git, trust};
 
 /// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
 pub fn run(env: &str, yes: bool) -> Result<()> {
+    run_with_options(env, yes, false)
+}
+
+/// Execute `envlock lock [--env <ENV>] [--yes] [--keep-inline-comments]` in the current working directory.
+pub fn run_with_options(env: &str, yes: bool, keep_inline_comments: bool) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in_with_options(&cwd, None, env, yes)
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
+    run_in_with_io_and_options(
+        &cwd,
+        None,
+        env,
+        yes,
+        keep_inline_comments,
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+    )
 }
 
 /// Execute `envlock lock` relative to `repo_root` with default interactive
@@ -36,11 +54,12 @@ pub fn run_in_with_options(
     let mut reader = stdin.lock();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    run_in_with_io(
+    run_in_with_io_and_options(
         repo_root,
         config_dir,
         env,
         yes,
+        false,
         &mut reader,
         &mut stdout,
         &mut stderr,
@@ -48,13 +67,31 @@ pub fn run_in_with_options(
 }
 
 /// Deterministic, testable implementation of `envlock lock` accepting an explicit
-/// trust-store `config_dir` and injected I/O streams.
+/// trust-store `config_dir` and injected I/O streams (omitting inline comments by default).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
     config_dir: Option<&Path>,
     env: &str,
     yes: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_io_and_options(
+        repo_root, config_dir, env, yes, false, reader, stdout, stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// trust-store `config_dir`, `--keep-inline-comments` option, and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    yes: bool,
+    keep_inline_comments: bool,
     reader: &mut R,
     stdout: &mut W,
     stderr: &mut E,
@@ -104,20 +141,37 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     };
 
     // Generate `.env.example` before prompting or writing `.env.enc` so syntax errors abort cleanly.
-    let example_text = if paths.example.is_some() {
+    let example_text = if let Some(ref example_path) = paths.example {
         let utf8 = std::str::from_utf8(&plaintext).map_err(|_| {
             anyhow!(
                 "plaintext file `{}` is not valid UTF-8 (cannot generate `.env.example`)",
                 paths.file.display()
             )
         })?;
-        let generated = env_parser::generate_example(utf8).with_context(|| {
+        let parsed = env_parser::parse_env(utf8).with_context(|| {
             format!(
                 "failed to parse `{}` for `.env.example` synchronization",
                 paths.file.display()
             )
         })?;
-        Some(generated)
+        let suspicious_lines = parsed.scan_suspicious_comment_lines();
+        if !suspicious_lines.is_empty() {
+            let line_list = suspicious_lines
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let example_name = example_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(".env.example");
+            writeln!(
+                stderr,
+                "{} `{example_name}` kept full-line comment(s) on line(s) {line_list} matching a potential credential pattern; review before committing",
+                "warning:".yellow().bold()
+            )?;
+        }
+        Some(parsed.to_example_string_with_options(keep_inline_comments))
     } else {
         None
     };
@@ -350,10 +404,7 @@ mod tests {
         assert!(!example.contains('\r'), ".env.example must be strictly LF");
         assert!(!example.contains("super_secret_pw"));
         assert!(!example.contains("my_secret_123"));
-        assert_eq!(
-            example,
-            "# App config\nexport DATABASE_URL=\nAPI_KEY= # prod token\n"
-        );
+        assert_eq!(example, "# App config\nexport DATABASE_URL=\nAPI_KEY=\n");
 
         let decrypted = crypto::decrypt_bytes(&enc_bytes, &id).expect("decrypt");
         assert_eq!(decrypted, raw_env);
@@ -467,5 +518,77 @@ mod tests {
         let err = run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false)
             .expect_err("symlinked .env must fail");
         assert!(err.to_string().contains("symlink"));
+    }
+
+    #[test]
+    fn lock_keep_inline_comments_opt_in_and_scrubs_commented_assignments() {
+        let (dir, cfg_dir, _id) = setup_age_repo();
+        let raw_env =
+            "# App config\n# OLD_SECRET=sk_live_old_val\nAPI_KEY=\"my_secret\" # prod token\n";
+        fs::write(dir.path().join(".env"), raw_env).expect("write .env");
+
+        let mut input = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            true,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("lock with keep_inline_comments succeeds");
+
+        assert!(err.is_empty());
+        let example = fs::read_to_string(dir.path().join(".env.example")).expect("read example");
+        assert!(!example.contains("sk_live_old_val"));
+        assert!(!example.contains("my_secret"));
+        assert_eq!(
+            example,
+            "# App config\n# OLD_SECRET=\nAPI_KEY= # prod token\n"
+        );
+    }
+
+    #[test]
+    fn lock_warns_line_number_only_for_suspicious_kept_comment() {
+        let (dir, cfg_dir, _id) = setup_age_repo();
+        let raw_env = "# safe header\nAPI_KEY=real_val\n# rotate token sk_live_123456789 soon\n";
+        fs::write(dir.path().join(".env"), raw_env).expect("write .env");
+
+        let mut input = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("lock warns and succeeds");
+
+        let stderr_str = String::from_utf8(err).expect("utf8");
+        assert!(
+            stderr_str.contains("line(s) 3"),
+            "expected line number in stderr: {stderr_str}"
+        );
+        assert!(
+            !stderr_str.contains("sk_live_123456789"),
+            "stderr must never leak secret token: {stderr_str}"
+        );
+        assert!(
+            !stderr_str.contains("sk_live_"),
+            "stderr must never leak matched prefix: {stderr_str}"
+        );
+        assert!(
+            !stderr_str.contains("rotate token"),
+            "stderr must never echo raw comment text: {stderr_str}"
+        );
     }
 }

@@ -65,6 +65,7 @@ pub enum EnvItem {
 pub struct ParsedEnv {
     items: Vec<EnvItem>,
     trailing_newline: bool,
+    suspicious_comment_lines: Vec<usize>,
 }
 
 impl ParsedEnv {
@@ -95,13 +96,30 @@ impl ParsedEnv {
         keys
     }
 
-    /// Renders a value-stripped, LF-normalized (`.env.example`) string.
+    /// Returns sorted 1-based physical line numbers of kept full-line comments
+    /// that match high-confidence credential/secret patterns.
+    #[must_use]
+    pub fn scan_suspicious_comment_lines(&self) -> Vec<usize> {
+        self.suspicious_comment_lines.clone()
+    }
+
+    /// Renders a value-stripped, LF-normalized (`.env.example`) string with
+    /// inline comments omitted by default (`FEAT-12`).
     ///
-    /// Preserves comments, blank lines, leading whitespace, `export ` prefixes,
-    /// inline comments, key order, and trailing newline consistency. Guaranteed
-    /// to contain zero `\r` characters and zero secret values.
+    /// Preserves full-line comments (with commented-out `KEY=VAL` assignments
+    /// scrubbed), blank lines, leading whitespace, `export ` prefixes, key
+    /// order, and trailing newline consistency. Guaranteed to contain zero `\r`
+    /// characters and zero secret values.
     #[must_use]
     pub fn to_example_string(&self) -> String {
+        self.to_example_string_with_options(false)
+    }
+
+    /// Renders a value-stripped, LF-normalized (`.env.example`) string,
+    /// optionally preserving trailing inline `# comments` on variable
+    /// assignments when `keep_inline_comments` is `true`.
+    #[must_use]
+    pub fn to_example_string_with_options(&self, keep_inline_comments: bool) -> String {
         let mut out = String::new();
         for (idx, item) in self.items.iter().enumerate() {
             if idx > 0 {
@@ -122,8 +140,10 @@ impl ParsedEnv {
                     }
                     out.push_str(key);
                     out.push('=');
-                    if let Some(comment) = inline_comment {
-                        out.push_str(comment);
+                    if keep_inline_comments {
+                        if let Some(comment) = inline_comment {
+                            out.push_str(comment);
+                        }
                     }
                 }
             }
@@ -143,6 +163,7 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
     let bytes = normalized.as_bytes();
 
     let mut items = Vec::new();
+    let mut suspicious_comment_lines = Vec::new();
     let mut pos = 0usize;
     let mut line = 1usize;
 
@@ -162,7 +183,15 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
         let rest = &line_str[ws_end..];
 
         if rest.starts_with('#') {
-            items.push(EnvItem::Comment(sanitize_no_cr(line_str)));
+            let clean_rest = sanitize_no_cr(rest);
+            if let Some(scrubbed) = scrub_commented_assignment(&leading_ws, &clean_rest) {
+                items.push(EnvItem::Comment(scrubbed));
+            } else {
+                if contains_suspicious_prefix(&clean_rest) {
+                    suspicious_comment_lines.push(start_line);
+                }
+                items.push(EnvItem::Comment(format!("{leading_ws}{clean_rest}")));
+            }
             pos = advance_past_line(bytes, line_end, &mut line);
             continue;
         }
@@ -224,6 +253,7 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
     Ok(ParsedEnv {
         items,
         trailing_newline,
+        suspicious_comment_lines,
     })
 }
 
@@ -232,9 +262,19 @@ pub fn extract_keys(input: &str) -> Result<Vec<String>, EnvParseError> {
     Ok(parse_env(input)?.keys())
 }
 
-/// Generates a value-stripped, LF-normalized `.env.example` document from `.env` content.
+/// Generates a value-stripped, LF-normalized `.env.example` document from `.env` content
+/// with inline comments omitted by default.
 pub fn generate_example(input: &str) -> Result<String, EnvParseError> {
     Ok(parse_env(input)?.to_example_string())
+}
+
+/// Generates a value-stripped, LF-normalized `.env.example` document from `.env` content,
+/// optionally retaining inline `# comments` on variable assignments.
+pub fn generate_example_with_options(
+    input: &str,
+    keep_inline_comments: bool,
+) -> Result<String, EnvParseError> {
+    Ok(parse_env(input)?.to_example_string_with_options(keep_inline_comments))
 }
 
 fn find_line_end(bytes: &[u8], start: usize) -> usize {
@@ -393,6 +433,65 @@ fn sanitize_no_cr(s: &str) -> String {
     }
 }
 
+const SUSPICIOUS_COMMENT_PREFIXES: &[&str] = &[
+    "sk_live_",
+    "sk_test_",
+    "rk_live_",
+    "ghp_",
+    "github_pat_",
+    "gho_",
+    "glpat-",
+    "AKIA",
+    "xoxb-",
+    "xoxp-",
+    "-----BEGIN ",
+];
+
+/// Scrubs commented-out `KEY=VALUE` / `export KEY=VALUE` assignments immediately
+/// during parsing so secret values are never stored in `ParsedEnv`.
+fn scrub_commented_assignment(leading_ws: &str, comment_rest: &str) -> Option<String> {
+    let hashes = comment_rest.bytes().take_while(|&b| b == b'#').count();
+    if hashes == 0 {
+        return None;
+    }
+    let after_hashes = &comment_rest[hashes..];
+    let inner_ws_len = count_horizontal_ws(after_hashes.as_bytes());
+    let hash_and_ws = &comment_rest[..hashes + inner_ws_len];
+    let candidate = &after_hashes[inner_ws_len..];
+
+    let (has_export, export_len) = strip_export_prefix(candidate);
+    let after_export = &candidate[export_len..];
+    let eq_rel = after_export.find('=')?;
+    let raw_key = after_export[..eq_rel].trim_end_matches([' ', '\t']);
+    if !is_valid_key(raw_key) {
+        return None;
+    }
+
+    let export_prefix = if has_export { "export " } else { "" };
+    Some(format!(
+        "{leading_ws}{hash_and_ws}{export_prefix}{raw_key}="
+    ))
+}
+
+/// Returns `true` if a kept full-line comment contains any high-confidence secret
+/// prefix at the start of the comment text or preceded by a non-ASCII-alphanumeric byte.
+fn contains_suspicious_prefix(comment_rest: &str) -> bool {
+    let bytes = comment_rest.as_bytes();
+    for prefix in SUSPICIOUS_COMMENT_PREFIXES {
+        let p_bytes = prefix.as_bytes();
+        if bytes.len() < p_bytes.len() {
+            continue;
+        }
+        for idx in 0..=bytes.len() - p_bytes.len() {
+            let boundary_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+            if boundary_ok && bytes[idx..].starts_with(p_bytes) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +586,19 @@ AFTER_MULTILINE=still_parsed_cleanly
         let expected = "\
 # Multiline PEM & quoted secrets
 SINGLE_MULTI=
+DOUBLE_MULTI=
+PORT=
+COLOR=
+PASS_WITH_HASH=
+QUOTED_HASH=
+TIGHT_COMMENT=
+AFTER_MULTILINE=
+";
+        assert_eq!(example, expected);
+        let example_with_comments = parsed.to_example_string_with_options(true);
+        let expected_with_comments = "\
+# Multiline PEM & quoted secrets
+SINGLE_MULTI=
 DOUBLE_MULTI= # pem comment
 PORT= # HTTP port
 COLOR=
@@ -495,7 +607,7 @@ QUOTED_HASH= # outside comment
 TIGHT_COMMENT= #tight
 AFTER_MULTILINE=
 ";
-        assert_eq!(example, expected);
+        assert_eq!(example_with_comments, expected_with_comments);
         for secret in [
             "SECRET_SINGLE_LINE_2",
             "escaped_secret",
@@ -510,9 +622,18 @@ AFTER_MULTILINE=
                 !example.contains(secret),
                 "example leaked secret substring: {secret}"
             );
+            assert!(
+                !example_with_comments.contains(secret),
+                "example_with_comments leaked secret substring: {secret}"
+            );
         }
-        // Idempotency check
+        // Idempotency checks
         assert_eq!(generate_example(&example).expect("idempotent"), expected);
+        assert_eq!(
+            generate_example_with_options(&example_with_comments, true)
+                .expect("idempotent with inline comments"),
+            expected_with_comments
+        );
     }
 
     // TC-03-03: Windows CRLF vs Unix LF parity + zero `\r` + zero secret substrings.
@@ -686,7 +807,108 @@ BROKEN_LINE_WITHOUT_EQUALS
         assert_eq!(parsed.keys(), vec!["KEY_ONE", "KEY_TWO"]);
         assert_eq!(
             parsed.to_example_string(),
+            "# Configuración — 日本語 🔐\nKEY_ONE=\nKEY_TWO=\n"
+        );
+        assert_eq!(
+            parsed.to_example_string_with_options(true),
             "# Configuración — 日本語 🔐\nKEY_ONE= # nota\nKEY_TWO=\n"
+        );
+    }
+
+    // TC-12-01: Scrub commented-out KEY=VAL lines in parse_env & strip inline comments by default.
+    #[test]
+    fn tc_12_01_commented_assignments_scrubbed_and_inline_opt_in() {
+        let input = "\
+# OLD_STRIPE=sk_live_OLDSECRET
+  # export DB_PW=hunter2 # note
+#OLD_KEY='a'
+## LEGACY_TOKEN = secret_value
+# Example: FOO=bar
+# Docs: https://example.com/?a=1
+ACTIVE_KEY=live_val # inline note
+";
+        let parsed = parse_env(input).expect("valid .env");
+        assert_eq!(parsed.keys(), vec!["ACTIVE_KEY"]);
+
+        let dbg = format!("{parsed:?}");
+        for secret in [
+            "sk_live_OLDSECRET",
+            "hunter2",
+            "secret_value",
+            "live_val",
+            "inline note",
+        ] {
+            assert!(
+                !parsed.to_example_string().contains(secret),
+                "default example leaked `{secret}`"
+            );
+        }
+        for secret in ["sk_live_OLDSECRET", "hunter2", "secret_value", "live_val"] {
+            assert!(!dbg.contains(secret), "ParsedEnv Debug leaked `{secret}`");
+        }
+
+        let expected_default = "\
+# OLD_STRIPE=
+  # export DB_PW=
+#OLD_KEY=
+## LEGACY_TOKEN=
+# Example: FOO=bar
+# Docs: https://example.com/?a=1
+ACTIVE_KEY=
+";
+        assert_eq!(parsed.to_example_string(), expected_default);
+
+        let expected_keep_inline = "\
+# OLD_STRIPE=
+  # export DB_PW=
+#OLD_KEY=
+## LEGACY_TOKEN=
+# Example: FOO=bar
+# Docs: https://example.com/?a=1
+ACTIVE_KEY= # inline note
+";
+        assert_eq!(
+            parsed.to_example_string_with_options(true),
+            expected_keep_inline
+        );
+        assert_eq!(
+            generate_example_with_options(input, true).expect("generate with inline"),
+            expected_keep_inline
+        );
+        // Scrubbed comments do not trigger suspicious-comment warnings.
+        assert!(parsed.scan_suspicious_comment_lines().is_empty());
+    }
+
+    // TC-12-02: Suspicious kept-comment scanner detects secret prefixes & tracks post-multiline lines.
+    #[test]
+    fn tc_12_02_scan_suspicious_comment_lines_prefixes_and_multiline_offsets() {
+        let input = "\
+# Normal heading comment
+PRIVATE_KEY=\"line1
+line2
+line3\"
+# token sk_live_12345
+#sk_test_999
+# rk_live_abc
+# ghp_tokenvalue
+# github_pat_123
+# gho_abc
+# glpat-xyz
+# AWS AKIAIOSFODNN7EXAMPLE
+# slack xoxb-123 and xoxp-456
+# -----BEGIN RSA PRIVATE KEY-----
+# safewordnotsk_live_123 and fooAKIAbar
+# SCRUBBED=sk_live_must_not_trigger
+";
+        let parsed = parse_env(input).expect("parse suspicious comments");
+        // Line 1: normal
+        // Lines 2-4: multiline PRIVATE_KEY
+        // Lines 5..14: suspicious kept comments
+        // Line 15: alphanumeric prefix immediately before pattern -> not matched
+        // Line 16: commented assignment -> scrubbed, not kept
+        assert_eq!(
+            parsed.scan_suspicious_comment_lines(),
+            vec![5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         );
     }
 }

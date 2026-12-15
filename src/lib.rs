@@ -32,7 +32,11 @@ pub fn run(cli: Cli) -> Result<()> {
             yes,
         } => commands::add::run(target, env, name, yes),
         Commands::Remove { alias, env, all } => commands::remove::run(alias, env, all),
-        Commands::Lock { env, yes } => commands::lock::run(&env, yes),
+        Commands::Lock {
+            env,
+            yes,
+            keep_inline_comments,
+        } => commands::lock::run_with_options(&env, yes, keep_inline_comments),
         Commands::Unlock {
             env,
             identity,

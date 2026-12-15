@@ -79,6 +79,9 @@ pub enum Commands {
         /// Skip interactive untrusted-recipient confirmation prompt
         #[arg(short, long)]
         yes: bool,
+        /// Retain inline `# comments` on variable assignments in `.env.example`
+        #[arg(long)]
+        keep_inline_comments: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -214,23 +217,45 @@ mod tests {
     #[test]
     fn lock_and_check_default_env() {
         match parse(&["envlock", "lock"]) {
-            Commands::Lock { env, yes } => {
+            Commands::Lock {
+                env,
+                yes,
+                keep_inline_comments,
+            } => {
                 assert_eq!(env, "dev");
                 assert!(!yes);
+                assert!(!keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
         }
-        match parse(&["envlock", "lock", "-e", "prod", "--yes"]) {
-            Commands::Lock { env, yes } => {
+        match parse(&[
+            "envlock",
+            "lock",
+            "-e",
+            "prod",
+            "--yes",
+            "--keep-inline-comments",
+        ]) {
+            Commands::Lock {
+                env,
+                yes,
+                keep_inline_comments,
+            } => {
                 assert_eq!(env, "prod");
                 assert!(yes);
+                assert!(keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
         }
         match parse(&["envlock", "lock", "-y"]) {
-            Commands::Lock { env, yes } => {
+            Commands::Lock {
+                env,
+                yes,
+                keep_inline_comments,
+            } => {
                 assert_eq!(env, "dev");
                 assert!(yes);
+                assert!(!keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
         }

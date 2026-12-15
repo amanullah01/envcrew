@@ -77,6 +77,9 @@ pub enum Commands {
         /// Skip interactive untrusted-recipient confirmation prompt
         #[arg(short, long)]
         yes: bool,
+        /// Retain inline `# comments` on variable assignments in `.env.example`
+        #[arg(long)]
+        keep_inline_comments: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -168,11 +171,11 @@ pub struct EnvProfile {
 
 ---
 
-## 3. Lossless `.env` Parser & `.env.example` Generator (`src/env_parser.rs` — `FEAT-03`)
+## 3. Lossless `.env` Parser & `.env.example` Generator (`src/env_parser.rs` — `FEAT-03`, `FEAT-12`)
 
 ### 3.1 Parsing Requirements & State Machine
 
-A standard `dotenv` loader discards comments, blank lines, and ordering. `envlock` implements a **lossless tokenizing parser** that preserves exact structural fidelity while extracting ordered keys and stripping secret values safely:
+A standard `dotenv` loader discards comments, blank lines, and ordering. `envlock` implements a **lossless tokenizing parser** that preserves exact structural fidelity while extracting ordered keys, scrubbing commented-out secrets, and stripping secret values safely:
 
 1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys.
 2. **AST / Entry Representation:**
@@ -180,7 +183,7 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envloc
    #[derive(Debug, Clone, PartialEq, Eq)]
    pub enum EnvItem {
        BlankLine,
-       Comment(String), // Full original comment line (without line terminator)
+       Comment(String), // Full comment line (commented-out KEY=VAL scrubbed during parse_env)
        Entry {
            leading_ws: String,
            has_export: bool,     // Preserves `export KEY=...` -> `export KEY=`
@@ -189,29 +192,32 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envloc
        },
    }
    ```
-   > **Security Hygiene (`INV-SEC-08`):** Notice `EnvItem::Entry` does **not** even need to retain the plaintext value string in memory for `.env.example` generation or `envlock check`! Raw bytes of `.env` are passed directly to `crypto::encrypt_bytes` during `lock`, so the AST never holds or prints secret values in `Debug` or `EnvParseError`.
-3. **Value & Multiline Lexing Rules:**
+   > **Security Hygiene (`INV-SEC-08`):** `EnvItem::Entry` never retains plaintext values, and commented-out assignments (`# OLD_STRIPE=sk_live_...`, `  # export DB_PW=hunter2`) are scrubbed immediately inside `parse_env` before constructing `EnvItem::Comment(...)` so `ParsedEnv` never retains secret values in memory or `Debug` output. Raw bytes of `.env` are passed directly to `crypto::encrypt_armored` during `lock`.
+3. **Commented-Out Assignment Scrubbing & Suspicious Comment Scanning (`FEAT-12`):**
+   * **Commented-out assignments:** For any full-line comment (`#` after horizontal `leading_ws`), strip leading `#` bytes and immediate horizontal whitespace, check for optional `export` prefix, and split on the first `=`. If the left-hand side passes `is_valid_key(raw_key)`, rewrite the stored comment immediately to `"{leading_ws}{hash_and_ws}{export_prefix}{raw_key}="`. Prose comments where the text before `=` is not a valid identifier (e.g., `# Example: FOO=bar`, `# Docs: https://example.com/?a=1`) are preserved intact.
+   * **Suspicious kept-comment scanner (`scan_suspicious_comment_lines`):** Kept (non-scrubbed) full-line comments are scanned for high-confidence credential prefixes (`sk_live_`, `sk_test_`, `rk_live_`, `ghp_`, `github_pat_`, `gho_`, `glpat-`, `AKIA`, `xoxb-`, `xoxp-`, `-----BEGIN `) at the start of the comment or immediately after a non-ASCII-alphanumeric byte. Only 1-based physical line numbers (`start_line`, accurate after multiline quoted entries) are stored in `ParsedEnv::suspicious_comment_lines: Vec<usize>`—never the matched prefix or raw comment text (`INV-SEC-08`).
+4. **Value & Multiline Lexing Rules:**
    * **Blank / Whitespace-only lines** -> `EnvItem::BlankLine`.
-   * **Comment lines** (first non-whitespace char is `#`) -> `EnvItem::Comment`.
+   * **Comment lines** (first non-whitespace char is `#`) -> `EnvItem::Comment` (scrubbed if commented-out `KEY=VAL`).
    * **Assignment lines:**
      * Optional `export ` prefix (followed by whitespace) is detected and recorded via `has_export = true`.
      * Split on the **first** `=` character (`KEY=postgres://a:b@c/d?x=1` -> key is `KEY`, everything after first `=` is value).
-     * **Double-quoted value (`"..."`):** Scans until unescaped closing `"` (handling `\"` and `\\` escapes), allowing spans across multiple physical lines! Any trailing `# comment` on the closing line is preserved as `inline_comment` (or stripped cleanly if part of value).
+     * **Double-quoted value (`"..."`):** Scans until unescaped closing `"` (handling `\"` and `\\` escapes), allowing spans across multiple physical lines! Any trailing `# comment` on the closing line is captured as `inline_comment`.
      * **Single-quoted value (`'...'`):** Scans literally until closing `'`, including across multiple lines.
-     * **Unquoted value:** Consumes single line; detects inline `# comment` preceded by whitespace (e.g., `PORT=8080 # HTTP port` -> `PORT= # HTTP port` or `PORT=` per deterministic rule: preserve trailing inline comments when preceded by whitespace).
-4. **`.env.example` Renderer:**
-   * Emits each `EnvItem` joined strictly by `\n` (LF), preserving trailing newline if present in input:
+     * **Unquoted value:** Consumes single line; detects inline `# comment` preceded by whitespace.
+5. **`.env.example` Renderer:**
+   * `to_example_string_with_options(&self, keep_inline_comments: bool)` emits each `EnvItem` joined strictly by `\n` (LF), preserving trailing newline if present in input:
      * `BlankLine` -> `""`
      * `Comment(c)` -> `"{c}"`
-     * `Entry` -> `"{leading_ws}{export_prefix}{key}={optional_inline_comment}"`
-5. **Ordered Key Extraction (`extract_keys`):**
-   * Returns ordered deduplicated keys (preserving first occurrence cleanly via `Vec<String>` + `HashSet`) for `diff.rs`.
+     * `Entry` -> `"{leading_ws}{export_prefix}{key}="` when `keep_inline_comments == false` (default, `to_example_string()`), or `"{leading_ws}{export_prefix}{key}={optional_inline_comment}"` when `keep_inline_comments == true` (`envlock lock --keep-inline-comments`).
+6. **Ordered Key Extraction (`extract_keys`):**
+   * Returns ordered deduplicated keys (preserving first occurrence cleanly via `Vec<String>` + `HashSet`) for `diff.rs`. `EnvItem::Comment` lines are excluded.
 
 ### 3.2 `src/env_parser.rs` API & `EnvParseError` (as implemented)
 
-* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` to `\n`, and parses into `ParsedEnv { items, trailing_newline }`.
-* `ParsedEnv::items()`, `ParsedEnv::has_trailing_newline()`, `ParsedEnv::keys()`, `ParsedEnv::to_example_string()`.
-* Convenience functions: `extract_keys(input: &str) -> Result<Vec<String>, EnvParseError>` and `generate_example(input: &str) -> Result<String, EnvParseError>`.
+* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` to `\n`, scrubs commented-out assignments, tracks suspicious kept-comment line numbers, and parses into `ParsedEnv { items, trailing_newline, suspicious_comment_lines }`.
+* `ParsedEnv::items()`, `ParsedEnv::has_trailing_newline()`, `ParsedEnv::keys()`, `ParsedEnv::scan_suspicious_comment_lines() -> Vec<usize>`, `ParsedEnv::to_example_string()` (defaults to `to_example_string_with_options(false)`), `ParsedEnv::to_example_string_with_options(keep_inline_comments: bool)`.
+* Convenience functions: `extract_keys(input: &str) -> Result<Vec<String>, EnvParseError>`, `generate_example(input: &str) -> Result<String, EnvParseError>`, and `generate_example_with_options(input: &str, keep_inline_comments: bool) -> Result<String, EnvParseError>`.
 * `EnvParseError` (`thiserror`): `MissingEquals { line }`, `EmptyKey { line }`, `InvalidKey { line }`, `UnclosedQuote { line, quote }`, `UnexpectedTrailingContent { line }` — stores only 1-based line numbers and quote delimiter (never raw lines or secret values; `INV-SEC-08`).
 
 ---
@@ -290,16 +296,22 @@ Parsing & Passphrase Handling:
 
 ---
 
-## 6. Git Guardrails (`src/git.rs` — `FEAT-05`)
+## 6. Git Guardrails (`src/git.rs` — `FEAT-05`, `FEAT-10`, `FEAT-12`)
 
 1. **`.gitignore` Guard:**
    * Required lines: `.env`, `.env.*`, `!.env.example`, `!.env.*.example`, `!.env.enc`, `!.env.*.enc`.
    * Parses existing `.gitignore` lines (trimmed); appends only missing entries under a `# envlock — protect plaintext secrets` comment block using LF (`\n`).
-2. **Pre-Commit Hook (`--hook`):**
+   * `verify_gitignore_protects_secrets(repo_root)` enforces runtime `.gitignore` coverage before `lock`/`unlock` inside Git repos (`FEAT-10`).
+2. **Hardened Pre-Commit Hook (`--hook`, `PRE_COMMIT_HOOK_BLOCK`):**
    * Target path: `.git/hooks/pre-commit`.
-   * POSIX `#!/bin/sh` script written strictly with `\n` bytes (no `\r\n` ever!).
-   * Logic checks `git diff --cached --name-only --diff-filter=ACM`; for each basename matching `.env` or `.env.*` that does **not** end with `.enc` or `.example`, prints a clear red error message and exits `1`.
-   * If an existing non-`envlock` `.git/hooks/pre-commit` exists, either appends safely or warns rather than silently destroying custom user hooks.
+   * POSIX `#!/bin/sh` script written strictly with `\n` bytes (no `\r\n` ever!) and `0o755` permissions on Unix.
+   * Runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` so non-ASCII folder names (e.g., `servicé/.env`) and staged `git mv` renames are inspected unquoted.
+   * Extracts each file's basename (`${file##*/}`) and lowercases it portably via `LC_ALL=C tr '[:upper:]' '[:lower:]'` so `.ENV` on case-insensitive macOS/Windows filesystems is caught.
+   * For basenames matching `.env|.env.*`:
+     * `*.example)` -> allow.
+     * `*.enc)` -> inspect a bounded 64-byte prefix of the staged index blob (`git show ":$file" 2>/dev/null | head -c 64 | LC_ALL=C tr '\000' '?' | LC_ALL=C tr -d '\r' | head -n 1`)—translating NUL bytes to `?` rather than deleting them so NUL-prefixed binary payloads cannot spoof the header—and abort with exit `1` unless line 1 equals `-----BEGIN AGE ENCRYPTED FILE-----`.
+     * `*)` -> print `error: refusing to commit plaintext secret file: <file>` and exit `1`.
+   * Preserves `HOOK_START_MARKER` / `HOOK_END_MARKER` so re-running `envlock init --hook` idempotently upgrades older `v0.1.0` hook blocks via `replace_hook_marker_block` while leaving surrounding custom POSIX sh/bash hook logic intact.
 
 ---
 
