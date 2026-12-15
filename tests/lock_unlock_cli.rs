@@ -141,7 +141,7 @@ fn tc_07_01_lock_crlf_env_writes_lf_enc_and_example_offline() {
     assert!(!example.contains("sk_live_very_secret_value"));
     assert_eq!(
         example,
-        "# Database & API configuration\n\nexport DATABASE_URL=\nAPI_KEY= # production token\nEMPTY_VAR=\n"
+        "# Database & API configuration\n\nexport DATABASE_URL=\nAPI_KEY=\nEMPTY_VAR=\n"
     );
 
     let decrypted = crypto::decrypt_bytes(&enc_bytes, &age_id).expect("decrypt with age key");
@@ -988,4 +988,110 @@ fn tc_11_02_init_add_seed_trust_and_lock_prints_fingerprints_without_prompting()
                 .and(predicate::str::contains("[y/N]").not()),
         )
         .stderr(predicate::str::contains("untrusted").not());
+}
+
+#[test]
+fn tc_12_01_lock_scrubs_commented_assignments_and_inline_comments_by_default() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    let raw_env = "\
+# Service configuration\n\
+# OLD_STRIPE=sk_live_OLDSECRET\n\
+  # export DB_PW=hunter2 # legacy password\n\
+# Docs: https://example.com/?a=1\n\
+PORT=8080 # HTTP listen port\n\
+API=abc # prev: sk_live_PREV\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+
+    // 1. Default `envlock lock` scrubs commented assignments AND strips inline comments.
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+
+    let default_example =
+        fs::read_to_string(repo.path().join(".env.example")).expect("read .env.example");
+    assert_eq!(
+        default_example,
+        "\
+# Service configuration\n\
+# OLD_STRIPE=\n\
+  # export DB_PW=\n\
+# Docs: https://example.com/?a=1\n\
+PORT=\n\
+API=\n"
+    );
+    for leaked in [
+        "sk_live_OLDSECRET",
+        "hunter2",
+        "legacy password",
+        "8080",
+        "HTTP listen port",
+        "abc",
+        "sk_live_PREV",
+    ] {
+        assert!(
+            !default_example.contains(leaked),
+            "default .env.example leaked `{leaked}`"
+        );
+    }
+
+    // 2. `--keep-inline-comments` retains assignment inline comments while STILL scrubbing
+    //    commented-out assignments.
+    envlock_cmd(repo.path())
+        .args(["lock", "--keep-inline-comments"])
+        .assert()
+        .success();
+
+    let opt_in_example =
+        fs::read_to_string(repo.path().join(".env.example")).expect("read opt-in .env.example");
+    assert_eq!(
+        opt_in_example,
+        "\
+# Service configuration\n\
+# OLD_STRIPE=\n\
+  # export DB_PW=\n\
+# Docs: https://example.com/?a=1\n\
+PORT= # HTTP listen port\n\
+API= # prev: sk_live_PREV\n"
+    );
+    assert!(!opt_in_example.contains("sk_live_OLDSECRET"));
+    assert!(!opt_in_example.contains("hunter2"));
+    assert!(!opt_in_example.contains("8080"));
+    assert!(!opt_in_example.contains("abc"));
+
+    // Encrypted .env.enc still decrypts to exact original .env.
+    let enc_bytes = fs::read(repo.path().join(".env.enc")).expect("read .env.enc");
+    let decrypted = crypto::decrypt_bytes(&enc_bytes, &age_id).expect("decrypt");
+    assert_eq!(decrypted, raw_env.as_bytes());
+}
+
+#[test]
+fn tc_12_02_lock_warns_line_number_on_suspicious_comment_without_leaking_secret() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let age_pub = age::x25519::Identity::generate().to_public().to_string();
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    let raw_env = "\
+APP_ENV=dev\n\
+# token sk_live_123456789\n\
+API_KEY=prod_secret_987\n";
+    fs::write(repo.path().join(".env"), raw_env).expect("write .env");
+
+    let assert = envlock_cmd(repo.path())
+        .arg("lock")
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("warning:")
+                .and(predicate::str::contains("2"))
+                .and(predicate::str::contains("sk_live_123456789").not())
+                .and(predicate::str::contains("sk_live_").not())
+                .and(predicate::str::contains("prod_secret_987").not()),
+        );
+    let out = assert.get_output();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("sk_live_123456789"));
+    assert!(!stdout.contains("sk_live_"));
+    assert!(!stdout.contains("prod_secret_987"));
 }

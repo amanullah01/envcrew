@@ -444,7 +444,11 @@ fn tc_05_03_installed_pre_commit_hook_blocks_plaintext_env_and_allows_enc_exampl
         .expect("git reset .env.prod");
     assert!(reset_prod.status.success());
 
-    fs::write(repo.path().join(".env.enc"), "ciphertext\n").expect("write .env.enc");
+    fs::write(
+        repo.path().join(".env.enc"),
+        "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3Yx\n-----END AGE ENCRYPTED FILE-----\n",
+    )
+    .expect("write .env.enc");
     fs::write(repo.path().join(".env.example"), "SECRET=\n").expect("write .env.example");
     let add_safe = StdCommand::new("git")
         .current_dir(repo.path())
@@ -545,8 +549,15 @@ fn challenger_real_git_commit_hook_matrix_and_existing_hook_chaining() {
         "sub/.env.enc",
         "sub/.env.example",
     ];
+    let valid_armored_stub =
+        "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3Yx\n-----END AGE ENCRYPTED FILE-----\n";
     for rel in allowed_paths {
-        fs::write(repo.path().join(rel), "SAFE=1\n").expect("write allowed file");
+        let content = if rel.ends_with(".enc") {
+            valid_armored_stub
+        } else {
+            "SAFE=\n"
+        };
+        fs::write(repo.path().join(rel), content).expect("write allowed file");
     }
     let mut add_args = vec!["add"];
     add_args.extend(allowed_paths);

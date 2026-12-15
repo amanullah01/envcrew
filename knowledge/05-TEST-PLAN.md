@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.1.0`
 > **Total Tracked Test Cases:** `48` (`TC-01-01` – `TC-13-04`)
-> **Test Cases Passed:** `38 / 48` (`79.2%`)
+> **Test Cases Passed:** `44 / 48` (`91.7%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -167,9 +167,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-12-01` | Unit (`env_parser.rs`) | Commented assignment & inline comment scrubbing | Generate `.env.example` from `.env` containing `# OLD_STRIPE=sk_live_OLDSECRET`, `# export DB_PW=hunter2`, and `API=abc # prev: sk_live_PREV` | Output scrubs to `# OLD_STRIPE=`, `# export DB_PW=`, and `API=` by default; zero old secrets leaked; `--keep-inline-comments` opt-in works | `PENDING` |
-| `TC-12-02` | CLI (`lock`) | Suspicious comment token warning (`INV-SEC-08`) | Lock `.env` containing `# token sk_live_123456789` prose comment | Emits line-number warning on `stderr` without echoing `sk_live_123456789` | `PENDING` |
-| `TC-12-03` | E2E (`cli_integration.rs` & `security_audit.rs`) | Pre-commit hook bypasses (`servicé/.env`, `.ENV`, rename, fake `.enc`) | Force-stage `servicé/.env`, `.ENV`, `git mv` rename, and plaintext `.env.enc` in real `git init` repo and execute `.git/hooks/pre-commit` | Hook exits `1` blocking all four bypass vectors, and exits `0` for valid `age`-armored `.env.enc` | `PENDING` |
+| `TC-12-01` | Unit (`env_parser.rs`) | Commented assignment & inline comment scrubbing | Generate `.env.example` from `.env` containing `# OLD_STRIPE=sk_live_OLDSECRET`, `# export DB_PW=hunter2`, and `API=abc # prev: sk_live_PREV` | Output scrubs to `# OLD_STRIPE=`, `# export DB_PW=`, and `API=` by default; zero old secrets leaked; `--keep-inline-comments` opt-in works | `PASSED` |
+| `TC-12-02` | CLI (`lock`) | Suspicious comment token warning (`INV-SEC-08`) | Lock `.env` containing `# token sk_live_123456789` prose comment | Emits line-number warning on `stderr` without echoing `sk_live_123456789` | `PASSED` |
+| `TC-12-03` | E2E (`cli_integration.rs` & `security_audit.rs`) | Pre-commit hook bypasses (`servicé/.env`, `.ENV`, rename, fake `.enc`) | Force-stage `servicé/.env`, `.ENV`, `git mv` rename, and plaintext `.env.enc` in real `git init` repo and execute `.git/hooks/pre-commit` | Hook exits `1` blocking all four bypass vectors, and exits `0` for valid `age`-armored `.env.enc` | `PASSED` |
 
 ---
 
