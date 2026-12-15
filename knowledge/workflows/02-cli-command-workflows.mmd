@@ -15,7 +15,7 @@ flowchart TD
     InstallHook --> InitDone
 
     %% ADD FLOW
-    Dispatch -->|"add <target>"| TargetKind{"Classify <target>"}
+    Dispatch -->|"add <target> [--all-keys]"| TargetKind{"Classify <target>"}
     TargetKind -->|"@username"| FetchGH["GET https://github.com/<user>.keys (rustls)"]
     TargetKind -->|".pub path"| ReadPub["Read Public Key File from Disk"]
     TargetKind -->|"Raw key string"| ParseRaw["Parse Inline ssh-ed25519 / ssh-rsa / age1 Key"]
@@ -23,11 +23,15 @@ flowchart TD
     ReadPub --> ValidateAdd["Strict Allowlist Check (Reject age plugins)"]
     ParseRaw --> ValidateAdd
     FilterKeys --> ValidateAdd
-    ValidateAdd --> ShowFP["Display Key & SHA256 Fingerprint"]
-    ShowFP --> ConfirmAdd{"--yes or User Confirms [y/N]?"}
-    ConfirmAdd -->|"No"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
-    ConfirmAdd -->|"Yes"| PinKey["Pin Key in .envlock.toml & Add Alias to [env.<env>]"]
-    PinKey --> SeedAddTrust["Record Fingerprint in trusted.toml"]
+    ValidateAdd --> ShowFP["Display Key(s) & SHA256 Fingerprints"]
+    ShowFP --> SelectKeys{"1 Key or >1 Keys?"}
+    SelectKeys -->|"1 Key"| ConfirmAdd{"--yes or User Confirms [y/N]?"}
+    SelectKeys -->|">1 Keys"| MultiGate{"--yes without --all-keys?"}
+    MultiGate -->|"Yes"| AbortMulti["Exit 1: Require Interactive Selection or --yes --all-keys"]
+    MultiGate -->|"No"| ConfirmAdd{"Select [1] / 1,2 / all or Confirm --all-keys?"}
+    ConfirmAdd -->|"No / Cancel"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
+    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envlock.toml & [env.<env>]"]
+    PinKey --> SeedAddTrust["Record Fingerprint(s) in trusted.toml"]
     SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
 
     %% REMOVE FLOW
@@ -56,12 +60,12 @@ flowchart TD
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]
     RPassword --> DecryptMem
-    DecryptMem --> DiffExisting{"Does .env exist & differ?"}
+    DecryptMem -->|"Zeroizing<Vec<u8>>"| DiffExisting{"Does .env exist & differ?"}
     DiffExisting -->|"Yes & no --force"| ConfirmOverwrite["Warn & Prompt Overwrite Confirmation"]
-    DiffExisting -->|"No or --force"| Write600["Write .env & Apply 0600 Permissions on Unix"]
+    DiffExisting -->|"No or --force"| Write600["Atomic .envlock-tmp -> .env (0600 on Unix, Symlink Safe)"]
     ConfirmOverwrite -->|"Confirmed"| Write600
     ConfirmOverwrite -->|"Declined"| UnlockAbort["Exit 1: Aborted Overwrite"]
-    Write600 --> UnlockDone["Exit 0: Unlocked Safely"]
+    Write600 --> UnlockDone["Exit 0: Unlocked Safely (Zeroized on Drop)"]
 
     %% CHECK FLOW
     Dispatch -->|"check [--ci]"| ParseBoth["Extract Keys from .env.example & .env (LF/CRLF Agnostic)"]

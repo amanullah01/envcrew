@@ -10,6 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use crate::config::EnvlockConfig;
 use crate::crypto;
 use crate::git;
+use zeroize::Zeroizing;
 
 /// Execute `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
 /// current working directory.
@@ -155,13 +156,13 @@ fn run_in_with_env(
                 paths.file.display()
             ));
         }
-        let existing = fs::read(&paths.file).with_context(|| {
+        let existing = Zeroizing::new(fs::read(&paths.file).with_context(|| {
             format!(
                 "failed to read existing plaintext file `{}`",
                 paths.file.display()
             )
-        })?;
-        if existing == decrypted {
+        })?);
+        if existing.as_slice() == decrypted.as_slice() {
             // Re-apply restrictive permissions (`0o600` on Unix) even when content matches.
             crypto::write_secret_file(&paths.file, &decrypted).with_context(|| {
                 format!(

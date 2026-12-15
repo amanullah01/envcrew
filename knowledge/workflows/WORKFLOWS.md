@@ -1,7 +1,7 @@
 # `envlock` — Mermaid Visual Workflows & Diagram Index
 
 > **Document ID:** `DOC-WORKFLOWS-05`
-> **Version:** `1.0.0`
+> **Version:** `1.1.0`
 > **Related Docs:** [OVERVIEW.md](../OVERVIEW.md) | [RULES.md](../RULES.md) | [03-SYSTEM-ARCHITECTURE.md](../03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](../04-DESIGN.md)
 
 All standalone Mermaid code files (`.mmd`) live inside `knowledge/workflows/` so they can be rendered directly by Mermaid CLI / IDE plugins or viewed inline below.
@@ -11,7 +11,7 @@ All standalone Mermaid code files (`.mmd`) live inside `knowledge/workflows/` so
 | `WF-01` | [01-system-architecture.mmd](./01-system-architecture.mmd) | End-to-end Rust module dependency graph, storage touchpoints, and network isolation boundary. |
 | `WF-02` | [02-cli-command-workflows.mmd](./02-cli-command-workflows.mmd) | Execution decision trees for `init`, `add`, `remove`, `lock`, `unlock`, and `check`. |
 | `WF-03` | [03-crypto-key-lifecycle.mmd](./03-crypto-key-lifecycle.mmd) | Sequence diagram of TOFU GitHub key pinning, offline multi-recipient encryption, and 5-step private key discovery. |
-| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-09` (Waves 1–4). |
+| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-13` (Waves 1–6). |
 | `WF-05` | [05-git-branch-test-pr-ci-workflow.mmd](./05-git-branch-test-pr-ci-workflow.mmd) | Mandatory Git feature-branch, task checkpointing, feature test gate, doc-sync, CI, and PR merge workflow. |
 
 ---
@@ -39,6 +39,7 @@ flowchart TD
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
         GitGuard["src/git.rs (.gitignore Guard & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
+        Trust["src/trust.rs (Local Recipient Fingerprint Trust Store)"]
     end
 
     CmdInit --> Config
@@ -50,6 +51,10 @@ flowchart TD
     CmdAdd --> Config
 
     CmdRemove --> Config
+
+    CmdInit --> Trust
+    CmdAdd --> Trust
+    CmdLock --> Trust
 
     CmdLock --> Config
     CmdLock --> Crypto
@@ -72,11 +77,16 @@ flowchart TD
         LocalKeys["Local Private Keys (~/.ssh/id_ed25519, id_rsa, age key.txt)"]
     end
 
+    subgraph UserConfig["User Config Directory (Outside the Repository)"]
+        TrustFile["envlock/trusted.toml (0600)"]
+    end
+
     subgraph External["External Network (ONLY during envlock add @user)"]
         GHKeys["HTTPS GET github.com/<username>.keys"]
     end
 
     Config <--> TomlFile
+    Trust <--> TrustFile
     GitGuard --> GitFiles
     Crypto --> EncEnv
     Crypto <--> PlainEnv
@@ -108,7 +118,7 @@ flowchart TD
     HookFlag -->|"No"| InitDone["Exit 0: Initialized"]
     InstallHook --> InitDone
 
-    Dispatch -->|"add <target>"| TargetKind{"Classify <target>"}
+    Dispatch -->|"add <target> [--all-keys]"| TargetKind{"Classify <target>"}
     TargetKind -->|"@username"| FetchGH["GET https://github.com/<user>.keys (rustls)"]
     TargetKind -->|".pub path"| ReadPub["Read Public Key File from Disk"]
     TargetKind -->|"Raw key string"| ParseRaw["Parse Inline ssh-ed25519 / ssh-rsa / age1 Key"]
@@ -116,11 +126,15 @@ flowchart TD
     ReadPub --> ValidateAdd["Strict Allowlist Check (Reject age plugins)"]
     ParseRaw --> ValidateAdd
     FilterKeys --> ValidateAdd
-    ValidateAdd --> ShowFP["Display Key & SHA256 Fingerprint"]
-    ShowFP --> ConfirmAdd{"--yes or User Confirms [y/N]?"}
-    ConfirmAdd -->|"No"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
-    ConfirmAdd -->|"Yes"| PinKey["Pin Key in .envlock.toml & Add Alias to [env.<env>]"]
-    PinKey --> SeedAddTrust["Record Fingerprint in trusted.toml"]
+    ValidateAdd --> ShowFP["Display Key(s) & SHA256 Fingerprints"]
+    ShowFP --> SelectKeys{"1 Key or >1 Keys?"}
+    SelectKeys -->|"1 Key"| ConfirmAdd{"--yes or User Confirms [y/N]?"}
+    SelectKeys -->|">1 Keys"| MultiGate{"--yes without --all-keys?"}
+    MultiGate -->|"Yes"| AbortMulti["Exit 1: Require Interactive Selection or --yes --all-keys"]
+    MultiGate -->|"No"| ConfirmAdd{"Select [1] / 1,2 / all or Confirm --all-keys?"}
+    ConfirmAdd -->|"No / Cancel"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
+    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envlock.toml & [env.<env>]"]
+    PinKey --> SeedAddTrust["Record Fingerprint(s) in trusted.toml"]
     SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
 
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
@@ -146,12 +160,12 @@ flowchart TD
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]
     RPassword --> DecryptMem
-    DecryptMem --> DiffExisting{"Does .env exist & differ?"}
+    DecryptMem -->|"Zeroizing<Vec<u8>>"| DiffExisting{"Does .env exist & differ?"}
     DiffExisting -->|"Yes & no --force"| ConfirmOverwrite["Warn & Prompt Overwrite Confirmation"]
-    DiffExisting -->|"No or --force"| Write600["Write .env & Apply 0600 Permissions on Unix"]
+    DiffExisting -->|"No or --force"| Write600["Atomic .envlock-tmp -> .env (0600 on Unix, Symlink Safe)"]
     ConfirmOverwrite -->|"Confirmed"| Write600
     ConfirmOverwrite -->|"Declined"| UnlockAbort["Exit 1: Aborted Overwrite"]
-    Write600 --> UnlockDone["Exit 0: Unlocked Safely"]
+    Write600 --> UnlockDone["Exit 0: Unlocked Safely (Zeroized on Drop)"]
 
     Dispatch -->|"check [--ci]"| ParseBoth["Extract Keys from .env.example & .env (LF/CRLF Agnostic)"]
     ParseBoth --> CompareKeys{"Missing or Extra Keys?"}
@@ -183,9 +197,9 @@ sequenceDiagram
     GH-->>CLI: Raw SSH Public Keys
     CLI->>Crypto: Filter ssh-ed25519 / ssh-rsa (Reject plugins, skip ecdsa/sk)
     Crypto-->>CLI: Validated Key + SHA256 Fingerprint
-    CLI->>Lead: Show SHA256 Fingerprint & Prompt [y/N]
-    Lead->>CLI: Confirm 'y'
-    CLI->>Toml: Pin Exact Public Key String under [recipients] & [env.dev]
+    CLI->>Lead: Show SHA256 Fingerprint(s) & Prompt [y/N] or Select [1]/1,2/all
+    Lead->>CLI: Confirm / Select Key(s)
+    CLI->>Toml: Pin Selected Public Key(s) under [recipients] & [env.dev]
 
     Note over Lead,FS: Phase B — 100% Offline Multi-Recipient Encryption & Example Sync
     Lead->>CLI: envlock lock
@@ -199,12 +213,12 @@ sequenceDiagram
     Dev->>CLI: git pull && envlock unlock
     CLI->>FS: Locate Private Key (--identity -> ENVLOCK_IDENTITY -> ~/.ssh/id_ed25519 -> id_rsa -> config/envlock/key.txt)
     alt SSH Private Key is Passphrase-Protected
-        CLI->>Dev: Secure No-Echo Passphrase Prompt (rpassword)
+        CLI->>Dev: Secure No-Echo Passphrase Prompt (Zeroizing<String>)
         Dev-->>CLI: Passphrase
     end
     CLI->>FS: Read .env.enc
-    CLI->>Crypto: Decrypt Payload In-Memory
-    CLI->>FS: Check Overwrite Safety & Write .env (chmod 0600 on Unix)
+    CLI->>Crypto: Decrypt Payload Into Zeroizing<Vec<u8>> In-Memory
+    CLI->>FS: Check Overwrite Safety & Atomic .envlock-tmp -> .env (0600 on Unix)
 ```
 
 ---
@@ -257,6 +271,22 @@ flowchart TD
     F06 --> F09
     F07 --> F09
     F08 --> F09
+
+    subgraph Wave5["Wave 5 — Core Security Hardening"]
+        F10["FEAT-10: Config Role Paths & .gitignore Guard (TASK-10-01..03)"]
+        F11["FEAT-11: Local Recipient Trust Store & lock Audit (TASK-11-01..03)"]
+        F12["FEAT-12: .env.example Scrubbing & Hook Hardening (TASK-12-01..03)"]
+    end
+
+    subgraph Wave6["Wave 6 — Defense-in-Depth & v0.2 Release"]
+        F13["FEAT-13: Multi-Key Selection, Atomic/Zeroize I/O & Supply Chain (TASK-13-01..04)"]
+    end
+
+    F09 --> F10
+    F10 --> F11
+    F10 --> F12
+    F11 --> F13
+    F12 --> F13
 ```
 
 ---

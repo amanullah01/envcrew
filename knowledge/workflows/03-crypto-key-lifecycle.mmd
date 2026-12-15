@@ -14,9 +14,9 @@ sequenceDiagram
     GH-->>CLI: Raw SSH Public Keys
     CLI->>Crypto: Filter ssh-ed25519 / ssh-rsa (Reject plugins, skip ecdsa/sk)
     Crypto-->>CLI: Validated Key + SHA256 Fingerprint
-    CLI->>Lead: Show SHA256 Fingerprint & Prompt [y/N]
-    Lead->>CLI: Confirm 'y'
-    CLI->>Toml: Pin Exact Public Key String under [recipients] & [env.dev]
+    CLI->>Lead: Show SHA256 Fingerprint(s) & Prompt [y/N] or Select [1]/1,2/all
+    Lead->>CLI: Confirm / Select Key(s)
+    CLI->>Toml: Pin Selected Public Key(s) under [recipients] & [env.dev]
 
     Note over Lead,FS: Phase B — 100% Offline Multi-Recipient Encryption & Example Sync
     Lead->>CLI: envlock lock
@@ -30,9 +30,9 @@ sequenceDiagram
     Dev->>CLI: git pull && envlock unlock
     CLI->>FS: Locate Private Key (--identity -> ENVLOCK_IDENTITY -> ~/.ssh/id_ed25519 -> id_rsa -> config/envlock/key.txt)
     alt SSH Private Key is Passphrase-Protected
-        CLI->>Dev: Secure No-Echo Passphrase Prompt (rpassword)
+        CLI->>Dev: Secure No-Echo Passphrase Prompt (Zeroizing<String>)
         Dev-->>CLI: Passphrase
     end
     CLI->>FS: Read .env.enc
-    CLI->>Crypto: Decrypt Payload In-Memory
-    CLI->>FS: Check Overwrite Safety & Write .env (chmod 0600 on Unix)
+    CLI->>Crypto: Decrypt Payload Into Zeroizing<Vec<u8>> In-Memory
+    CLI->>FS: Check Overwrite Safety & Atomic .envlock-tmp -> .env (0600 on Unix)

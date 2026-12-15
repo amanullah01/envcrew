@@ -414,7 +414,7 @@ fn tc_09_02_access_revocation_lifecycle() {
     // (as Git history would retain it), which only holds the pre-rotation secret.
     let old_plain = crypto::decrypt_bytes(&historical_enc, &team.bob_identity)
         .expect("historical ciphertext still decrypts for Bob");
-    let old_plain = String::from_utf8(old_plain).expect("utf8");
+    let old_plain = std::str::from_utf8(old_plain.as_slice()).expect("utf8");
     assert!(old_plain.contains("sk_live_e2e_secret_value"));
     assert!(!old_plain.contains("sk_live_rotated_after_bob"));
 }

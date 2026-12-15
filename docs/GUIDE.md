@@ -93,14 +93,19 @@ envlock init --hook --key ~/.ssh/id_ed25519_work.pub --name aman-work
 
 ### B. When running `envlock add` (Adding a teammate with multiple keys)
 
-- **Via GitHub (`envlock add @sarah`):** If Sarah has two compatible keys on GitHub (e.g., her work laptop and desktop), `envlock add @sarah` fetches and shows **both** keys with their `SHA256:` fingerprints, and after you confirm `y`, pins them as `sarah` and `sarah-2` in `.envlock.toml`. Sarah can then unlock using either machine.
-- **Pinning only ONE specific key:** Ask Sarah for that machine's public key string (`cat ~/.ssh/id_ed25519_work.pub`) or `.pub` file, and pass it directly:
+- **Via GitHub (`envlock add @sarah`):** If Sarah has multiple compatible keys on GitHub (e.g., `[1]` her current laptop and `[2]` an older desktop), `envlock add @sarah` displays each numbered key with its `SHA256:` fingerprint and prompts:
+  `Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]:`
+  Pressing **Enter** selects only key `[1]` by default so forgotten keys are not silently pinned; you can also enter `1,2` (pins `sarah` and `sarah-2`) or `all`. In non-interactive automation (`--yes`), `envlock add` requires `--all-keys` when multiple keys are present (otherwise it refuses with a clear error).
+- **Pinning only ONE specific key explicitly:** Ask Sarah for that machine's public key string (`cat ~/.ssh/id_ed25519_work.pub`) or `.pub` file, and pass it directly:
   ```bash
   # Pass a .pub file path:
   envlock add ./sarah_work.pub --name sarah-work
 
   # Or pass the raw public key string directly:
   envlock add "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI..." --name sarah-work
+
+  # Or pin every compatible key from @sarah non-interactively:
+  envlock add @sarah --yes --all-keys
   ```
 
 ### C. When running `envlock unlock` (Decrypting with a non-default key)
@@ -247,8 +252,8 @@ git pull
   ```
 
 What happens:
-1. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input).
-2. Decrypts `.env.enc` in memory and writes `.env` with `0600` (`rw-------`) permissions on Linux/macOS.
+1. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input and wipes the passphrase from memory on drop).
+2. Decrypts `.env.enc` into a `zeroize::Zeroizing` memory buffer and writes `.env` atomically via `.env.envlock-tmp` (`create_new`, `sync_all`, `rename`, refusing symlinks) with `0600` (`rw-------`) permissions on Linux/macOS.
 3. You are ready to run your app!
 
 ### Step 3 — (Optional) Install the pre-commit hook on your machine
@@ -400,4 +405,5 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `envlock init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
 | `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, or a staged `.env*.enc` file lacks an `age` armor header (`-----BEGIN AGE ENCRYPTED FILE-----`). | Unstage it with `git reset HEAD -- <file>`, run `envlock lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. Run `envlock init --hook` to upgrade older hooks. |
 | `envlock check` exits `1` with drift | You added/removed a key in `.env` without updating `.env.example` (or vice versa). | Run `envlock lock` to sync `.env.example` from `.env`, or add the missing key to your local `.env`. |
+| `target returned N compatible public keys; ...` | You passed `--yes` to `envlock add` on a `@user` or `.pub` target with multiple keys. | Re-run interactively (`envlock add @user`) to pick specific indices (`1`, `1,2`, `all`), or pass `envlock add @user --yes --all-keys` to pin every compatible key intentionally. |
 | `aborted — untrusted recipient(s) in .envlock.toml were not approved` | `.envlock.toml` contains a newly added recipient or changed key whose `SHA256:...` fingerprint is not yet recorded in your local `<CONFIG_DIR>/envlock/trusted.toml` (e.g., pulled from a teammate's PR or run in a non-TTY shell). | 1) Inspect `git log -p .envlock.toml` and verify the printed `SHA256:...` fingerprint matches your teammate's expected key.<br>2) Run `envlock lock` interactively and type `y` once to approve and save to `trusted.toml` (or pass `envlock lock --yes` in trusted non-interactive scripts). |

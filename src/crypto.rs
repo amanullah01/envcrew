@@ -28,6 +28,7 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 /// Environment variable checked in step 2 of private identity discovery.
 pub const ENVLOCK_IDENTITY_VAR: &str = "ENVLOCK_IDENTITY";
@@ -262,7 +263,7 @@ pub fn encrypt_armored_for_recipients(
 
 /// Inline secret key string with redacted `Debug` output (`INV-SEC-08`).
 #[derive(Clone, PartialEq, Eq)]
-pub struct InlineSecretKey(String);
+pub struct InlineSecretKey(Zeroizing<String>);
 
 impl InlineSecretKey {
     fn as_str(&self) -> &str {
@@ -292,13 +293,13 @@ pub enum IdentitySource {
 /// 4. `<HOME>/.ssh/id_rsa`
 /// 5. `<CONFIG_DIR>/envlock/key.txt`
 pub fn resolve_identity_source(cli_identity: Option<&Path>) -> Result<IdentitySource, CryptoError> {
-    let env_val = std::env::var(ENVLOCK_IDENTITY_VAR).ok();
+    let env_val = std::env::var(ENVLOCK_IDENTITY_VAR).ok().map(Zeroizing::new);
     let home_dir = dirs::home_dir();
     let config_dir = dirs::config_dir();
 
     resolve_identity_source_with(
         cli_identity,
-        env_val.as_deref(),
+        env_val.as_deref().map(|s| s.as_str()),
         home_dir.as_deref(),
         config_dir.as_deref(),
     )
@@ -323,7 +324,7 @@ pub fn resolve_identity_source_with(
         if !trimmed.is_empty() {
             if trimmed.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-1") {
                 return Ok(IdentitySource::InlineAgeKey(InlineSecretKey(
-                    trimmed.to_string(),
+                    Zeroizing::new(trimmed.to_string()),
                 )));
             }
             return verify_explicit_identity_file(Path::new(trimmed));
@@ -375,14 +376,14 @@ fn verify_explicit_identity_file(path: &Path) -> Result<IdentitySource, CryptoEr
 /// Interactive `age::Callbacks` adapter backed by a passphrase provider closure.
 struct PassphraseCallbacks<F>
 where
-    F: Fn(&str) -> Result<String, std::io::Error> + Send + Sync,
+    F: Fn(&str) -> Result<Zeroizing<String>, std::io::Error> + Send + Sync,
 {
     prompt: Arc<F>,
 }
 
 impl<F> Clone for PassphraseCallbacks<F>
 where
-    F: Fn(&str) -> Result<String, std::io::Error> + Send + Sync,
+    F: Fn(&str) -> Result<Zeroizing<String>, std::io::Error> + Send + Sync,
 {
     fn clone(&self) -> Self {
         Self {
@@ -393,7 +394,7 @@ where
 
 impl<F> age::Callbacks for PassphraseCallbacks<F>
 where
-    F: Fn(&str) -> Result<String, std::io::Error> + Send + Sync + 'static,
+    F: Fn(&str) -> Result<Zeroizing<String>, std::io::Error> + Send + Sync + 'static,
 {
     fn display_message(&self, _message: &str) {}
 
@@ -406,13 +407,15 @@ where
     }
 
     fn request_passphrase(&self, description: &str) -> Option<SecretString> {
-        (self.prompt)(description).ok().map(SecretString::from)
+        (self.prompt)(description)
+            .ok()
+            .map(|mut s| SecretString::from(std::mem::take(&mut *s)))
     }
 }
 
 /// Prompt the terminal for a key passphrase without echoing characters.
-pub fn prompt_passphrase_tty(prompt: &str) -> Result<String, std::io::Error> {
-    rpassword::prompt_password(format!("{prompt}: "))
+pub fn prompt_passphrase_tty(prompt: &str) -> Result<Zeroizing<String>, std::io::Error> {
+    rpassword::prompt_password(format!("{prompt}: ")).map(Zeroizing::new)
 }
 
 /// Load one or more `age::Identity` instances from an [`IdentitySource`] using
@@ -430,7 +433,7 @@ pub fn load_identities_with_passphrase<F>(
     passphrase_provider: F,
 ) -> Result<Vec<Box<dyn age::Identity>>, CryptoError>
 where
-    F: Fn(&str) -> Result<String, std::io::Error> + Send + Sync + 'static,
+    F: Fn(&str) -> Result<Zeroizing<String>, std::io::Error> + Send + Sync + 'static,
 {
     match source {
         IdentitySource::InlineAgeKey(secret) => {
@@ -443,7 +446,7 @@ where
             Ok(vec![Box::new(identity)])
         }
         IdentitySource::File(path) => {
-            let bytes = fs::read(path)?;
+            let bytes = Zeroizing::new(fs::read(path)?);
             load_identities_from_bytes(&bytes, Some(path), passphrase_provider)
         }
     }
@@ -456,7 +459,7 @@ fn load_identities_from_bytes<F>(
     passphrase_provider: F,
 ) -> Result<Vec<Box<dyn age::Identity>>, CryptoError>
 where
-    F: Fn(&str) -> Result<String, std::io::Error> + Send + Sync + 'static,
+    F: Fn(&str) -> Result<Zeroizing<String>, std::io::Error> + Send + Sync + 'static,
 {
     let text = std::str::from_utf8(bytes).map_err(|_| {
         CryptoError::InvalidIdentity("identity file is not valid UTF-8".to_string())
@@ -510,7 +513,7 @@ where
 pub fn decrypt_bytes(
     ciphertext: &[u8],
     identity: &dyn age::Identity,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     decrypt_bytes_with_identities(ciphertext, std::iter::once(identity))
 }
 
@@ -519,7 +522,7 @@ pub fn decrypt_bytes(
 pub fn decrypt_bytes_with_identities<'a>(
     ciphertext: &[u8],
     identities: impl Iterator<Item = &'a dyn age::Identity>,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let reader = ArmoredReader::new(Cursor::new(ciphertext));
     let decryptor = age::Decryptor::new(reader).map_err(|err| match err {
         age::DecryptError::NoMatchingKeys | age::DecryptError::KeyDecryptionFailed => {
@@ -535,7 +538,7 @@ pub fn decrypt_bytes_with_identities<'a>(
         other => CryptoError::Decrypt(other.to_string()),
     })?;
 
-    let mut plaintext = Vec::new();
+    let mut plaintext = Zeroizing::new(Vec::new());
     plain_reader
         .read_to_end(&mut plaintext)
         .map_err(|err| CryptoError::Decrypt(err.to_string()))?;
@@ -574,13 +577,16 @@ pub fn ensure_path_within_repo(repo_root: &Path, path: &Path) -> Result<(), Cryp
     Ok(())
 }
 
-/// Write decrypted secret bytes to `path` with restrictive permissions
-/// (`INV-SEC-05`).
+/// Atomically write decrypted secret bytes to `path` with restrictive
+/// permissions (`INV-SEC-05`).
 ///
-/// - Refuses to write through a symlink (`SymlinkNotAllowed`).
-/// - On Unix (`#[cfg(unix)]`), creates the file with `0o600` (`rw-------`) and
-///   tightens any pre-existing file (e.g. `0o644` -> `0o600`) on the open file
-///   descriptor **before** writing secret bytes.
+/// - Refuses to write through a symlink at the destination or sibling temp path
+///   (`<filename>.envlock-tmp`) (`SymlinkNotAllowed`).
+/// - Creates `<filename>.envlock-tmp` exclusively (`create_new(true)`), sets
+///   `0o600` (`rw-------`) at open time and via `set_permissions` on Unix
+///   (`#[cfg(unix)]`) before writing secret bytes, flushes via `sync_all`, and
+///   atomically replaces `path` via `fs::rename`.
+/// - Cleans up `<filename>.envlock-tmp` on any write, chmod, sync, or rename error.
 /// - On non-Unix platforms (Windows), writes without Unix-only imports.
 pub fn write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError> {
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -589,31 +595,57 @@ pub fn write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError
         }
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let file_name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid secret file path `{}`", path.display()),
+        )
+    })?;
+    let tmp_path = path.with_file_name(format!("{file_name}.envlock-tmp"));
 
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        // Tighten pre-existing files (e.g., 0o644 -> 0o600) before writing secrets.
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(contents)?;
-        file.sync_all()?;
+    if let Ok(meta) = fs::symlink_metadata(&tmp_path) {
+        if meta.file_type().is_symlink() {
+            return Err(CryptoError::SymlinkNotAllowed(tmp_path));
+        }
+        fs::remove_file(&tmp_path)?;
     }
 
-    #[cfg(not(unix))]
+    let mut open_options = fs::OpenOptions::new();
+    open_options.write(true).create_new(true);
+    #[cfg(unix)]
     {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        open_options.mode(0o600);
+    }
+
+    let mut file = open_options.open(&tmp_path)?;
+
+    let write_result: Result<(), std::io::Error> = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(contents)?;
         file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CryptoError::SymlinkNotAllowed(path.to_path_buf()));
+        }
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
 
     Ok(())
@@ -728,8 +760,8 @@ mod tests {
 
         let dec_alice = decrypt_bytes(ciphertext.as_bytes(), &alice).expect("alice decrypts");
         let dec_bob = decrypt_bytes(ciphertext.as_bytes(), &bob).expect("bob decrypts");
-        assert_eq!(dec_alice, plaintext);
-        assert_eq!(dec_bob, plaintext);
+        assert_eq!(dec_alice.as_slice(), plaintext);
+        assert_eq!(dec_bob.as_slice(), plaintext);
     }
 
     #[test]
@@ -772,12 +804,13 @@ mod tests {
         assert!(debug_repr.contains("<redacted>"));
         assert!(!debug_repr.contains(&exposed));
 
-        let loaded = load_identities_with_passphrase(&source, |_| Ok(String::new()))
-            .expect("load inline identity");
+        let loaded =
+            load_identities_with_passphrase(&source, |_| Ok(Zeroizing::new(String::new())))
+                .expect("load inline identity");
         let ct = encrypt_armored(b"TOKEN=abc\n", &[pub_key]).expect("encrypt");
         let pt = decrypt_bytes_with_identities(ct.as_bytes(), loaded.iter().map(|i| i.as_ref()))
             .expect("decrypt");
-        assert_eq!(pt, b"TOKEN=abc\n");
+        assert_eq!(pt.as_slice(), b"TOKEN=abc\n");
     }
 
     #[test]
@@ -787,7 +820,7 @@ mod tests {
         fs::write(&key_path, "AGE-PLUGIN-YUBIKEY-1FAKEIDENTITYDATA\n").expect("write");
 
         let source = IdentitySource::File(key_path);
-        let err = load_identities_with_passphrase(&source, |_| Ok(String::new()))
+        let err = load_identities_with_passphrase(&source, |_| Ok(Zeroizing::new(String::new())))
             .err()
             .expect("plugin identity must be rejected");
         assert!(matches!(err, CryptoError::UnsupportedKeyType(_)));
@@ -973,5 +1006,67 @@ mod tests {
         // Normal in-repo file succeeds
         let normal_file = dir.path().join(".env.dev");
         ensure_path_within_repo(dir.path(), &normal_file).expect("in-repo path is allowed");
+    }
+
+    // -----------------------------------------------------------------------
+    // TC-13-02: Atomic .envlock-tmp secret writer & symlink refusal
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn tc_13_02_write_secret_file_atomic_replaces_stale_tmp_and_leaves_no_tmp() {
+        let dir = TempDir::new().expect("tempdir");
+        let env_path = dir.path().join(".env");
+        let tmp_path = dir.path().join(".env.envlock-tmp");
+
+        // Pre-existing regular stale temp file should be cleaned up and replaced.
+        fs::write(&tmp_path, b"STALE=old_tmp\n").expect("write stale tmp");
+        write_secret_file(&env_path, b"SECRET=fresh_one\n").expect("atomic write");
+        assert_eq!(fs::read(&env_path).expect("read"), b"SECRET=fresh_one\n");
+        assert!(
+            !tmp_path.exists(),
+            "no leftover .envlock-tmp file may remain after write"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let mode = fs::metadata(&env_path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+
+            // Loosen destination permissions to 0o644 and verify atomic replacement restores 0o600.
+            fs::set_permissions(&env_path, fs::Permissions::from_mode(0o644)).expect("chmod 644");
+            write_secret_file(&env_path, b"SECRET=fresh_two\n").expect("atomic overwrite");
+            assert_eq!(fs::read(&env_path).expect("read"), b"SECRET=fresh_two\n");
+            assert_eq!(
+                fs::metadata(&env_path).expect("meta").permissions().mode() & 0o777,
+                0o600
+            );
+            assert!(
+                !tmp_path.exists(),
+                "no leftover .envlock-tmp file may remain after overwrite"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tc_13_02_write_secret_file_refuses_symlinked_envlock_tmp() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new().expect("tempdir");
+        let outside = TempDir::new().expect("outside tempdir");
+        let victim = outside.path().join("victim.txt");
+        fs::write(&victim, b"untouched").expect("write victim");
+
+        let env_path = dir.path().join(".env");
+        let tmp_path = dir.path().join(".env.envlock-tmp");
+        symlink(&victim, &tmp_path).expect("symlink tmp");
+
+        let err = write_secret_file(&env_path, b"SECRET=leak\n")
+            .expect_err("symlinked .envlock-tmp must be refused");
+        assert!(matches!(err, CryptoError::SymlinkNotAllowed(ref p) if p == &tmp_path));
+        assert_eq!(fs::read(&victim).expect("read victim"), b"untouched");
+        assert!(!env_path.exists());
     }
 }

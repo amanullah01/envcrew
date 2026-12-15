@@ -283,7 +283,7 @@ fn tc_06_02_add_pub_files_inline_keys_multi_key_and_tofu_confirmation() {
     )
     .expect("write multi pub");
     envlock_in(repo.path())
-        .args(["add", "team.pub", "--yes"])
+        .args(["add", "team.pub", "--yes", "--all-keys"])
         .assert()
         .success()
         .stderr(predicate::str::contains("ecdsa-sha2-nistp256"))
@@ -719,4 +719,144 @@ fn boundary_symlinked_config_and_broken_pub_fail_without_corruption() {
         fs::read_to_string(EnvlockConfig::path_in(clean_repo.path())).expect("read clean config"),
         before_clean
     );
+}
+
+#[test]
+fn tc_13_01_multi_key_selection_and_all_keys_guard() {
+    let repo = TempDir::new().expect("repo");
+    let keys = TempDir::new().expect("keys");
+    let before_cfg = init_empty_config(repo.path());
+    let trust_file = repo.path().join(".test-config").join("trusted.toml");
+
+    let k1 = generate_ephemeral_ssh_pub(keys.path(), "k1", "ed25519", None);
+    let k2 = generate_ephemeral_ssh_pub(keys.path(), "k2", "ed25519", None);
+    let k3 = generate_ephemeral_ssh_pub(keys.path(), "k3", "rsa", Some("2048"));
+
+    // 1. Single-key source keeps `[y/N]: ` confirmation unchanged.
+    let single_pub = repo.path().join("solo.pub");
+    fs::write(&single_pub, format!("{k1}\n")).expect("write solo.pub");
+    envlock_in(repo.path())
+        .args(["add", "solo.pub"])
+        .write_stdin("y\n")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Add recipient(s) to environment 'dev'? [y/N]:")
+                .and(predicate::str::contains("Select key(s)").not()),
+        );
+    let cfg_after_single = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert_eq!(cfg_after_single.recipients.get("solo"), Some(&k1));
+
+    // Reset to clean config for multi-key scenarios.
+    fs::write(EnvlockConfig::path_in(repo.path()), &before_cfg).expect("reset config");
+    if trust_file.exists() {
+        fs::remove_file(&trust_file).expect("remove trust file");
+    }
+
+    let multi_pub = repo.path().join("org.pub");
+    fs::write(
+        &multi_pub,
+        format!("# multi-key bundle\n{k1}\n{SAMPLE_ECDSA}\n{k2}\n{k3}\n"),
+    )
+    .expect("write org.pub");
+
+    // 2. `--yes` without `--all-keys` exits 1 with actionable error and does not modify config/trust.
+    envlock_in(repo.path())
+        .args(["add", "org.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("3 compatible public keys")
+                .and(predicate::str::contains("--all-keys")),
+        );
+    assert_eq!(
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read"),
+        before_cfg
+    );
+    assert!(!trust_file.exists());
+
+    // 3. Invalid / out-of-range selections and cancel/EOF leave config & trust untouched.
+    for bad_input in ["n\n", "", "0\n", "99\n", "abc\n", "1,,2\n"] {
+        envlock_in(repo.path())
+            .args(["add", "org.pub"])
+            .write_stdin(bad_input)
+            .assert()
+            .code(1);
+        assert_eq!(
+            fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read"),
+            before_cfg,
+            "input {bad_input:?} must not modify .envlock.toml"
+        );
+        assert!(
+            !trust_file.exists(),
+            "input {bad_input:?} must not write trusted.toml"
+        );
+    }
+
+    // 4. `!yes && --all-keys` prompts `Add all 3 recipient(s) to environment 'dev'? [y/N]: `.
+    envlock_in(repo.path())
+        .args(["add", "org.pub", "--all-keys"])
+        .write_stdin("n\n")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains(
+            "Add all 3 recipient(s) to environment 'dev'? [y/N]:",
+        ))
+        .stderr(predicate::str::contains("cancelled"));
+    assert_eq!(
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read"),
+        before_cfg
+    );
+
+    // 5. Empty Enter (`"\n"`) selects key `[1]` only (alias `org`, no `org-2`).
+    envlock_in(repo.path())
+        .args(["add", "org.pub"])
+        .write_stdin("\n")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains(
+                "Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]:",
+            )
+            .and(predicate::str::contains("Pinned recipient `org`")),
+        );
+    let cfg_default = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert_eq!(cfg_default.recipients.get("org"), Some(&k1));
+    assert!(!cfg_default.recipients.contains_key("org-2"));
+    assert!(!cfg_default.recipients.contains_key("org-3"));
+
+    // 6. `"1,2"` pins keys 1 and 2 (`pair`, `pair-2`) without key 3.
+    fs::write(EnvlockConfig::path_in(repo.path()), &before_cfg).expect("reset config");
+    envlock_in(repo.path())
+        .args(["add", "org.pub", "--name", "pair"])
+        .write_stdin("1,2\n")
+        .assert()
+        .success();
+    let cfg_pair = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert_eq!(cfg_pair.recipients.get("pair"), Some(&k1));
+    assert_eq!(cfg_pair.recipients.get("pair-2"), Some(&k2));
+    assert!(!cfg_pair.recipients.contains_key("pair-3"));
+
+    // 7. Interactive `"all"` pins all 3 compatible keys.
+    fs::write(EnvlockConfig::path_in(repo.path()), &before_cfg).expect("reset config");
+    envlock_in(repo.path())
+        .args(["add", "org.pub", "--name", "allint"])
+        .write_stdin("all\n")
+        .assert()
+        .success();
+    let cfg_all_int = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert_eq!(cfg_all_int.recipients.get("allint"), Some(&k1));
+    assert_eq!(cfg_all_int.recipients.get("allint-2"), Some(&k2));
+    assert_eq!(cfg_all_int.recipients.get("allint-3"), Some(&k3));
+
+    // 8. `--yes --all-keys` pins all 3 compatible keys without prompting.
+    fs::write(EnvlockConfig::path_in(repo.path()), &before_cfg).expect("reset config");
+    envlock_in(repo.path())
+        .args(["add", "org.pub", "--name", "allyes", "--yes", "--all-keys"])
+        .assert()
+        .success();
+    let cfg_all_yes = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    assert_eq!(cfg_all_yes.recipients.get("allyes"), Some(&k1));
+    assert_eq!(cfg_all_yes.recipients.get("allyes-2"), Some(&k2));
+    assert_eq!(cfg_all_yes.recipients.get("allyes-3"), Some(&k3));
 }

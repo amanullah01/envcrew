@@ -30,7 +30,8 @@ pub fn run(cli: Cli) -> Result<()> {
             env,
             name,
             yes,
-        } => commands::add::run(target, env, name, yes),
+            all_keys,
+        } => commands::add::run_with_options(target, env, name, yes, all_keys),
         Commands::Remove { alias, env, all } => commands::remove::run(alias, env, all),
         Commands::Lock {
             env,

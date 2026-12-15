@@ -22,11 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Check for tracked plaintext .env files (INV-SEC-06)
         run: |
-          leaked=$(git ls-files | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.(enc|example)$' || true)
+          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|example)$' || true)
           if [ -n "$leaked" ]; then
             echo "::error::Plaintext .env file(s) tracked in Git:"
             echo "$leaked"
@@ -104,15 +104,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Enforce cargo fmt
         run: cargo fmt --all -- --check
@@ -126,6 +127,12 @@ jobs:
             echo "::error::Violation of INV-SEC-04: std::process::Command is prohibited in src/"
             exit 1
           fi
+
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit
+
+      - name: Run cargo audit
+        run: cargo audit
 
   cross-platform-tests:
     name: Test & Build (${{ matrix.os }})
@@ -141,13 +148,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Cache Cargo registry & build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run unit & integration test suite
         run: cargo test --all-targets --all-features

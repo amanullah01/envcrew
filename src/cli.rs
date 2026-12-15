@@ -59,6 +59,9 @@ pub enum Commands {
         /// Skip interactive fingerprint confirmation
         #[arg(short, long)]
         yes: bool,
+        /// Pin all compatible keys when a target returns multiple keys
+        #[arg(long)]
+        all_keys: bool,
     },
     /// Remove a recipient's access from an environment (or all environments)
     Remove {
@@ -179,20 +182,36 @@ mod tests {
                 env,
                 name,
                 yes,
+                all_keys,
             } => {
                 assert_eq!(target, "@alice");
                 assert_eq!(env, "dev");
-                assert!(name.is_none() && !yes);
+                assert!(name.is_none() && !yes && !all_keys);
             }
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock", "add", "age1abc", "--env", "prod", "--name", "prod-ci", "-y",
+            "envlock",
+            "add",
+            "age1abc",
+            "--env",
+            "prod",
+            "--name",
+            "prod-ci",
+            "-y",
+            "--all-keys",
         ]) {
-            Commands::Add { env, name, yes, .. } => {
+            Commands::Add {
+                env,
+                name,
+                yes,
+                all_keys,
+                ..
+            } => {
                 assert_eq!(env, "prod");
                 assert_eq!(name.as_deref(), Some("prod-ci"));
                 assert!(yes);
+                assert!(all_keys);
             }
             other => panic!("unexpected {other:?}"),
         }
