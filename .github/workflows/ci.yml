@@ -64,10 +64,15 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_ACTOR: ${{ github.actor }}
         run: |
           if ! printf '%s\n' "$PR_TITLE" | grep -Eq '^(feat|fix|docs|chore|refactor|test)(\([A-Za-z0-9_./-]+\))?!?: .+'; then
             echo "::error::Invalid PR Title '$PR_TITLE'. Must follow Conventional Commits (e.g., 'feat(FEAT-01): ...')."
             exit 1
+          fi
+          if [ "$PR_ACTOR" = "dependabot[bot]" ]; then
+            echo "Dependabot PR detected — skipping human PR template body validation."
+            exit 0
           fi
           required_sections=(
             "What Was Done, Changed & Updated"
