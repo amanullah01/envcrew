@@ -709,8 +709,9 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     let root = manifest_dir();
 
     // 1. `.github/workflows/release.yml`
-    let release_yml =
-        fs::read_to_string(root.join(".github/workflows/release.yml")).expect("read release.yml");
+    let release_yml = fs::read_to_string(root.join(".github/workflows/release.yml"))
+        .expect("read release.yml")
+        .replace("\r\n", "\n");
     let release_top_perms = release_yml
         .split("\njobs:")
         .next()
@@ -741,7 +742,9 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     assert_all_uses_sha_pinned("release.yml", &release_yml);
 
     // 2. `.github/workflows/ci.yml`
-    let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
+    let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replace("\r\n", "\n");
     let ci_top_perms = ci_yml
         .split("\njobs:")
         .next()
@@ -761,8 +764,9 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     assert_all_uses_sha_pinned("ci.yml", &ci_yml);
 
     // 3. `.github/dependabot.yml`
-    let dependabot =
-        fs::read_to_string(root.join(".github/dependabot.yml")).expect("read dependabot.yml");
+    let dependabot = fs::read_to_string(root.join(".github/dependabot.yml"))
+        .expect("read dependabot.yml")
+        .replace("\r\n", "\n");
     assert!(dependabot.contains("github-actions"));
     assert!(dependabot.contains("cargo"));
 }
