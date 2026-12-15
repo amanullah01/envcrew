@@ -29,5 +29,5 @@ Verify `TC-12-01..03` and all prior regression tests, document CI server-side se
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added/updated `TC-12-01`..`TC-12-03` across `tests/lock_unlock_cli.rs`, `tests/cli_integration.rs`, `tests/init_cli.rs`, and `tests/security_audit.rs`; synced `README.md`, `docs/GUIDE.md`, `02-PRD.md`, `03-SYSTEM-ARCHITECTURE.md`, `04-DESIGN.md`, `05-TEST-PLAN.md`, `workflows/02-cli-command-workflows.mmd`, `workflows/WORKFLOWS.md`, `FEAT-12`, `TASK-12-01..03`, and `OVERVIEW.md`.
-* **Next Exact Resume Step:** Push `feat/FEAT-12-comment-scrubbing-hook-hardening`, open PR targeting `main`, and start `FEAT-13` (`TASK-13-01`) on `feat/FEAT-13-key-selection-atomic-io-supply-chain`.
+* **Next Exact Resume Step:** Merged to `main` via PR #19; proceed to `FEAT-13` (merged via PR #20).
 * **Last Updated:** `2026-12-15`

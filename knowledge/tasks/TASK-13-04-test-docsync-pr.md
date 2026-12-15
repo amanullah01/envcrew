@@ -30,5 +30,5 @@ Complete the `tests/security_audit.rs` regression suite covering all 8 security 
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added/updated `TC-13-01..03` across `tests/recipients_cli.rs`, `tests/crypto_ssh.rs`, `tests/lock_unlock_cli.rs`, `tests/cli_integration.rs`, and `tests/security_audit.rs` (`195/195` tests passing); synchronized `CHANGELOG.md`, `README.md`, `docs/GUIDE.md`, `01-BRD.md`..`05-TEST-PLAN.md`, `workflows/*.mmd`, `workflows/WORKFLOWS.md`, `FEAT-12`, `FEAT-13`, `TASK-13-01..04`, and `OVERVIEW.md` (`48 / 48` `PASSED`).
-* **Next Exact Resume Step:** Push `feat/FEAT-13-key-selection-atomic-io-supply-chain` and open stacked PR targeting `main` (referencing PR #19 `feat/FEAT-12-comment-scrubbing-hook-hardening`).
+* **Next Exact Resume Step:** Merged to `main` via PR #20; all Wave 5–6 security hardening tasks complete and ready for `v0.2.0` tag release.
 * **Last Updated:** `2026-12-15`

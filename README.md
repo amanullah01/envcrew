@@ -401,8 +401,8 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **1–4** | `FEAT-01`..`FEAT-09` | Core `v0.1.0` CLI (`init`, `add`, `remove`, `lock`, `unlock`, `check`), `age` SSH/x25519 crypto & multi-OS CI | `COMPLETED` | [#1](https://github.com/amanullah01/envlock/pull/1)–[#11](https://github.com/amanullah01/envlock/pull/11) |
 | **5** | `FEAT-10` | Config `.env*` role filename enforcement & runtime `.gitignore` coverage guard | `COMPLETED` | [#17](https://github.com/amanullah01/envlock/pull/17) |
 | **5** | `FEAT-11` | Out-of-repo local recipient trust store (`trusted.toml`), `lock` `SHA256:...` audit & `[y/N]` gate | `COMPLETED` | [#18](https://github.com/amanullah01/envlock/pull/18) |
-| **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) *(Open)* |
-| **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `COMPLETED` | `Pending` |
+| **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) |
+| **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
 
 Before opening any Pull Request, ensure all checks pass cleanly:
 

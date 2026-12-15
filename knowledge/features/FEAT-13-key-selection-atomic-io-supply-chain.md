@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-13-key-selection-atomic-io-supply-chain` |
-| **PR Status** | `Pending` |
+| **PR Status** | `MERGED` [#20](https://github.com/amanullah01/envlock/pull/20) |
 | **Required Test Cases** | `TC-13-01` .. `TC-13-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-11](./FEAT-11-local-recipient-trust-store.md), [FEAT-12](./FEAT-12-comment-scrubbing-hook-hardening.md) |
 | **Blocks (Features)** | `None` (`v0.2.0` Security Hardening Release Gate) |
@@ -47,5 +47,5 @@ Remediate **Findings 6, 7, and 8 (Low / Defense-in-Depth)** and finalize the `v0
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** All tasks (`TASK-13-01..04`), `TC-13-01..04` tests, living docs, `CHANGELOG.md`, and `fmt`/`clippy`/`test` checks completed on `feat/FEAT-13-key-selection-atomic-io-supply-chain`; PR pending creation.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** All tasks (`TASK-13-01..04`), `TC-13-01..04` tests, living docs, `CHANGELOG.md`, and `fmt`/`clippy`/`test` checks completed; merged to `main` via PR #20.
+* **PR Link:** [#20](https://github.com/amanullah01/envlock/pull/20)
