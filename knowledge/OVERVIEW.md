@@ -1,7 +1,7 @@
 # `envlock` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.2 Security Hardening (Wave 5–6)`
+> **Project Version:** `v0.2.1 – v0.3.0 Security Hardening v2 & Local Keys (Wave 7–8 Planned)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.2.0 Released — Wave 5–6 Security Hardening (FEAT-10..13) & dependency updates shipped on main` |
-| **Features Completed** | `13 / 13` (`100%`) — *`FEAT-01`..`FEAT-13` completed* |
-| **Tasks Completed** | `45 / 45` (`100%`) |
-| **Test Cases Passed** | `48 / 48` (`100%`) — `TC-01-01`..`TC-13-04` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` — All tracked Wave 1–6 features (`FEAT-01`..`FEAT-13`) released in `v0.2.0` |
-| **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | `None` (`TASK-13-04` `COMPLETED`) |
-| **Required Feature Branch** | `main` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) and `v0.2.0` (`FEAT-10`..`13` security hardening + dependency updates) released on `main`. |
+| **Current Phase** | `Wave 7–8 Planned from Security Review v2 — Ready to start FEAT-14 (v0.2.1 Security Hardening)` |
+| **Features Completed** | `13 / 17` (`76.5%`) — *`FEAT-01`..`FEAT-13` completed (`v0.2.0`); `FEAT-14`..`FEAT-17` planned* |
+| **Tasks Completed** | `45 / 59` (`76.3%`) — *`TASK-01-01`..`TASK-13-04` completed; `TASK-14-01`..`TASK-17-04` planned* |
+| **Test Cases Passed** | `48 / 62` (`77.4%`) — `TC-01-01`..`TC-13-04` `PASSED`, `TC-14-01`..`TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) — Strict Web-Root/Suffix Path Validation & Hierarchical `.gitignore` Engine |
+| **Recommended Model Tier (Next Feature)** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet)* |
+| **Current / Next Task to Resume** | [TASK-14-01](./tasks/TASK-14-01-strict-role-suffixes-webroot-guard.md) (`NOT_STARTED`) |
+| **Required Feature Branch** | `feat/FEAT-14-strict-path-roles-gitignore-engine` *(branch from `main`)* |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) and `v0.2.0` (`FEAT-10`..`13`) released on `main`; Wave 7 (`FEAT-14`..`15` -> `v0.2.1`) and Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
 | **Last Updated** | `2026-12-15` |
 
 ---
@@ -34,18 +34,18 @@
 | **Product Spec (PRD)** | [02-PRD.md](./02-PRD.md) | Personas, user stories (`US-01..07`), CLI UX conventions, and command-by-command acceptance criteria. |
 | **System Architecture** | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | Pure-Rust crate stack, module dependency DAG, threat model, security invariants (`INV-SEC-01..08`), and OS compatibility matrix. |
 | **Engineering Design** | [04-DESIGN.md](./04-DESIGN.md) | Low-level Rust structs/enums, `.envlock.toml` schema, lossless `.env` parser AST, `age` crypto & identity chain, and diff algorithm. |
-| **Master Test Plan** | [05-TEST-PLAN.md](./05-TEST-PLAN.md) | All 35 traceable test cases (`TC-01-01`..`TC-09-05`), security invariant coverage matrix, and autonomous self-healing auto-fix rules. |
+| **Master Test Plan** | [05-TEST-PLAN.md](./05-TEST-PLAN.md) | All 62 traceable test cases (`TC-01-01`..`TC-17-04`), security invariant coverage matrix, and autonomous self-healing auto-fix rules. |
 | **Visual Workflows** | [workflows/WORKFLOWS.md](./workflows/WORKFLOWS.md) | Rendered index of all 5 standalone Mermaid workflow code files (`.mmd`). |
 | **Mermaid Code (`WF-01`)** | [workflows/01-system-architecture.mmd](./workflows/01-system-architecture.mmd) | Component, module, filesystem, and network boundary diagram. |
 | **Mermaid Code (`WF-02`)** | [workflows/02-cli-command-workflows.mmd](./workflows/02-cli-command-workflows.mmd) | Execution flowcharts for `init`, `add`, `remove`, `lock`, `unlock`, and `check`. |
 | **Mermaid Code (`WF-03`)** | [workflows/03-crypto-key-lifecycle.mmd](./workflows/03-crypto-key-lifecycle.mmd) | Sequence diagram for TOFU GitHub key pinning, offline encryption, and 5-step key discovery. |
-| **Mermaid Code (`WF-04`)** | [workflows/04-feature-task-dependency-dag.mmd](./workflows/04-feature-task-dependency-dag.mmd) | Wave 1–4 Feature & Task execution dependency DAG. |
+| **Mermaid Code (`WF-04`)** | [workflows/04-feature-task-dependency-dag.mmd](./workflows/04-feature-task-dependency-dag.mmd) | Wave 1–8 Feature & Task execution dependency DAG. |
 | **Mermaid Code (`WF-05`)** | [workflows/05-git-branch-test-pr-ci-workflow.mmd](./workflows/05-git-branch-test-pr-ci-workflow.mmd) | Branching, checkpointing, feature testing, doc-sync, GitHub CI, and PR workflow. |
 | **CI & PR Automation** | [.github/workflows/ci.yml](../.github/workflows/ci.yml) \| [pull_request_template.md](../.github/pull_request_template.md) | Multi-OS (`Linux`, `macOS`, `Windows`) CI + automated PR title/body validator & mandatory PR template (Done/Changed, Checked `TC-XX-*`, Merger Manual Checks). |
 
 ---
 
-## 3. Master Feature Registry & Dependency Matrix (`FEAT-01` – `FEAT-13`)
+## 3. Master Feature Registry & Dependency Matrix (`FEAT-01` – `FEAT-17`)
 
 > **Antigravity Model-Tier Hygiene ([RULES.md Rule 9](./RULES.md)):** Start a **fresh session per feature** using its recommended tier below, and **never switch models mid-feature** (preserves prompt cache):
 > * **`Fast / Efficient`** *(e.g., Gemini Flash)* — Scaffolding & straightforward CLI diffing
@@ -66,11 +66,15 @@
 | **5** | [FEAT-10](./features/FEAT-10-config-role-paths-gitignore-guard.md) | Config File-Role Path Enforcement & `.gitignore` Guard | `Balanced Coding` | `feat/FEAT-10-config-role-paths-gitignore-guard` | `FEAT-09` | `FEAT-11`, `FEAT-12` | 3 | `TC-10-01..03` (3) | `COMPLETED` | [#17](https://github.com/amanullah01/envlock/pull/17) |
 | **5** | [FEAT-11](./features/FEAT-11-local-recipient-trust-store.md) | Local Recipient Trust Store & `lock` Auditability | `High-Reasoning` | `feat/FEAT-11-local-recipient-trust-store` | `FEAT-10` | `FEAT-13` | 3 | `TC-11-01..03` (3) | `COMPLETED` | [#18](https://github.com/amanullah01/envlock/pull/18) |
 | **5** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | `.env.example` Comment Scrubbing & Hook Hardening | `High-Reasoning` | `feat/FEAT-12-comment-scrubbing-hook-hardening` | `FEAT-10` | `FEAT-13` | 3 | `TC-12-01..03` (3) | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) |
-| **6** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Selective Key Pinning, Atomic/Zeroize I/O & Supply Chain | `High-Reasoning` | `feat/FEAT-13-key-selection-atomic-io-supply-chain` | `FEAT-11`, `FEAT-12` | `v0.2 Release` | 4 | `TC-13-01..04` (4) | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
+| **6** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Selective Key Pinning, Atomic/Zeroize I/O & Supply Chain | `High-Reasoning` | `feat/FEAT-13-key-selection-atomic-io-supply-chain` | `FEAT-11`, `FEAT-12` | `FEAT-14` (`v0.2`) | 4 | `TC-13-01..04` (4) | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
+| **7** | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Strict Web-Root/Suffix Path Validation & `.gitignore` Engine | `Balanced Coding` | `feat/FEAT-14-strict-path-roles-gitignore-engine` | `FEAT-13` | `FEAT-15..17` | 3 | `TC-14-01..03` (3) | `NOT_STARTED` | `Pending` |
+| **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `NOT_STARTED` | `Pending` |
+| **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `NOT_STARTED` | `Pending` |
+| **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `NOT_STARTED` | `Pending` |
 
 ---
 
-## 4. Complete Master Task Registry (`TASK-01-01` – `TASK-13-04`)
+## 4. Complete Master Task Registry (`TASK-01-01` – `TASK-17-04`)
 
 > **Status Legend:** `NOT_STARTED` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `COMPLETED`
 
@@ -120,7 +124,21 @@
 | [TASK-13-01](./tasks/TASK-13-01-selective-multi-key-pinning.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Add interactive multi-key selection & `--all-keys` flag to `envlock add` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `COMPLETED` | Done on feat/FEAT-13-key-selection-atomic-io-supply-chain |
 | [TASK-13-02](./tasks/TASK-13-02-atomic-secret-write-zeroize.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `write_secret_file` (atomic `.envlock-tmp`, `0o600`) & `Zeroizing` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `COMPLETED` | Done on feat/FEAT-13-key-selection-atomic-io-supply-chain |
 | [TASK-13-03](./tasks/TASK-13-03-ci-release-supply-chain-hardening.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Harden `release.yml`, `ci.yml`, SHA pins, provenance, `cargo audit` & `README` | `TASK-11-03`, `TASK-12-03` | `TASK-13-04` | `COMPLETED` | Done on feat/FEAT-13-key-selection-atomic-io-supply-chain |
-| [TASK-13-04](./tasks/TASK-13-04-test-docsync-pr.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Full security regression suite (`TC-13-01..04`), doc sync, `CHANGELOG` & PR | `TASK-13-01..03` | `v0.2 Release` | `COMPLETED` | Merged to `main` via PR #20 |
+| [TASK-13-04](./tasks/TASK-13-04-test-docsync-pr.md) | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Full security regression suite (`TC-13-01..04`), doc sync, `CHANGELOG` & PR | `TASK-13-01..03` | `FEAT-14` (`v0.2`) | `COMPLETED` | Merged to `main` via PR #20 |
+| [TASK-14-01](./tasks/TASK-14-01-strict-role-suffixes-webroot-guard.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Tighten `.env.<suffix>` role tokens & block web-root directories (`config.rs`) | `TASK-13-04` | `TASK-14-02`, `TASK-14-03` | `NOT_STARTED` | Planned (`N1`) |
+| [TASK-14-02](./tasks/TASK-14-02-hierarchical-gitignore-engine.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Implement hierarchical `ignore` crate `.gitignore` matcher (`git.rs`, `lock`, `unlock`) | `TASK-14-01` | `TASK-14-03` | `NOT_STARTED` | Planned (`N6`) |
+| [TASK-14-03](./tasks/TASK-14-03-test-docsync-pr.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Security regression tests (`TC-14-01..03`), doc sync & Git PR (`FEAT-14`) | `TASK-14-01`, `TASK-14-02` | `FEAT-15` | `NOT_STARTED` | Planned |
+| [TASK-15-01](./tasks/TASK-15-01-alias-bound-trust-store-v2.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Upgrade `src/trust.rs` to alias-bound schema v2 with v1 migration, diffing & revocation | `TASK-14-03` | `TASK-15-02..04` | `NOT_STARTED` | Planned (`N1`, `N3`, `N5`) |
+| [TASK-15-02](./tasks/TASK-15-02-lock-unlock-remove-trust-guards.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Harden `lock` (`--trust-fingerprint`, `KEY CHANGED`, removals), `unlock` path check, `remove` & `ssh-rsa` | `TASK-15-01` | `TASK-15-03`, `TASK-15-04` | `NOT_STARTED` | Planned (`N1`, `N3`, `N4`, `N5`, `N10`) |
+| [TASK-15-03](./tasks/TASK-15-03-trust-cli-subcommand.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Implement offline `envlock trust` subcommand (`cli.rs`, `commands/trust.rs`) | `TASK-15-01`, `TASK-15-02` | `TASK-15-04` | `NOT_STARTED` | Planned (`N9`) |
+| [TASK-15-04](./tasks/TASK-15-04-test-docsync-pr.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Attack-reproduction tests (`TC-15-01..04`), `CODEOWNERS` doc sync & PR (`FEAT-15`) | `TASK-15-02`, `TASK-15-03` | `FEAT-16`, `FEAT-17` | `NOT_STARTED` | Planned (`v0.2.1` milestone) |
+| [TASK-16-01](./tasks/TASK-16-01-sshsig-signing-verification-engine.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Implement pure-Rust `SSHSIG` (`envlock-v1:<env>`) detached signing & verification (`signing.rs`) | `TASK-15-04` | `TASK-16-02`, `TASK-16-03` | `NOT_STARTED` | Planned (`N2`) |
+| [TASK-16-02](./tasks/TASK-16-02-wire-signed-lock-unlock-guardrails.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Wire opt-in signing in `config`/`lock`/`git`/`ci.yml` & sender verification in `unlock`/`trust` | `TASK-16-01` | `TASK-16-03` | `NOT_STARTED` | Planned (`N2`) |
+| [TASK-16-03](./tasks/TASK-16-03-test-docsync-pr.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Forged-ciphertext & cross-env replay tests (`TC-16-01..03`), doc sync & PR (`FEAT-16`) | `TASK-16-01`, `TASK-16-02` | `FEAT-17` | `NOT_STARTED` | Planned |
+| [TASK-17-01](./tasks/TASK-17-01-local-keys-strict-example-parser.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Add `local_keys` & `strict_example` config validation and `Zeroizing` parser split/merge | `TASK-16-03` | `TASK-17-02`, `TASK-17-04` | `NOT_STARTED` | Planned (`F1`, `N8`) |
+| [TASK-17-02](./tasks/TASK-17-02-wire-local-keys-lock-unlock.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Wire `local_keys` & `--strip-comments` into `lock` and `unlock` | `TASK-17-01` | `TASK-17-04` | `NOT_STARTED` | Planned (`F1`, `N8`) |
+| [TASK-17-03](./tasks/TASK-17-03-hook-full-armor-example-value-guard.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` for full `age` armor & value-free `.env*.example` | `TASK-16-03` | `TASK-17-04` | `NOT_STARTED` | Planned (`N7`) |
+| [TASK-17-04](./tasks/TASK-17-04-test-docsync-pr.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `NOT_STARTED` | Planned (`v0.3.0` milestone) |
 
 ---
 

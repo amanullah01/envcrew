@@ -1,9 +1,9 @@
-# Master Test Plan & Automated Verification Matrix — `envlock` (v0.1 – v0.2)
+# Master Test Plan & Automated Verification Matrix — `envlock` (v0.1 – v0.3)
 
 > **Document ID:** `DOC-TEST-05`
-> **Version:** `1.1.0`
-> **Total Tracked Test Cases:** `48` (`TC-01-01` – `TC-13-04`)
-> **Test Cases Passed:** `48 / 48` (`100%`)
+> **Version:** `1.2.0`
+> **Total Tracked Test Cases:** `62` (`TC-01-01` – `TC-17-04`)
+> **Test Cases Passed:** `48 / 62` (`100%` of Wave 1–6 `PASSED`; `14` Wave 7–8 `PENDING`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -30,14 +30,14 @@
 
 | Invariant ID | Security Guarantee | Verified By Test Case IDs |
 | :--- | :--- | :--- |
-| `INV-SEC-01` | Zero custom crypto (`age` crate with `ssh` & `armor` exclusively) | `TC-04-02`, `TC-04-03`, `TC-09-04` |
-| `INV-SEC-02` | Strict recipient allowlist (`age1`, `ssh-ed25519`, `ssh-rsa`; reject `age1plugin`, `ecdsa-*`, `sk-*`) | `TC-04-01`, `TC-06-01`, `TC-06-03`, `TC-09-04` |
-| `INV-SEC-03` | TOFU key pinning (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04` |
-| `INV-SEC-04` | No shelling out (`std::process::Command` prohibited in `src/`) | `TC-09-04` + GitHub CI `rust-lint-and-security` |
-| `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05` |
-| `INV-SEC-06` | Plaintext leak prevention (`.gitignore` guard + LF `pre-commit` hook blocking staged `.env`) | `TC-05-01`, `TC-05-02`, `TC-09-01` + GitHub CI `repo-guardrails` |
+| `INV-SEC-01` | Zero custom crypto (`age` crate with `ssh` & `armor` + RustCrypto `ssh-key` `SSHSIG` exclusively) | `TC-04-02`, `TC-04-03`, `TC-09-04`, `TC-16-01` |
+| `INV-SEC-02` | Strict recipient allowlist (`age1`, `ssh-ed25519`, `ssh-rsa`; reject `age1plugin`, `ecdsa-*`, `sk-*`; warn on `ssh-rsa`) | `TC-04-01`, `TC-06-01`, `TC-06-03`, `TC-09-04`, `TC-15-03` |
+| `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03` |
+| `INV-SEC-04` | No shelling out (`std::process::Command` prohibited in `src/`) | `TC-09-04`, `TC-14-02`, `TC-16-01` + GitHub CI `rust-lint-and-security` |
+| `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` & `trusted.toml` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05`, `TC-13-02`, `TC-15-01` |
+| `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `ignore` `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03` + GitHub CI `repo-guardrails` |
 | `INV-SEC-07` | Zero telemetry or background network requests | `TC-09-04` |
-| `INV-SEC-08` | Zero plaintext secret values leaked in errors, diffs, `Debug` output, or `.env.example` | `TC-03-03`, `TC-03-04`, `TC-08-02`, `TC-09-04` |
+| `INV-SEC-08` | Zero plaintext secret values leaked in errors, diffs, `Debug` output, `local_keys` merges, or `.env.example` | `TC-03-03`, `TC-03-04`, `TC-08-02`, `TC-09-04`, `TC-12-01..02`, `TC-17-01..02` |
 
 ---
 
@@ -181,3 +181,45 @@
 | `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envlock-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envlock-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PASSED` |
 | `TC-13-03` | Static Audit (`security_audit.rs`) | CI & release workflow supply-chain audit | Inspect `ci.yml`, `release.yml`, and `dependabot.yml` | `release.yml` uses top-level `contents: read`, no `rust-cache`, provenance attestation, SHA-pinned actions, and `ci.yml` runs `cargo audit` + case-insensitive `.env` check | `PASSED` |
 | `TC-13-04` | Multi-OS GitHub CI | Full Wave 5–6 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-13-04` pass across all 3 OS targets | `PASSED` |
+
+---
+
+### 3.14 `FEAT-14` — Strict Web-Root/Suffix Path Validation & Hierarchical `.gitignore` Engine ([FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-14-01` | Unit (`config.rs`) | Single-token `.env.<suffix>` & web-root refusal (`N1`) | Validate `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`, `www/.env`, `static/.env.prod`, and `--env php` vs `.env`, `.env.prod`, `apps/web/.env`, `apps/api/.env.staging` | All executable/web suffixes, multi-dot basenames, web-root folders, and `--env php` fail with `ConfigError`; valid `.env` & monorepo app subfolders succeed | `PENDING` |
+| `TC-14-02` | Unit (`git.rs`) | Hierarchical `ignore` `.gitignore` matcher (`N6`) | Evaluate `verify_gitignore_protects_file` against `!**/.env`, `[.]env` negation, anchored `/.env.*` with `apps/api/.env.staging`, and nested `apps/api/.gitignore` `!.env` override | All four bypasses fail with `GitError::UnprotectedPlaintextSecrets`; properly ignored root & nested `.env` paths pass | `PENDING` |
+| `TC-14-03` | E2E Security (`security_audit.rs`) | Web-shell & `.gitignore` bypass reproduction (`N1`, `N6`) | Black-box CLI reproduction of `file = "public/.env.php"` on `unlock --force` and `!**/.env` / nested `.gitignore` negation on `lock`/`unlock` | CLI exits `1` refusing both attacks; `public/.env.php` is never created | `PENDING` |
+
+---
+
+### 3.15 `FEAT-15` — Alias-Bound Trust Store v2, `envlock trust` & Key-Swap/Lockout Guards ([FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-15-01` | Unit (`trust.rs`) | Schema `v2` alias binding, `v1` migration & revocation (`N3`, `N5`) | Load legacy `version = 1` `trusted.toml`, audit `New` vs `KeyChanged` vs `Removed` & `PathChange`, and call `revoke_trusted_recipient` | `v1` migrates seamlessly; diffs classify `New`, `KeyChanged { old, new }`, `Removed`, and `PathChange` accurately; `0o600` atomic writes preserved | `PENDING` |
+| `TC-15-02` | CLI (`lock`, `remove`, `unlock`) | `--yes` guard, typed-alias swap prompt, lockout & path-pin check (`N1`, `N3`, `N4`, `N5`) | Test `lock --yes` on untrusted key vs `--trust-fingerprint`; `KeyChanged` typed-alias prompt; external alias removal warning; `remove` revoking trust; `unlock --force` on mutated `file` path | `--yes` refuses untrusted/swapped keys; `--trust-fingerprint` approves exact key; `KeyChanged` requires `<alias>`; removal prevents silent lockout; `unlock --force` blocks mutated path | `PENDING` |
+| `TC-15-03` | CLI (`trust`, `init`, `add`) | Offline `envlock trust` & `ssh-rsa` warning (`N9`, `N10`) | Run `envlock trust --status`, `envlock trust`, and `envlock trust --revoke` on fresh clone; pin `ssh-rsa` key in `init` and `add` | `trust` reports & seeds local trust offline without `remote.origin.url` coupling; `init`/`add` print `stderr` `ssh-rsa` warning recommending `ssh-ed25519` / `age1...` | `PENDING` |
+| `TC-15-04` | E2E Security (`security_audit.rs`) | Key-swap, `--yes` injection & self-lockout reproduction (`N3`, `N4`, `N5`) | Reproduce `prod-server` key swap, scripted `lock --yes` with injected recipient, external lead removal from `prod`, and re-injected ex-teammate key after `remove` | All four attacks are caught and blocked before writing `.env*.enc` | `PENDING` |
+
+---
+
+### 3.16 `FEAT-16` — OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification ([FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-16-01` | Unit (`signing.rs`) | Pure-Rust `SSHSIG` (`envlock-v1:<env>`) sign & verify (`N2`) | Sign ciphertext with unencrypted & passphrase-protected `ssh-ed25519` keys; test tampered ciphertext, untrusted signer, and `staging` -> `prod` cross-env replay | Valid signer passes and returns `SHA256:...`; tampered payload, wrong signer, and cross-env replay fail with typed `SigningError` | `PENDING` |
+| `TC-16-02` | CLI (`lock`, `unlock`, `trust`, `git`) | Opt-in `--sign`, stateless/stateful `unlock` verification & `.enc.sig` gitignore (`N2`) | Test `lock --sign` / `sign = true`, `unlock --verify-signer` / `ENVLOCK_ALLOWED_SIGNERS`, `trust --require-signature --allow-signer`, and `init --hook` `.gitignore` / hook `.enc.sig` handling | Signed environments verify cleanly; `.enc.sig` is un-ignored and passes hook; default unsigned `lock` remains zero-private-key | `PENDING` |
+| `TC-16-03` | E2E Security (`security_audit.rs`) | Forged `.env.prod.enc` replacement reproduction (`N2`) | Teammate `sarah` pushes (a) unsigned `.env.prod.enc`, (b) `.env.prod.enc` signed by `sarah`, (c) `.envlock.toml` edited to `sign = false` with `.sig` deleted, and (d) replayed `aman` `staging` `.sig` | `prod-server` `envlock unlock --env prod --force` rejects all four attacks before modifying `.env.prod` | `PENDING` |
+
+---
+
+### 3.17 `FEAT-17` — Per-Developer `.env` Exclusion (`local_keys`), Deep Hook & Comment Modes ([FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-17-01` | Unit & CLI (`config`, `env_parser`, `lock`, `unlock`) | `local_keys` exclusion, merge & `prod` guard (`F1`, `INV-SEC-08`) | Configure `local_keys = ["DB_PASSWORD", "MULTI_LOCAL"]` on `dev`: run `lock` -> inspect decrypted `.env.enc` & `.env.example` -> modify `DB_PASSWORD` & shared `API_KEY` -> run `unlock`; test `local_keys` on `prod` vs `product-demo` | `local_keys` values never enter `.env.enc`, appear empty in `.env.example`, survive `unlock` intact without spurious overwrite prompts, never leak in errors/`Debug`, and fail on `prod` while passing on `product-demo` | `PENDING` |
+| `TC-17-02` | Unit & CLI (`env_parser`, `lock`) | Expanded secret prefixes, JWT/URI scan & `--strip-comments` (`N8`) | Lock `.env` with `# OPENAI sk-proj-abc`, `# JWT eyJhbGciOi...`, `# postgres://u:p@h/db`, and `# prod db password is hunter2` under default vs `--strip-comments` / `strict_example = true` | Prefixes, JWT, and URI emit line-number-only warnings (`INV-SEC-08`); `--strip-comments` / `strict_example` drops prose comments (`hunter2` absent from `.env.example`) while keeping `# ---` / `## ` headers | `PENDING` |
+| `TC-17-03` | E2E (`cli_integration.rs` & `security_audit.rs`) | Pre-commit hook full `age` armor & empty `.env.example` check (`N7`) | Stage `*.enc` with `BEGIN AGE...` + plaintext tail, and `*.example` with `DB_PASS=hunter2` vs valid `*.enc`, `*.enc.sig`, and `KEY= # note` `*.example`; execute `.git/hooks/pre-commit` | Hook exits `1` blocking partial-armor `*.enc` and non-empty `*.example`, and exits `0` for valid `*.enc`, `*.enc.sig`, and empty-value `*.example` | `PENDING` |
+| `TC-17-04` | Multi-OS GitHub CI | Full Wave 1–8 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-17-04` (62 test cases) pass across all 3 OS targets | `PENDING` |

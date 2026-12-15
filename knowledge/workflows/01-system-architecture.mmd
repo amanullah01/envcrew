@@ -8,15 +8,17 @@ flowchart TD
     CLI --> CmdLock["Command: envlock lock"]
     CLI --> CmdUnlock["Command: envlock unlock"]
     CLI --> CmdCheck["Command: envlock check"]
+    CLI --> CmdTrust["Command: envlock trust (Wave 7)"]
 
     subgraph Domain["Core Rust Domain Modules (In-Process, Zero Shelling Out)"]
-        Config["src/config.rs (.envlock.toml Schema & Env Profiles)"]
-        EnvParser["src/env_parser.rs (Lossless LF/CRLF Parser & Example Stripper)"]
+        Config["src/config.rs (.envlock.toml Schema, Strict Roles & local_keys)"]
+        EnvParser["src/env_parser.rs (Lossless LF/CRLF Parser, Stripper & local_keys Merge)"]
         Crypto["src/crypto.rs (age v1 Armor, SSH/age Key Validation & 0600 Writer)"]
+        Signing["src/signing.rs (OpenSSH SSHSIG envlock-v1:<env> Signing, Wave 8)"]
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
-        GitGuard["src/git.rs (.gitignore Guard & LF Pre-Commit Hook)"]
+        GitGuard["src/git.rs (Hierarchical ignore Guard & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
-        Trust["src/trust.rs (Local Recipient Fingerprint Trust Store)"]
+        Trust["src/trust.rs (Alias-Bound Trust Store v2 & Signer Policy)"]
     end
 
     CmdInit --> Config
@@ -28,17 +30,25 @@ flowchart TD
     CmdAdd --> Config
 
     CmdRemove --> Config
+    CmdRemove --> Trust
 
     CmdInit --> Trust
     CmdAdd --> Trust
     CmdLock --> Trust
+    CmdUnlock --> Trust
+    CmdTrust --> Config
+    CmdTrust --> Crypto
+    CmdTrust --> Trust
 
     CmdLock --> Config
     CmdLock --> Crypto
+    CmdLock --> Signing
     CmdLock --> EnvParser
 
     CmdUnlock --> Config
     CmdUnlock --> Crypto
+    CmdUnlock --> Signing
+    CmdUnlock --> EnvParser
 
     CmdCheck --> Config
     CmdCheck --> Diff
@@ -48,7 +58,7 @@ flowchart TD
     subgraph Storage["Local Repository & OS Filesystem"]
         TomlFile[".envlock.toml (Pinned Keys & Env Map)"]
         PlainEnv[".env / .env.<env> (0600 Local Plaintext)"]
-        EncEnv[".env.enc / .env.<env>.enc (ASCII-Armored age)"]
+        EncEnv[".env.enc / .env.<env>.enc & .sig (age Armor + SSHSIG)"]
         ExampleEnv[".env.example (LF Value-Stripped Template)"]
         GitFiles[".gitignore & .git/hooks/pre-commit"]
         LocalKeys["Local Private Keys (~/.ssh/id_ed25519, id_rsa, age key.txt)"]
@@ -66,6 +76,8 @@ flowchart TD
     Trust <--> TrustFile
     GitGuard --> GitFiles
     Crypto --> EncEnv
+    Signing --> EncEnv
+    Signing --> LocalKeys
     Crypto <--> PlainEnv
     Crypto --> LocalKeys
     EnvParser --> ExampleEnv

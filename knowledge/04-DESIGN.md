@@ -1,7 +1,7 @@
-# Detailed Engineering Design — `envlock` (v0.1 – v0.2)
+# Detailed Engineering Design — `envlock` (v0.1 – v0.3)
 
 > **Document ID:** `DOC-DESIGN-04`
-> **Version:** `1.1.0` (v0.2 Security Hardening)
+> **Version:** `1.2.0` (v0.2.1 – v0.3.0 Wave 7–8 Security Hardening & `local_keys`)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [RULES.md](./RULES.md)
 
@@ -77,12 +77,24 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
-        /// Skip interactive untrusted-recipient confirmation prompt
+        /// Acknowledge non-key-injection prompts (e.g. external recipient removal); never auto-trusts unknown/changed fingerprints (`FEAT-15`)
         #[arg(short, long)]
         yes: bool,
+        /// Explicitly trust specific new/rotated recipient SHA-256 fingerprint(s) non-interactively (`FEAT-15`)
+        #[arg(long = "trust-fingerprint")]
+        trust_fingerprints: Vec<String>,
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
+        /// Strip prose comments from `.env.example` (retaining only `# ---` / `## ` section headers) (`FEAT-17`)
+        #[arg(long)]
+        strip_comments: bool,
+        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (`FEAT-16`)
+        #[arg(long)]
+        sign: bool,
+        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (`FEAT-16`)
+        #[arg(short, long)]
+        identity: Option<PathBuf>,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -95,6 +107,9 @@ pub enum Commands {
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
+        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (`FEAT-16`)
+        #[arg(long = "verify-signer")]
+        verify_signers: Vec<String>,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -104,6 +119,27 @@ pub enum Commands {
         /// Run in non-interactive CI mode
         #[arg(long)]
         ci: bool,
+    },
+    /// Inspect, approve, or revoke out-of-repo local recipient, path & signer trust (`FEAT-15`, `FEAT-16`)
+    Trust {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Print current `.envlock.toml` vs `trusted.toml` audit table (`exit 1` if unapproved changes exist)
+        #[arg(long)]
+        status: bool,
+        /// Revoke a recipient alias from local `trusted.toml` for `--env`
+        #[arg(long)]
+        revoke: Option<String>,
+        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (`FEAT-16`)
+        #[arg(long)]
+        require_signature: bool,
+        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (`FEAT-16`)
+        #[arg(long = "allow-signer")]
+        allow_signers: Vec<String>,
+        /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
+        #[arg(short, long)]
+        yes: bool,
     },
 }
 ```
@@ -137,9 +173,19 @@ pub struct EnvlockConfig {
 pub struct EnvProfile {
     pub file: PathBuf,
     pub encrypted: PathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<PathBuf>,
+    #[serde(default)]
     pub recipients: Vec<String>,
+    /// Optional per-developer excluded keys stripped before encryption & preserved on unlock (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_keys: Vec<String>,
+    /// Optional policy requiring `envlock lock` to emit `<encrypted>.sig` (`FEAT-16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sign: bool,
+    /// Optional policy stripping prose comments when generating `.env.example` (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strict_example: bool,
 }
 ```
 
@@ -161,15 +207,18 @@ pub struct EnvProfile {
 * `resolve_env_profile(repo_root, env) -> ResolvedEnvPaths { file, encrypted, example }`.
 * `upsert_recipient(env, alias, key)` (creates the env from `EnvProfile::for_env`, dedupes aliases), `resolve_env_recipient_keys(env) -> Result<Vec<(alias, key)>, ConfigError>`, `remove_recipient(alias, env, remove_all)` (prunes `[recipients]` entries no env references).
 
-### 2.3 `ConfigError` (`thiserror`)
+### 2.3 `ConfigError` (`thiserror`) & Wave 7–8 Path/Schema Hardening (`FEAT-14`, `FEAT-17`)
 
 * `NotFound(PathBuf)` — instructs user to run `envlock init`.
 * `UnsupportedVersion { found: u32, expected: u32 }`
 * `EnvironmentNotFound(String)`
 * `UnknownRecipientAlias { env: String, alias: String }`
 * `NoRecipientsConfigured(String)`
-* `InvalidEnvName(String)` — env names limited to `[A-Za-z0-9_-]+` (they become file names); `enc` and `example` are reserved (their defaults would collide with `dev`'s files).
-* `InvalidPath { env, path }` — `file`/`encrypted`/`example` must be relative, contain a real component, avoid `..`, `.git`, `.github`, `:` and `.envlock.toml`, and be unique across all envs (case-insensitive). Blocks a hostile `.envlock.toml` redirecting `unlock` writes outside the repo or into Git/CI internals.
+* `InvalidEnvName(String)` — env names limited to `is_safe_env_suffix(name)` (`1..=32` chars of `[A-Za-z0-9_-]`, no dots, and never matching `FORBIDDEN_ROLE_SUFFIXES` or `php*` so `--env php` cannot create `.env.php`).
+* `InvalidPath { env, path }` — `file`/`encrypted`/`example` must be relative, contain a real component, avoid `..`, `.git`, `.github`, `:`, and `.envlock.toml`, and be unique across all envs (case-insensitive). In addition (`FEAT-14` / `N1`):
+  1. **Single-Token Role Suffixes (`is_safe_env_suffix`):** `file` must be `.env` or `.env.<suffix>`; `encrypted` must be `.env.enc` or `.env.<suffix>.enc`; `example` must be `.env.example` or `.env.<suffix>.example`, where `<suffix>` is `1..=32` `[A-Za-z0-9_-]` characters (**zero dots**, preventing multi-extension Apache `mod_mime` web shells like `.env.php.prod`) and lowercased `<suffix>` does not start with `"php"` and is not in `FORBIDDEN_ROLE_SUFFIXES` (`phtml`, `phar`, `inc`, `cgi`, `fcgi`, `pl`, `py`, `pyc`, `rb`, `erb`, `sh`, `bash`, `zsh`, `ksh`, `fish`, `csh`, `js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `html`, `htm`, `xhtml`, `shtml`, `svg`, `xml`, `wasm`, `asp`, `aspx`, `jsp`, `jspx`, `ps1`, `psm1`, `bat`, `cmd`, `vbs`, `exe`, `dll`, `so`, `dylib`, `bin`, `jar`, `war`, `htaccess`, `htpasswd`, `conf`, `config`, `ini`, `json`, `yml`, `yaml`, `toml`, `sql`, `enc`, `example`, `sig`, `tmp`, `envlock-tmp`, `bak`, `swp`).
+  2. **Web-Root Folder Refusal (`FORBIDDEN_WEB_ROOT_COMPONENTS`):** `profile.file` must not contain directory components equal (case-insensitively) to `public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, or `static` (while permitting monorepo application directories such as `apps/web/.env` or `services/api/.env.staging`).
+* `InvalidLocalKey { env, reason }` *(Wave 8: `FEAT-17`)* — `local_keys` must contain `<= 200` unique `[A-Za-z_][A-Za-z0-9_]*` variable names and must be empty on production environment profiles (`prod`, `production`, `prod-*`, `prod_*`, `*-prod`, `*_prod`, case-insensitive; `product*` is allowed).
 * `ParseError { line, column }` (location only — never the source line or value, since serde messages quote values; `INV-SEC-08`) / `SerializeError(#[from] toml::ser::Error)` / `Io(#[from] std::io::Error)`
 
 ---
@@ -216,11 +265,15 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envloc
 6. **Ordered Key Extraction (`extract_keys`):**
    * Returns ordered deduplicated keys (preserving first occurrence cleanly via `Vec<String>` + `HashSet`) for `diff.rs`. `EnvItem::Comment` lines are excluded.
 
-### 3.2 `src/env_parser.rs` API & `EnvParseError` (as implemented)
+### 3.2 `src/env_parser.rs` API, `EnvParseError` & Wave 8 `local_keys` / Comment Extensions (`FEAT-17`)
 
 * `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` to `\n`, scrubs commented-out assignments, tracks suspicious kept-comment line numbers, and parses into `ParsedEnv { items, trailing_newline, suspicious_comment_lines }`.
-* `ParsedEnv::items()`, `ParsedEnv::has_trailing_newline()`, `ParsedEnv::keys()`, `ParsedEnv::scan_suspicious_comment_lines() -> Vec<usize>`, `ParsedEnv::to_example_string()` (defaults to `to_example_string_with_options(false)`), `ParsedEnv::to_example_string_with_options(keep_inline_comments: bool)`.
-* Convenience functions: `extract_keys(input: &str) -> Result<Vec<String>, EnvParseError>`, `generate_example(input: &str) -> Result<String, EnvParseError>`, and `generate_example_with_options(input: &str, keep_inline_comments: bool) -> Result<String, EnvParseError>`.
+* **Wave 8 Suspicious-Comment & `strict_example` Extensions (`FEAT-17` / `N8`):**
+  * Expands `SUSPICIOUS_COMMENT_PREFIXES` with `sk-proj-`, `sk-svcacct-`, `sk-ant-`, `rk_test_`, `AIza`, `SG.`, `xapp-`, `xoxa-`, `ghs_`, `ghu_`, `ghr_`, `npm_`, `pypi-`, `ASIA`, `hf_`, `dop_v1_`, `whsec_`, plus structured JWT (`eyJ[A-Za-z0-9_-]{10,}\.eyJ`) and URI userinfo (`://[^/\s:@]+:[^/\s@]+@`) credential checks (emitting line-number-only warnings, `INV-SEC-08`).
+  * `to_example_string_with_mode(keep_inline_comments: bool, strip_prose_comments: bool)`: when `strip_prose_comments` (`--strip-comments` or `profile.strict_example`) is `true`, drops `EnvItem::Comment` lines unless trimmed text starts with `# ---` or `## ` (preserving clean section dividers while eliminating free-text comment secret leaks).
+* **Wave 8 `Zeroizing` Lossless `local_keys` Split & Merge (`FEAT-17` / `F1`):**
+  * `strip_local_keys_for_encryption(input: &str, local_keys: &BTreeSet<&str>) -> Result<Zeroizing<String>, EnvParseError>` — scans logical items (keeping multiline single/double-quoted assignments intact), omits entries whose key is in `local_keys`, and returns the shared payload inside `Zeroizing<String>` so `local_keys` values never enter `.env.enc` while `ParsedEnv` never stores values.
+  * `merge_decrypted_with_local_keys(decrypted: &str, existing_local: Option<&str>, local_keys: &[String]) -> Result<(Zeroizing<String>, Vec<String>), EnvParseError>` — extracts raw LF-normalized assignment slices for `local_keys` from `existing_local` (if present), merges them deterministically with `decrypted` shared lines inside `Zeroizing<String>`, appends `KEY=` for any `local_keys` missing locally, and returns `(merged_env, missing_key_names)` with redacted errors/`Debug` (`INV-SEC-08`).
 * `EnvParseError` (`thiserror`): `MissingEquals { line }`, `EmptyKey { line }`, `InvalidKey { line }`, `UnclosedQuote { line, quote }`, `UnexpectedTrailingContent { line }` — stores only 1-based line numbers and quote delimiter (never raw lines or secret values; `INV-SEC-08`).
 
 ---
@@ -305,22 +358,21 @@ Parsing, Passphrase & Memory Zeroization:
 
 ---
 
-## 6. Git Guardrails (`src/git.rs` — `FEAT-05`, `FEAT-10`, `FEAT-12`)
+## 6. Git Guardrails (`src/git.rs` — `FEAT-05`, `FEAT-10`, `FEAT-12`, `FEAT-14`, `FEAT-16`, `FEAT-17`)
 
-1. **`.gitignore` Guard:**
-   * Required lines: `.env`, `.env.*`, `!.env.example`, `!.env.*.example`, `!.env.enc`, `!.env.*.enc`.
+1. **Hierarchical `.gitignore` Guard (`FEAT-05`, `FEAT-10`, `FEAT-14`, `FEAT-16`):**
+   * Required lines: `.env`, `.env.*`, `!.env.example`, `!.env.*.example`, `!.env.enc`, `!.env.*.enc` (extended with `!.env.enc.sig` and `!.env.*.enc.sig` in `FEAT-16` so detached `SSHSIG` files are tracked cleanly).
    * Parses existing `.gitignore` lines (trimmed); appends only missing entries under a `# envlock — protect plaintext secrets` comment block using LF (`\n`).
-   * `verify_gitignore_protects_secrets(repo_root)` enforces runtime `.gitignore` coverage before `lock`/`unlock` inside Git repos (`FEAT-10`).
-2. **Hardened Pre-Commit Hook (`--hook`, `PRE_COMMIT_HOOK_BLOCK`):**
-   * Target path: `.git/hooks/pre-commit`.
-   * POSIX `#!/bin/sh` script written strictly with `\n` bytes (no `\r\n` ever!) and `0o755` permissions on Unix.
-   * Runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` so non-ASCII folder names (e.g., `servicé/.env`) and staged `git mv` renames are inspected unquoted.
-   * Extracts each file's basename (`${file##*/}`) and lowercases it portably via `LC_ALL=C tr '[:upper:]' '[:lower:]'` so `.ENV` on case-insensitive macOS/Windows filesystems is caught.
+   * **Wave 7 Hierarchical Matcher (`FEAT-14` / `N6`):** `verify_gitignore_protects_file(repo_root, rel_file)` uses `ignore::gitignore::GitignoreBuilder` (pure Rust, zero shelling out), adding `.git/info/exclude` (if present), `<repo_root>/.gitignore`, and every ancestor `<subdir>/.gitignore` along `rel_file.parent()` in Git precedence order (rejecting symlinks on each), and verifies via `matched_path_or_any_parents(..., false).is_ignore()` that `rel_file`, `<filename>.envlock-tmp`, root `.env`, and root `.env.local` are all ignored—catching `!**/.env`, anchored `/.env.*` misses on subfolders, and nested `apps/api/.gitignore` `!.env` overrides.
+2. **Hardened Pre-Commit Hook (`--hook`, `PRE_COMMIT_HOOK_BLOCK` — `FEAT-12`, `FEAT-16`, `FEAT-17`):**
+   * Target path: `.git/hooks/pre-commit` (POSIX `#!/bin/sh`, strict `\n` LF bytes, `0o755` on Unix).
+   * Runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` and lowercases basenames via `LC_ALL=C tr '[:upper:]' '[:lower:]'`.
    * For basenames matching `.env|.env.*`:
-     * `*.example)` -> allow.
-     * `*.enc)` -> inspect a bounded 64-byte prefix of the staged index blob (`git show ":$file" 2>/dev/null | head -c 64 | LC_ALL=C tr '\000' '?' | LC_ALL=C tr -d '\r' | head -n 1`)—translating NUL bytes to `?` rather than deleting them so NUL-prefixed binary payloads cannot spoof the header—and abort with exit `1` unless line 1 equals `-----BEGIN AGE ENCRYPTED FILE-----`.
+     * `*.example)` -> allow in `v0.2.0`; upgraded in `FEAT-17` (`N7`) to inspect the staged blob and reject any line matching `^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*[^[:space:]#]` (blocking accidentally committed real values while permitting empty `KEY=` and `KEY= # inline comment`).
+     * `*.enc)` -> verifies `-----BEGIN AGE ENCRYPTED FILE-----` header (`v0.2.0`); upgraded in `FEAT-17` (`N7`) via POSIX `awk` (after NUL->`?` and `\r` stripping) to require line 1 == `-----BEGIN AGE ENCRYPTED FILE-----`, final line == `-----END AGE ENCRYPTED FILE-----`, and >=1 body lines matching `^[A-Za-z0-9+/=]+$`.
+     * `*.enc.sig)` *(added in `FEAT-16` / `N2`)* -> validates full `-----BEGIN SSH SIGNATURE-----` .. base64 .. `-----END SSH SIGNATURE-----` armor structure.
      * `*)` -> print `error: refusing to commit plaintext secret file: <file>` and exit `1`.
-   * Preserves `HOOK_START_MARKER` / `HOOK_END_MARKER` so re-running `envlock init --hook` idempotently upgrades older `v0.1.0` hook blocks via `replace_hook_marker_block` while leaving surrounding custom POSIX sh/bash hook logic intact.
+   * Preserves `HOOK_START_MARKER` / `HOOK_END_MARKER` so re-running `envlock init --hook` idempotently upgrades older `v0.1.0`/`v0.2.0` hook blocks.
 
 ---
 
@@ -340,82 +392,71 @@ Parsing, Passphrase & Memory Zeroization:
 
 ---
 
-## 8. Out-of-Repo Local Recipient Trust Store (`src/trust.rs` — `FEAT-11`)
+## 8. Out-of-Repo Local Recipient, Path & Signer Trust Store (`src/trust.rs` — `FEAT-11`, `FEAT-15`, `FEAT-16`)
 
-### 8.1 Threat Model & Purpose (`Finding 1 [High]`)
+### 8.1 Threat Model & Evolution (`v1` -> `v2`)
 
-Because `.envlock.toml` is committed inside the Git repository, relying solely on `.envlock.toml` during `envlock lock` would allow a malicious Pull Request or compromised branch to silently inject an unauthorized recipient alias (`lead-laptop = "ssh-ed25519 AAAA..."`) or swap the public key under an existing teammate alias (`alice`), tricking a developer into encrypting secrets to the attacker on the next `envlock lock`.
-
-`src/trust.rs` maintains an **out-of-repo TOFU fingerprint registry** at `<config_dir>/envlock/trusted.toml` keyed by `(canonical_repo_root, env_name)` -> sorted set of approved `SHA256:<base64>` public-key fingerprints.
-
-### 8.2 Data Structures & `trusted.toml` Schema
+`v0.2.0` (`FEAT-11`) introduced `<config_dir>/envlock/trusted.toml` (`version = 1`) as a flat `BTreeSet<String>` of approved `SHA256:...` fingerprints per `(canonical_repo_root, env)`. In Wave 7 (`FEAT-15`), `trusted.toml` upgrades to **`version = 2`** (transparently reading and migrating existing `version = 1` files on load) to bind **`alias -> fingerprint`**, **pinned `(file, encrypted)` relative paths** (`N1` server defense-in-depth), and **out-of-repo `allowed_signers` / `require_signature` policy** (`FEAT-16` / `N2`):
 
 ```rust
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+pub const CURRENT_TRUST_STORE_VERSION: u32 = 2;
 
-pub const ENVLOCK_CONFIG_DIR_VAR: &str = "ENVLOCK_CONFIG_DIR";
-pub const CURRENT_TRUST_STORE_VERSION: u32 = 1;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct EnvTrustRecord {
+    /// Approved `alias -> "SHA256:..."` map (`FEAT-15` / `N3`).
+    #[serde(default)]
+    pub recipients: BTreeMap<String, String>,
+    /// Legacy v1 unmapped fingerprints migrated transparently until bound by alias.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub legacy_fingerprints: BTreeSet<String>,
+    /// Approved relative plaintext & ciphertext paths (`FEAT-15` / `N1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_encrypted: Option<PathBuf>,
+    /// Out-of-repo allowed `SSHSIG` signer `SHA256:...` fingerprints (`FEAT-16` / `N2`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub allowed_signers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_signature: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UntrustedRecipient {
-    pub alias: String,
-    pub fingerprint: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TrustStore {
-    #[serde(default = "default_version")]
-    pub version: u32, // 1
-    #[serde(default)]
-    pub repos: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
-    // canonical_repo_key -> env_name -> sorted set of approved "SHA256:..." fingerprints
+pub enum RecipientTrustDiff {
+    Unchanged { alias: String, fingerprint: String },
+    New { alias: String, fingerprint: String },
+    KeyChanged {
+        alias: String,
+        old_fingerprint: String,
+        new_fingerprint: String,
+    },
+    Removed { alias: String, old_fingerprint: String },
 }
 ```
 
-Example `<config_dir>/envlock/trusted.toml` (deterministic `BTreeMap`/`BTreeSet` ordering, LF line endings, `0o600` permissions on Unix):
+Example `version = 2` `<config_dir>/envlock/trusted.toml` (`0o600` on Unix, LF-only):
 
 ```toml
-version = 1
+version = 2
 
-[repos."/home/aman/app"]
-dev = [
-    "SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44",
-    "SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY",
-]
-prod = ["SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"]
+[repos."/srv/app".prod]
+pinned_file = ".env.prod"
+pinned_encrypted = ".env.prod.enc"
+require_signature = true
+allowed_signers = ["SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"]
+
+[repos."/srv/app".prod.recipients]
+aman = "SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"
+prod-server = "SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY"
 ```
 
-### 8.3 Config Directory & Canonical Repo Key Resolution
+### 8.2 Key Operations & Security Rules (`FEAT-15`)
 
-1. **`resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf, TrustError>`:**
-   * `Some(p)` -> `Ok(p.to_path_buf())` (used by dependency-injected unit tests so tests never read or mutate the host developer's real `~/.config/envlock/trusted.toml`).
-   * `ENVLOCK_CONFIG_DIR` environment variable if set and non-empty.
-   * On `#[cfg(unix)]`: `XDG_CONFIG_HOME` if set and non-empty (ensuring consistent test/CLI isolation across Linux and macOS), else `dirs::config_dir()`.
-   * On `#[cfg(not(unix))]`: `dirs::config_dir()` (`%APPDATA%` on Windows).
-   * Returns `Err(TrustError::NoConfigDir)` if no config root can be resolved.
-2. **`trust_store_path(config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
-   * Resolves `<config_dir>/envlock/trusted.toml`.
-3. **`canonical_repo_key(repo_root: &Path) -> Result<String, TrustError>`:**
-   * Calls `fs::canonicalize(repo_root)` and normalizes to a deterministic UTF-8 string (stripping the Windows `\\?\` verbatim UNC prefix when present so paths from different callers match reliably).
-
-### 8.4 Atomic `0o600` I/O, Symlink Refusal & Core Operations
-
-* **`TrustError` (`thiserror`):** Typed variants covering `NoConfigDir`, `SymlinkDetected(PathBuf)`, `UnsupportedVersion { found, expected }`, `Canonicalize { path, source }`, `ParseError`, `SerializeError`, and `Io`.
-* **`load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError>`:**
-  * Returns an empty v1 `TrustStore` if `trusted.toml` does not exist yet.
-  * Refuses symlinks via `fs::symlink_metadata` on both `<config_dir>/envlock` and `trusted.toml` (`TrustError::SymlinkDetected`).
-  * Parses TOML and enforces `version == 1`.
-* **`save_trust_store(store: &TrustStore, config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
-  * Creates `<config_dir>/envlock` if missing (setting `0o700` directory mode on `#[cfg(unix)]`) and refuses symlinks on both the directory and `trusted.toml`.
-  * Serializes TOML normalized to LF (`\n`).
-  * Writes atomically via a unique sibling temp file opened with `create_new(true)` (and `mode(0o600)` + `fs::set_permissions(..., 0o600)` on `#[cfg(unix)]`), calls `write_all` + `sync_all`, and atomically `fs::rename`s onto `trusted.toml` (cleaning up the temp file on any error).
-* **`find_untrusted_recipients(repo_root: &Path, env: &str, recipients: &[(String, String)], config_dir: Option<&Path>) -> Result<Vec<UntrustedRecipient>, TrustError>`:**
-  * Looks up the approved `BTreeSet<String>` for `(canonical_repo_key(repo_root)?, env)`.
-  * Returns every `(alias, fingerprint)` in input order whose `fingerprint` is absent from the approved set—catching **both** newly added aliases (`lead-laptop`) and key swaps under an existing alias (`alice`).
-* **`record_trusted_recipients(repo_root: &Path, env: &str, fingerprints: &[String], config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
-  * Inserts `fingerprints` into `store.repos[repo_key][env]` and persists atomically via `save_trust_store`.
-  * Invoked automatically when `envlock init` initializes a new environment, when `envlock add` pins confirmed recipient(s), and when `envlock lock` succeeds after the user confirms untrusted recipient(s) via `[y/N]` or `--yes`.
+1. **Seamless `v1` -> `v2` Migration:** When `VersionProbe` sees `version == 1`, `from_toml_str` parses the legacy `BTreeMap<String, BTreeMap<String, BTreeSet<String>>>` into `EnvTrustRecord { legacy_fingerprints, .. }` with `version = 2`. An `(alias, fp)` matching `legacy_fingerprints` promotes cleanly into `recipients[alias] = fp` on the next `lock`/`trust` save without re-prompting, while a swapped key for a bound `recipients[alias]` immediately classifies as `KeyChanged`!
+2. **No Silent `--yes` Auto-Trust (`N4`):** `envlock lock --yes` **never** approves `New` or `KeyChanged` entries; automated pipelines must pass explicit `--trust-fingerprint <SHA256:...>` (repeatable) matching every new/rotated fingerprint.
+3. **Typed-Alias Rotation Gate (`N3`):** Interactive approval of `KeyChanged` requires typing `<alias>` verbatim so an unexpected key swap under `prod-server` cannot be rubber-stamped with `y`.
+4. **Revocation & Lockout Prevention (`N5`):** `envlock remove` calls `revoke_trusted_recipient` to delete `<alias>` from `recipients` (`--env` or `--all`); if an external commit removes a trusted `<alias>` from `.envlock.toml`, `lock` emits a `Removed` warning and requires `[y/N]` confirmation (or `--yes`) so leads cannot silently lock themselves out.
+5. **Directory-Scoped Isolation Preserved (`N9`):** `trusted.toml` remains keyed by `canonical_repo_key(repo_root)` (never `.git/config` `remote.origin.url`), while `envlock trust` provides one-command offline inspection and onboarding for fresh clones.
 
 ---
 
@@ -430,3 +471,24 @@ prod = ["SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"]
    * `!yes && !all_keys`: prompts `Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: `:
      * Empty input -> `[1]`; `all` / `*` -> all candidates; `n` / `no` / `q` / `quit` / `cancel` / EOF -> abort cleanly; comma-separated 1-based indices -> validated (`1..=N`) and deduplicated in selection order.
      * Selecting 1 of N keys yields `selected.len() == 1`, assigning `<base>` with no `-2` suffix.
+
+---
+
+## 10. OpenSSH `SSHSIG` Detached Ciphertext Signing & Verification (`src/signing.rs` — `FEAT-16`)
+
+### 10.1 Cryptographic Protocol & Replay Protection (`Finding N2 [High]`)
+
+Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s public keys can encrypt attacker-chosen variables into `.env.prod.enc`. `src/signing.rs` adds **sender authentication** via standard OpenSSH detached signatures (`SSHSIG`, `PROTOCOL.sshsig`) implemented in-process with RustCrypto's `ssh-key` crate (`features = ["ed25519", "encryption", "std"]`, `INV-SEC-01`, `INV-SEC-04`):
+
+* **Sidecar Path:** `<encrypted_path>.sig` (e.g., `.env.prod.enc.sig`), keeping `.env.prod.enc` 100% standard `age` ASCII armor.
+* **Environment-Bound Namespace:** `namespace = format!("envlock-v1:{env_name}")` (e.g., `envlock-v1:prod`), `HashAlg::Sha512`. Binding `<env_name>` inside the signed `SSHSIG` preamble makes cross-environment ciphertext replay (`.env.staging.enc` + `.sig` copied over `.env.prod.enc` + `.sig`) cryptographically invalid.
+* **Signing (`envlock lock --sign` or `[env.<name>] sign = true`):**
+  1. Resolves the locker's `ssh-ed25519` private key (`--identity` -> `ENVLOCK_IDENTITY` -> `~/.ssh/id_ed25519`), decrypting in memory via `Zeroizing<String>` passphrase callback if encrypted. (Emits an actionable error if an X25519 `AGE-SECRET-KEY-1...` or legacy `ssh-rsa` key is selected for signing.)
+  2. Verifies the signing key's OpenSSH `SHA256:...` fingerprint matches one of `[env.<name>]`'s configured recipients.
+  3. Signs the exact LF-normalized `.env*.enc` bytes and writes `<encrypted>.sig` (`-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----`, LF-only) atomically.
+* **Verification (`envlock unlock`):**
+  1. Computes effective allowed signer fingerprints (`BTreeSet<String>`):
+     * Explicit `--verify-signer <SHA256:...>` flags or `ENVLOCK_ALLOWED_SIGNERS` comma-separated env var (highest precedence; ideal for stateless CI/CD and systemd servers).
+     * Else `trusted.toml` `allowed_signers` for `(canonical_repo_root, env)` when non-empty.
+     * Else (when `trusted.toml` `require_signature == true`, `profile.sign == true`, or `<encrypted>.sig` exists on disk): trusted `ssh-ed25519` recipient fingerprints for `(repo, env)`.
+  2. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), parses `ssh_key::SshSig::from_pem(...)`, verifies `SshSig::verify` against `ciphertext` and `namespace = format!("envlock-v1:{env}")`, checks `allowed_signers.contains(&signer_fp)`, and aborts **before** `age` decryption or any touch to `paths.file` on failure.

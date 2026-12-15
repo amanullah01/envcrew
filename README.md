@@ -305,7 +305,7 @@ Rules enforced on load: `version` must be `1`; environment names use letters, di
 
 1. **Audited Cryptography (`age` v1):** Uses the Rust [`age`](https://crates.io/crates/age) crate (`ssh` + `armor` features) exclusively in-process—zero custom crypto and zero shelling out to external `ssh`, `age`, or `git` binaries.
 2. **Trust-On-First-Use (TOFU) Key Pinning & Out-of-Repo Trust Store (`trusted.toml`):** `envlock` fetches `https://github.com/<user>.keys` **only** during `envlock add @user`, displays the OpenSSH-compatible `SHA256:...` fingerprint for verification, pins the exact public key string in `.envlock.toml`, and records approved recipient fingerprints per `(canonical_repo_path, env)` in an out-of-repo local trust store at `<CONFIG_DIR>/envlock/trusted.toml` (`0600` permissions on Unix; directory overridable via `ENVLOCK_CONFIG_DIR`). `envlock init` and `envlock add` seed local trust automatically, while `envlock lock` always prints every recipient's `SHA256:...` fingerprint and prompts `[y/N]` (aborting on decline or non-TTY EOF unless `--yes` / `-y` is passed) if `.envlock.toml` contains any unapproved recipient addition or swapped key. `lock`, `unlock`, and `check` are **100% offline**.
-3. **Strict Recipient Allowlist (Zero Plugin Execution):** Only `age1...` (native x25519), `ssh-ed25519`, and `ssh-rsa` keys are accepted. `age1plugin...`, `ecdsa-*`, and hardware `sk-*` keys are explicitly rejected or skipped to prevent arbitrary binary execution.
+3. **Strict Recipient Allowlist (Zero Plugin Execution):** Only `age1...` (native x25519), `ssh-ed25519`, and `ssh-rsa` keys are accepted. `age1plugin...`, `ecdsa-*`, and hardware `sk-*` keys are explicitly rejected or skipped to prevent arbitrary binary execution. *(Preference note: prefer `ssh-ed25519` or native `age1...` keys over legacy `ssh-rsa`; `age`'s transitive `rsa` dependency carries local timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support may be deprecated in `v1.0`.)*
 4. **Local File, Atomic `.envlock-tmp` Writes, Zeroization & `.env.example` Hygiene:** Unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` are written atomically via an exclusive sibling temp file (`<filename>.envlock-tmp`, `create_new(true)`, `sync_all()`, and `rename()`) with `0600` (`rw-------`) permissions on Unix, refusing symlinks at both temp and destination paths. Decrypted plaintext buffers, inline secret keys, and SSH passphrases are wrapped in `zeroize::Zeroizing` so secret bytes are wiped from memory on drop, and error/diff outputs never echo plaintext secret values. When generating `.env.example`, `envlock lock` scrubs commented-out variable assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) and strips inline `# comments` on assignments by default (opt in with `--keep-inline-comments`), while emitting an `INV-SEC-08`-safe line-number-only warning on `stderr` if any kept full-line comment matches a high-confidence credential prefix (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
 5. **Hardened Pre-Commit Plaintext Guard (`envlock init --hook`):** The LF-normalized `.git/hooks/pre-commit` hook runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths such as `servicé/.env` and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr`, blocking `.ENV`), and inspects staged `.env*.enc` blobs to confirm they begin with `-----BEGIN AGE ENCRYPTED FILE-----`. Re-running `envlock init --hook` idempotently upgrades older hooks.
 6. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
@@ -328,17 +328,24 @@ Rules enforced on load: `version` must be `1`; environment names use letters, di
 | CI/CD or release artifact tampering | Commit-SHA-pinned GitHub Actions, uncached release builds, `cargo audit`, `SHA256SUMS.txt` checksums, and build provenance attestations |
 | Former teammate with old Git history | Out of scope for crypto: re-`lock` after `remove` and **rotate credentials** |
 
-### Team Best Practice: Protect `.envlock.toml` with `.github/CODEOWNERS`
+### Team Best Practice: Protect `.envlock.toml`, `.env*.enc` & `.gitignore` with `.github/CODEOWNERS`
 
-Because `.envlock.toml` defines which public keys receive encrypted secrets on `envlock lock`, teams should pair `envlock`'s local recipient trust store (`<CONFIG_DIR>/envlock/trusted.toml`) with a repository `.github/CODEOWNERS` rule and protected-branch reviews as defense-in-depth:
+Because `.envlock.toml` defines recipient keys and target paths while `.env*.enc` carries encrypted environment payloads (and `age` encryption alone does not authenticate which repo contributor produced a ciphertext prior to Wave 8 `SSHSIG` signing), teams should pair `envlock`'s local recipient trust store (`<CONFIG_DIR>/envlock/trusted.toml`) with `.github/CODEOWNERS` rules and protected-branch reviews:
 
 ```text
-# .github/CODEOWNERS — require lead/security review for recipient or env-profile changes
-/.envlock.toml @your-org/security-leads
+# .github/CODEOWNERS — require lead/security review for config, ciphertexts & Git guardrails
+/.envlock.toml      @your-org/security-leads
+/.env*.enc          @your-org/security-leads
+**/.env*.enc        @your-org/security-leads
+/.env*.enc.sig      @your-org/security-leads
+**/.env*.enc.sig    @your-org/security-leads
+/.gitignore         @your-org/security-leads
+**/.gitignore       @your-org/security-leads
+/.github/           @your-org/security-leads
 ```
 
-* **At Pull Request time (`CODEOWNERS`):** GitHub requires explicit sign-off from designated owners before any change to `[recipients]` or `[env.*]` in `.envlock.toml` can merge to `main`.
-* **At local encryption time (`trusted.toml`):** Even if an unreviewed branch or compromised PR injects a new recipient (or swaps an existing alias's public key) in `.envlock.toml`, `envlock lock` compares every recipient's `SHA256:...` fingerprint against your local out-of-repo `<CONFIG_DIR>/envlock/trusted.toml` (`~/.config/envlock/trusted.toml` on Linux, `~/Library/Application Support/envlock/trusted.toml` on macOS, `%APPDATA%\envlock\trusted.toml` on Windows; overridable via `ENVLOCK_CONFIG_DIR`), prints a warning on `stderr`, and refuses to encrypt unless you confirm `[y/N]` (or pass `--yes` / `-y`).
+* **At Pull Request & Deployment time (`CODEOWNERS` + Branch Protection):** GitHub requires explicit sign-off from designated owners before changes to `.envlock.toml`, `.env*.enc`, `.gitignore`, or workflows can merge to `main`. Production servers and CI deployment jobs running `envlock unlock --env prod --force` must deploy **only** from reviewed, protected branches or signed release tags—never from unreviewed feature branches.
+* **At local encryption time (`trusted.toml`):** Even if an unreviewed branch or compromised PR injects a new recipient (or swaps an existing alias's public key) in `.envlock.toml`, `envlock lock` compares every recipient's `SHA256:...` fingerprint against your local out-of-repo `<CONFIG_DIR>/envlock/trusted.toml` (`~/.config/envlock/trusted.toml` on Linux, `~/Library/Application Support/envlock/trusted.toml` on macOS, `%APPDATA%\envlock\trusted.toml` on Windows; overridable via `ENVLOCK_CONFIG_DIR`), prints a warning on `stderr`, and refuses to encrypt unless you confirm.
 
 ### Team Best Practice: Server-Side Secret Scanning & Push Protection in CI
 
@@ -368,7 +375,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Reject tracked plaintext .env files
         run: |
-          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|example)$' || true)
+          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|enc\.sig|example)$' || true)
           if [ -n "$leaked" ]; then
             echo "error: tracked plaintext .env file(s) found:"
             echo "$leaked"
@@ -391,7 +398,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
   * [`knowledge/02-PRD.md`](./knowledge/02-PRD.md) — Product & CLI UX Requirements
   * [`knowledge/03-SYSTEM-ARCHITECTURE.md`](./knowledge/03-SYSTEM-ARCHITECTURE.md) — Technical & Security Architecture
   * [`knowledge/04-DESIGN.md`](./knowledge/04-DESIGN.md) — Detailed Engineering Design
-  * [`knowledge/05-TEST-PLAN.md`](./knowledge/05-TEST-PLAN.md) — Master Test Plan (`TC-01-01`–`TC-13-04`) & Autonomous Auto-Fix Gate
+  * [`knowledge/05-TEST-PLAN.md`](./knowledge/05-TEST-PLAN.md) — Master Test Plan (`TC-01-01`–`TC-17-04`) & Autonomous Auto-Fix Gate
   * [`knowledge/workflows/WORKFLOWS.md`](./knowledge/workflows/WORKFLOWS.md) — Mermaid Architecture & Execution Diagrams
 
 ### Roadmap & Security Hardening Status
@@ -403,6 +410,10 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **5** | `FEAT-11` | Out-of-repo local recipient trust store (`trusted.toml`), `lock` `SHA256:...` audit & `[y/N]` gate | `COMPLETED` | [#18](https://github.com/amanullah01/envlock/pull/18) |
 | **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) |
 | **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
+| **7** | `FEAT-14` | Strict single-token `.env.<suffix>` & web-root path validation + hierarchical `ignore` `.gitignore` engine | `PLANNED` | `v0.2.1` |
+| **7** | `FEAT-15` | Alias-bound `trusted.toml` v2, `envlock trust` CLI, `--trust-fingerprint` & key-swap/lockout guards | `PLANNED` | `v0.2.1` |
+| **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envlock-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `PLANNED` | `v0.3.0` |
+| **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `PLANNED` | `v0.3.0` |
 
 Before opening any Pull Request, ensure all checks pass cleanly:
 

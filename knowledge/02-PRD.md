@@ -1,7 +1,7 @@
-# Product Requirements Document (PRD) — `envlock` (v0.1 – v0.2)
+# Product Requirements Document (PRD) — `envlock` (v0.1 – v0.3)
 
 > **Document ID:** `DOC-PRD-02`
-> **Version:** `1.1.0` (v0.2 Security Hardening)
+> **Version:** `1.2.0` (v0.2.1 – v0.3.0 Wave 7–8 Security Hardening & `local_keys`)
 > **Status:** `APPROVED`
 > **Related Docs:** [OVERVIEW.md](./OVERVIEW.md) | [01-BRD.md](./01-BRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md) | [RULES.md](./RULES.md)
 
@@ -26,7 +26,10 @@
 | `US-05` | As a Developer, I want `envlock lock` to encrypt my `.env` into `.env.enc` offline and automatically update `.env.example` while keeping all my comments and key order intact. | P0 | `FEAT-03`, `FEAT-04`, `FEAT-07` |
 | `US-06` | As a Developer, I want `envlock unlock` to automatically find my SSH/age private key, prompt securely if passphrase-protected, warn before clobbering local changes, and set `0600` permissions. | P0 | `FEAT-04`, `FEAT-07` |
 | `US-07` | As a Developer or CI Runner, I want `envlock check` to report missing or extra keys between `.env` and `.env.example` with colored diffs and exit non-zero on drift. | P0 | `FEAT-03`, `FEAT-08` |
-| `US-08` | As a Developer, I want `envlock lock` to always display every recipient's `SHA256:...` fingerprint and prompt `[y/N]` before encrypting to any new or swapped recipient key in `.envlock.toml` that I have not locally approved in `<config_dir>/envlock/trusted.toml`. | P0 | `FEAT-11` |
+| `US-08` | As a Developer, I want `envlock lock` to display every recipient's `SHA256:...` fingerprint, distinguish newly added recipients from dangerous `KEY CHANGED` swaps or silent removals against `<config_dir>/envlock/trusted.toml` v2, and never silently auto-trust unknown fingerprints under `--yes`. | P0 | `FEAT-11`, `FEAT-15` |
+| `US-09` | As a Tech Lead or Teammate on a fresh clone, I want `envlock trust` to inspect, approve, or revoke trusted recipient fingerprints, pinned paths, and allowed signers offline in one dedicated step. | P1 | `FEAT-15`, `FEAT-16` |
+| `US-10` | As a Tech Lead deploying production secrets, I want `envlock lock --sign` (or `sign = true`) to write an environment-bound OpenSSH `SSHSIG` detached signature (`.env.prod.enc.sig`) and `envlock unlock --verify-signer` (or `ENVLOCK_ALLOWED_SIGNERS` / `trusted.toml`) to reject unsigned or forged ciphertexts before writing `.env.prod`. | P0 | `FEAT-16` |
+| `US-11` | As a Developer using a single-`.env` framework (e.g., Laravel), I want `local_keys = ["DB_PASSWORD", ...]` in `[env.dev]` so `lock` excludes my local DB credentials from `.env.enc` while keeping keys in `.env.example`, and `unlock` updates shared secrets while preserving my local values. | P1 | `FEAT-17` |
 
 ---
 
@@ -62,7 +65,7 @@
   2. Resolves the initializer's public key (100% offline — `INV-SEC-03`):
      * Checks `<HOME>/.ssh/id_ed25519.pub` via `dirs::home_dir()`, then `<HOME>/.ssh/id_rsa.pub` (or `--key <TARGET>` if explicitly supplied as a local `.pub` file path or public key string; `@username` is rejected with guidance to use `envlock add @username` after initialization).
      * If no local `.pub` key is found (and `--yes` is not passed), prompts the user interactively for a local `.pub` file path or public key string (`age1...`, `ssh-ed25519`, `ssh-rsa`).
-  3. Validates the public key via `crypto.rs`, pins the initializer as the first recipient in `[recipients]` and `[env.dev]` (or `[env.<ENV>]`), and records the initializer's `SHA256:...` fingerprint in the out-of-repo local trust store (`<CONFIG_DIR>/envlock/trusted.toml`, `0o600` on Unix) for `(canonical_repo_root, <ENV>)` (`FEAT-11`). Re-running `envlock init` on an already-initialized environment does **not** blindly auto-trust pre-existing `.envlock.toml` recipients.
+     * Validates the public key via `crypto.rs` (emitting a non-fatal `stderr` warning if an `ssh-rsa` key is used, recommending `ssh-ed25519` or `age1...` per `FEAT-15` / `N10`), pins the initializer as the first recipient in `[recipients]` and `[env.dev]` (or `[env.<ENV>]`), and records the initializer's `alias -> SHA256:...` mapping and `(file, encrypted)` paths in the out-of-repo local trust store (`<CONFIG_DIR>/envlock/trusted.toml` v2, `0o600` on Unix) for `(canonical_repo_root, <ENV>)` (`FEAT-11`, `FEAT-15`). Re-running `envlock init` on an already-initialized environment does **not** blindly auto-trust pre-existing `.envlock.toml` recipients.
   4. Inspects `.gitignore` in the repository root. Appends missing secret-protection patterns safely:
      ```gitignore
      .env
@@ -71,12 +74,14 @@
      !.env.*.example
      !.env.enc
      !.env.*.enc
+     !.env.enc.sig
+     !.env.*.enc.sig
      ```
   5. When `--hook` is passed:
      * Verifies `.git/hooks` exists (fails with clear guidance if not a Git repository).
      * Writes `.git/hooks/pre-commit` strictly with LF (`\n`) line endings so it runs on Linux, macOS, and Git for Windows.
      * Marks `.git/hooks/pre-commit` executable (`0o755`) on Unix (`#[cfg(unix)]`).
-     * The hook inspects `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (handling non-ASCII paths and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr '[:upper:]' '[:lower:]'`), aborts if any staged path matches `.env` or `.env.*` (excluding `*.enc` and `*.example`), and verifies staged `*.enc` blobs start with `-----BEGIN AGE ENCRYPTED FILE-----` (`FEAT-12`). Re-running `envlock init --hook` idempotently upgrades existing hook blocks.
+     * The hook inspects `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (handling non-ASCII paths and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr '[:upper:]' '[:lower:]'`), aborts if any staged path matches `.env` or `.env.*` (excluding `*.enc`, `*.enc.sig`, and `*.example`), validates the full ASCII-armor structure of staged `*.enc` (`-----BEGIN/END AGE ENCRYPTED FILE-----` + base64 body) and `*.enc.sig` (`-----BEGIN/END SSH SIGNATURE-----` + base64 body), and rejects staged `*.example` files containing non-empty `KEY=VALUE` values (`FEAT-12`, `FEAT-16`, `FEAT-17`). Re-running `envlock init --hook` idempotently upgrades existing hook blocks.
 * **Acceptance Criteria:**
   * Running `envlock init --hook` in a fresh repo with `~/.ssh/id_ed25519.pub` creates valid `.envlock.toml`, updates `.gitignore` without duplicates, and installs an executable LF-only pre-commit hook.
 
@@ -90,7 +95,7 @@
   2. **File Path (`path/to/key.pub`):** Reads public key(s) from disk.
   3. **Direct Key String:** Inline `ssh-ed25519 AAAA...`, `ssh-rsa AAAA...`, or `age1...`.
 * **Functional Behavior:**
-  1. Validates key(s) strictly against allowed formats (`age1...`, `ssh-ed25519`, `ssh-rsa`). Rejects `age` plugin recipients (`age1plugin...`) and unsupported SSH key types.
+  1. Validates key(s) strictly against allowed formats (`age1...`, `ssh-ed25519`, `ssh-rsa`). Rejects `age` plugin recipients (`age1plugin...`) and unsupported SSH key types. When an `ssh-rsa` key is selected, emits a non-fatal `stderr` warning recommending `ssh-ed25519` or `age1...` (`RUSTSEC-2023-0071`, `FEAT-15`).
   2. Computes and displays each key type, truncated/full key preview, and `SHA256:<base64>` fingerprint.
   3. **TOFU Confirmation & Selective Multi-Key Pinning (`FEAT-13`):**
      * **Single candidate (`1` key):** Prompts `Add recipient(s) to environment '<ENV>'? [y/N]: ` (bypassed when `--yes` is passed).
@@ -116,7 +121,7 @@
   1. Loads `.envlock.toml`.
   2. If `--all` is set: removes `<ALIAS>` from `recipients` in every `[env.*]` section and removes `<ALIAS>` from `[recipients]`.
   3. Otherwise: removes `<ALIAS>` from `[env.<ENV>].recipients` (and cleans up `[recipients]` entry if no longer referenced by any environment, or retains unused global alias only if referenced elsewhere). Fails cleanly if `<ALIAS>` is not present in the target scope.
-  4. Saves `.envlock.toml`.
+  4. Saves `.envlock.toml` and revokes `<ALIAS>` from `<CONFIG_DIR>/envlock/trusted.toml` for `<ENV>` (or across all environments of this repository when `--all` is passed) so a later re-injection of the removed key is treated as untrusted (`FEAT-15`).
   5. **Mandatory Security Warning:** Always prints a high-visibility yellow/red warning block instructing:
      * Run `envlock lock` immediately to re-encrypt `.env.enc` without `<ALIAS>`.
      * Rotate all sensitive credentials `<ALIAS>` previously accessed, because historical `.env.enc` commits remain in Git history.
@@ -125,54 +130,43 @@
 
 ---
 
-### 3.4 `envlock lock` (`FEAT-07`, `FEAT-10`, `FEAT-11`, `FEAT-12`)
+### 3.4 `envlock lock` (`FEAT-07`, `FEAT-10`..`FEAT-12`, `FEAT-14`..`FEAT-17`)
 
-* **Synopsis:** `envlock lock [--env <ENV>] [--yes|-y] [--keep-inline-comments]`
+* **Synopsis:** `envlock lock [--env <ENV>] [--yes|-y] [--trust-fingerprint <SHA256:...>]... [--keep-inline-comments] [--strip-comments] [--sign] [--identity <PATH>]`
 * **Functional Behavior:**
-  1. Loads `.envlock.toml` (enforcing `.env*` role basenames per `FEAT-10`), verifies `.gitignore` covers `.env` and `.env.*` when inside a Git repository, and looks up `[env.<ENV>]`.
+  1. Loads `.envlock.toml` (enforcing single-token `.env.<suffix>` role basenames and refusing executable/web suffixes and HTTP web-root folders per `FEAT-10` / `FEAT-14`), evaluates hierarchical `.gitignore` rules via `ignore::gitignore::GitignoreBuilder` when inside a Git repository (`FEAT-14`), and looks up `[env.<ENV>]`.
   2. Resolves all pinned recipient public keys for `<ENV>`. Fails immediately with an actionable error if `recipients` is empty (`0` recipients).
   3. **Offline Guarantee:** Never performs any network call.
-  4. Reads plaintext env file (e.g., `.env` or `.env.prod`). Fails cleanly if plaintext file does not exist.
-  5. **Always-On Recipient Fingerprint Audit (`FEAT-11`):** Parses each recipient public key, computes its `SHA256:...` fingerprint, and prints every `(alias, fingerprint)` being encrypted to on `stdout` (e.g., `Encrypting 'dev' for 2 recipients:` followed by `  - <alias> (SHA256:...)`).
-  6. **Out-of-Repo Local Recipient Trust Gate (`FEAT-11`):** Checks all `(alias, fingerprint)` pairs against the local trust store at `<CONFIG_DIR>/envlock/trusted.toml` (overridable via `ENVLOCK_CONFIG_DIR`). If one or more recipient fingerprints are not yet trusted for `(canonical_repo_root, <ENV>)` (catching both newly injected aliases and swapped keys under an existing alias):
-     * Always emits a prominent warning on `stderr` listing every untrusted alias and `SHA256:...` fingerprint (even when `--yes` is passed).
-     * Unless `--yes` (`-y`) is passed, prompts `Trust and encrypt to <N> new/changed recipient(s) for environment '<ENV>'? [y/N]: ` and aborts (`exit 1`) **before** writing `.env.enc`, `.env.example`, or `trusted.toml` if the user answers anything other than `y`/`yes` or if `stdin` reaches non-TTY EOF.
-  7. Encrypts the exact file bytes using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`) line endings, writing to `.env.enc` (or configured `encrypted` path).
-  8. **Lossless `.env.example` Auto-Sync & Comment Sanitization (`FEAT-03`, `FEAT-12`):** If an `example` path is configured for `<ENV>` (default `.env.example` for `dev`), parses the plaintext `.env` (handling LF and CRLF):
-     * Scrubs commented-out assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`, `# export OLD_KEY=secret` -> `# export OLD_KEY=`) while preserving prose comments.
-     * Strips trailing inline `# comments` on variable assignments by default; preserves them only when `--keep-inline-comments` is passed.
-     * Scans kept full-line comments for high-confidence credential prefixes (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.) via `scan_suspicious_comment_lines()` and emits an `INV-SEC-08`-safe line-number-only warning on `stderr` if any match.
-     * Preserves blank lines, `export` prefixes, and exact key ordering, and writes `.env.example` with LF (`\n`) line endings.
-  9. If untrusted recipients were approved (`y`/`yes` or `--yes`), records their `SHA256:...` fingerprints in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix) after encryption succeeds.
-* **Acceptance Criteria:**
-  * Resulting `.env.enc` decrypts bit-for-bit identically for every recipient in `[env.<ENV>].recipients`.
-  * `envlock lock` always prints every recipient alias and `SHA256:...` fingerprint on `stdout`.
-  * Normal `envlock init` -> `envlock add` -> `envlock lock` workflows succeed without redundant trust prompts because `init` and `add` seed `trusted.toml`.
-  * Externally injecting a new recipient or swapping an existing recipient's key in `.envlock.toml` triggers a `stderr` warning with the untrusted `SHA256:...` fingerprint and aborts (`exit 1`) on `n` or non-TTY EOF unless interactively confirmed (`y`) or `--yes` is passed.
-  * `.env.example` preserves prose `# comments`, blank lines, and key order, scrubs commented-out `KEY=VAL` assignments, omits inline assignment comments unless `--keep-inline-comments` is passed, warns on `stderr` by line number only for suspicious kept comments (`INV-SEC-08`), contains zero secret values, and uses `\n` line endings even when input `.env` used `\r\n`.
+  4. Reads plaintext env file (e.g., `.env` or `.env.prod`) into `Zeroizing<Vec<u8>>`. Fails cleanly if plaintext file does not exist.
+  5. **Always-On Recipient Fingerprint Audit (`FEAT-11`):** Parses each recipient public key, computes its `SHA256:...` fingerprint, and prints every `(alias, fingerprint)` being encrypted to on `stdout`.
+  6. **Alias-Bound Out-of-Repo Trust & Lockout Gate (`FEAT-11`, `FEAT-15`):** Audits current `(alias, fingerprint)` pairs against `<CONFIG_DIR>/envlock/trusted.toml` v2:
+     * **Key Swap (`KeyChanged { alias, old_fp, new_fp }`):** Always prints a red `KEY CHANGED` block on `stderr` comparing `was` vs `now`. Unless `--trust-fingerprint <new_fp>` was explicitly passed, requires the user to interactively type `<alias>` verbatim (`--yes` **never** approves `KeyChanged`); otherwise aborts (`exit 1`) before writing anything.
+     * **New Recipient (`New { alias, fp }`):** Prints a `stderr` warning listing each new alias + `SHA256:...`. Unless covered by explicit `--trust-fingerprint <fp>`, prompts `[y/N]` interactively (`--yes` **never** approves `New` recipients, failing cleanly in non-interactive runs with guidance to pass `--trust-fingerprint` or run `envlock trust`).
+     * **External Recipient Removal (`Removed { alias, old_fp }`):** When a previously trusted alias was deleted from `.envlock.toml` outside `envlock remove`, warns prominently on `stderr` (preventing silent self-lockout) and prompts `[y/N]` (acknowledged by `--yes`; aborts on non-TTY EOF).
+  7. **`local_keys` Exclusion (`FEAT-17`):** When `[env.<ENV>].local_keys` is non-empty (rejected on `prod` profiles), strips those variable assignments (including multiline quoted values) inside a `Zeroizing` buffer before encrypting `.env.enc` while keeping empty `KEY=` placeholders in `.env.example`.
+  8. Encrypts the shared payload using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`), writing atomically to `.env.enc` (or configured `encrypted` path).
+  9. **Optional Detached `SSHSIG` Signing (`FEAT-16`):** When `--sign` is passed or `sign = true` is set on `[env.<ENV>]`, resolves the locker's `ssh-ed25519` private key (`--identity` / `ENVLOCK_IDENTITY` / `~/.ssh/id_ed25519`), verifies its `SHA256:...` fingerprint belongs to `[env.<ENV>]` recipients, signs the armored ciphertext bytes under namespace `envlock-v1:<ENV>`, and writes `<encrypted>.sig` atomically (LF-normalized). Default unsigned `lock` never touches private keys.
+  10. **Lossless `.env.example` Auto-Sync & Comment Sanitization (`FEAT-03`, `FEAT-12`, `FEAT-17`):** If an `example` path is configured for `<ENV>`:
+      * Scrubs commented-out assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) while preserving prose comments (unless `--strip-comments` or `strict_example = true` is active, which omits prose comments and retains only `# ---` / `## ` section headers).
+      * Strips trailing inline `# comments` on variable assignments by default; preserves them only when `--keep-inline-comments` is passed.
+      * Scans kept full-line comments for expanded credential prefixes (`sk_live_`, `sk-proj-`, `sk-ant-`, `ghp_`, `github_pat_`, `AKIA`, `ASIA`, `AIza`, `SG.`, `npm_`, `pypi-`, `-----BEGIN `, etc.), structured JWTs (`eyJ...`), and `scheme://user:pass@` URIs (`FEAT-12`, `FEAT-17`), emitting line-number-only warnings on `stderr` (`INV-SEC-08`).
+  11. Persists approved `alias -> SHA256:...` mappings and `(file, encrypted)` paths in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix) after encryption succeeds.
 
 ---
 
-### 3.5 `envlock unlock` (`FEAT-07`, `FEAT-13`)
+### 3.5 `envlock unlock` (`FEAT-07`, `FEAT-13`..`FEAT-17`)
 
-* **Synopsis:** `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]`
+* **Synopsis:** `envlock unlock [--env <ENV>] [--identity <PATH>] [--force] [--verify-signer <SHA256:...>]...`
 * **Functional Behavior:**
-  1. Resolves encrypted file path from `.envlock.toml` `[env.<ENV>]` (or standard convention fallback if `.envlock.toml` specifies it).
-  2. Discovers private identity key in strict priority order:
-     1. `--identity <PATH>` CLI flag
-     2. `ENVLOCK_IDENTITY` environment variable
-     3. `<HOME>/.ssh/id_ed25519`
-     4. `<HOME>/.ssh/id_rsa`
-     5. `<CONFIG_DIR>/envlock/key.txt`
-  3. If the identity is an encrypted SSH key, prompts securely for passphrase via `rpassword` (no terminal echo) into a `zeroize::Zeroizing<String>` buffer.
-  4. Decrypts `.env.enc` into a `zeroize::Zeroizing<Vec<u8>>` buffer in memory. Fails with a clear message if the current identity is not among the encrypted file's recipients.
-  5. Checks target plaintext path (e.g., `.env`):
-     * If it exists and its content differs from decrypted bytes, warns the user and asks confirmation before overwriting (or aborts in non-TTY) unless `--force` is passed.
-     * If it exists and is already identical, reports up-to-date cleanly.
-  6. Writes plaintext `.env` atomically via sibling `<filename>.envlock-tmp` (`create_new(true)`, `0o600` on Unix via `#[cfg(unix)]`, `sync_all()`, and `rename()`, refusing symlinks on both temp and target paths) (`FEAT-13`).
-* **Acceptance Criteria:**
-  * Unauthorized keys fail cleanly without corrupting or deleting an existing `.env`.
-  * Decrypted `.env` on Linux/macOS has exact `0o600` mode bits, leaves zero `.envlock-tmp` files, and wipes plaintext/passphrase buffers on drop.
+  1. Loads `.envlock.toml` (enforcing strict `.env.<suffix>` & web-root refusal per `FEAT-14`) and verifies hierarchical `.gitignore` protection when inside a Git repo (`FEAT-14`).
+  2. **Pinned-Path Check (`FEAT-15` / `N1`):** If `<CONFIG_DIR>/envlock/trusted.toml` already has pinned `(file, encrypted)` paths for `(canonical_repo_root, <ENV>)` and `.envlock.toml` diverges, refuses under `--force` / non-TTY (or warns and prompts interactively). Stateless CI runners with no prior `trusted.toml` entry proceed without friction.
+  3. **Detached `SSHSIG` Sender Verification (`FEAT-16` / `N2`):** Determines effective signer policy from `--verify-signer` CLI flags, `ENVLOCK_ALLOWED_SIGNERS` env var, `trusted.toml` (`require_signature` / `allowed_signers`), `profile.sign`, or the presence of `<encrypted>.sig`. When active, verifies `<encrypted>.sig` against the ciphertext under namespace `envlock-v1:<ENV>` **before** decrypting or touching `paths.file`, refusing missing, invalid, cross-env replayed, or unauthorized signatures.
+  4. Discovers private identity key in strict 5-step priority order (`--identity` -> `ENVLOCK_IDENTITY` -> `~/.ssh/id_ed25519` -> `~/.ssh/id_rsa` -> `<CONFIG_DIR>/envlock/key.txt`), prompting securely via `rpassword` into `Zeroizing<String>` if passphrase-protected.
+  5. Decrypts `.env.enc` into `Zeroizing<Vec<u8>>` in memory.
+  6. **`local_keys` Merge & Overwrite Guard (`FEAT-07`, `FEAT-17`):**
+     * When `[env.<ENV>].local_keys` is configured, merges decrypted shared entries with the developer's existing values for `local_keys` from `paths.file` inside a `Zeroizing` buffer (writing `KEY=` + a `stderr` note listing missing key names when unset).
+     * Compares `paths.file` against the target output bytes: if identical, re-tightens `0o600` permissions and reports up-to-date (so local-only `local_keys` edits never trigger false overwrite prompts); if different, prompts `[y/N]` unless `--force` is passed.
+  7. Writes plaintext `.env` atomically via sibling `<filename>.envlock-tmp` (`create_new(true)`, `0o600` on Unix, `sync_all()`, `rename()`, refusing symlinks) (`FEAT-13`).
 
 ---
 
@@ -190,3 +184,14 @@
 * **Acceptance Criteria:**
   * Identical keys across Windows CRLF `.env` and Unix LF `.env.example` exit `0` with zero false positives.
   * Any missing or extra key prints a clear diff (key names only—never secret values!) and exits `1`.
+
+---
+
+### 3.7 `envlock trust` (`FEAT-15`, `FEAT-16`)
+
+* **Synopsis:** `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--require-signature] [--allow-signer <ALIAS_OR_FP>]... [--yes]`
+* **Functional Behavior (100% Offline — `INV-SEC-03`):**
+  1. Loads `.envlock.toml` and `<CONFIG_DIR>/envlock/trusted.toml` v2 for `(canonical_repo_root, <ENV>)`.
+  2. When `--status` is passed: displays every recipient's trust state (`TRUSTED`, `NEW`, `KEY CHANGED`, `REMOVED`), pinned `(file, encrypted)` paths, and signature policy (`require_signature`, `allowed_signers`), exiting `0` if fully trusted with zero unapproved changes and `1` otherwise.
+  3. When `--revoke <ALIAS>` is passed: removes `<ALIAS>` from `trusted.toml` for `(canonical_repo_root, <ENV>)`.
+  4. Default approval mode: prints all recipients + `SHA256:...` fingerprints and `(file, encrypted)` paths, prompts once to seed/update local trust (requiring typed `<alias>` confirmation if any `KeyChanged` exists, even when `--yes` is passed), optionally records `--require-signature` and `--allow-signer` fingerprints (`FEAT-16`), and saves `trusted.toml` atomically (`0o600` on Unix).
