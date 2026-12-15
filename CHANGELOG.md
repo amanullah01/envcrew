@@ -7,16 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+Wave 5–6 security hardening release (`FEAT-10`–`FEAT-13`) and dependency upgrades.
+
 ### Added
 
 - `envlock lock --keep-inline-comments` (`FEAT-12`) to explicitly opt into retaining safe inline `# comments` on variable assignments in `.env.example` (stripped by default).
 - Interactive multi-key selection (`Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]:`) and `--all-keys` flag on `envlock add` (`FEAT-13`) when `@username` or a `.pub` file yields multiple compatible public keys.
-- `.github/dependabot.yml` (`FEAT-13`) for weekly `github-actions` and `cargo` security/dependency updates.
+- `.github/dependabot.yml` (`FEAT-13`, tuned in PR #31) for grouped weekly `github-actions` and `cargo` security/dependency updates.
 
 ### Security
 
-- `envlock lock` now checks every recipient fingerprint against a local trust store outside the repository (`<CONFIG_DIR>/envlock/trusted.toml`, override with `ENVLOCK_CONFIG_DIR`), so a recipient injected or swapped in `.envlock.toml` needs `[y/N]` approval.
-- `.envlock.toml` aliases and paths containing control or text-direction characters are rejected, so they cannot hide that warning.
+- Strict `.envlock.toml` file-role path enforcement (`FEAT-10`): `file`, `encrypted`, and `example` basenames are strictly constrained to `.env`/`.env.<name>`, `.env*.enc`, and `.env*.example`, preventing malicious `.envlock.toml` configs from targeting arbitrary repository files.
+- Runtime `.gitignore` coverage guard (`FEAT-10`): `envlock lock` and `envlock unlock` verify that configured plaintext `.env` paths are covered by `.gitignore` inside Git repositories before reading or writing secrets.
+- `envlock lock` now checks every recipient fingerprint against a local trust store outside the repository (`<CONFIG_DIR>/envlock/trusted.toml`, override with `ENVLOCK_CONFIG_DIR`), so a recipient injected or swapped in `.envlock.toml` needs `[y/N]` approval (`FEAT-11`).
+- `.envlock.toml` aliases and paths containing control or text-direction characters are rejected, so they cannot hide that warning (`FEAT-11`).
 - `envlock lock` (`FEAT-12`) scrubs commented-out variable assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) and strips inline `# comments` on assignments by default in `.env.example`, while emitting an `INV-SEC-08`-safe line-number-only warning on `stderr` if any kept full-line comment matches a high-confidence credential prefix (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
 - Hardened `.git/hooks/pre-commit` (`FEAT-12`) with `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths and `git mv` renames), case-insensitive basename matching (`LC_ALL=C tr`, blocking `.ENV`), and `-----BEGIN AGE ENCRYPTED FILE-----` armor header verification on staged `.env*.enc` blobs (translating NUL bytes via `LC_ALL=C tr '\000' '?'` to prevent NUL-prefixed spoofing). Re-running `envlock init --hook` idempotently upgrades older hooks.
 - Atomic symlink-safe secret writes and memory zeroization (`FEAT-13`): `crypto::write_secret_file` now writes through an exclusive `<filename>.envlock-tmp` sibling (`create_new(true)`, `0o600` on Unix, `sync_all`, symlink refusal, and `rename`), and `zeroize::Zeroizing` wipes decrypted plaintext, inline identity keys, and passphrases on drop across `crypto.rs`, `lock.rs`, and `unlock.rs`.
@@ -26,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `envlock lock` prints every recipient's `SHA256:` fingerprint and accepts `--yes` / `-y`. **Upgrade note:** the first `lock` on each machine asks for approval once; non-interactive scripts and CI that run `lock` must pass `--yes`.
 - `envlock add --yes` (`FEAT-13`) now requires `--all-keys` when a target returns multiple compatible public keys instead of silently pinning every key.
-- Updated `README.md` installation instructions (`FEAT-13`) with `SHA256SUMS.txt` checksum verification, `--tag v0.1.0 --locked` source build commands, Windows NTFS permission guidance, and a recommended server-side GitHub Actions secret-scanning workflow (`FEAT-12`).
+- Updated `README.md` installation instructions (`FEAT-13`) with `SHA256SUMS.txt` checksum verification, `--tag v0.2.0 --locked` source build commands, Windows NTFS permission guidance, and a recommended server-side GitHub Actions secret-scanning workflow (`FEAT-12`).
+- Upgraded Rust dependencies (`base64` `0.23`, `dirs` `7`, `sha2` `0.11`, `similar` `3`, `toml` `1.2`) and pinned GitHub Actions to their latest major versions.
 
 ## [0.1.0] - 2026-12-12
 
@@ -54,5 +61,6 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/amanullah01/envlock/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amanullah01/envlock/releases/tag/v0.1.0
