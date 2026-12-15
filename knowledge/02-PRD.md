@@ -82,9 +82,9 @@
 
 ---
 
-### 3.2 `envlock add` (`FEAT-06`)
+### 3.2 `envlock add` (`FEAT-06`, `FEAT-13`)
 
-* **Synopsis:** `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]`
+* **Synopsis:** `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes] [--all-keys]`
 * **Supported `<TARGET>` Inputs:**
   1. **GitHub Handle (`@username`):** Performs `GET https://github.com/<username>.keys`. Filters for `ssh-ed25519` and `ssh-rsa`. Emits a clear notice for any ignored `ecdsa-*` or `sk-*` keys. Fails cleanly if user does not exist or has 0 compatible keys.
   2. **File Path (`path/to/key.pub`):** Reads public key(s) from disk.
@@ -92,12 +92,19 @@
 * **Functional Behavior:**
   1. Validates key(s) strictly against allowed formats (`age1...`, `ssh-ed25519`, `ssh-rsa`). Rejects `age` plugin recipients (`age1plugin...`) and unsupported SSH key types.
   2. Computes and displays each key type, truncated/full key preview, and `SHA256:<base64>` fingerprint.
-  3. Prompts user for `[y/N]` confirmation (bypassed when `--yes` is passed).
-  4. Determines recipient alias (`--name <ALIAS>`, defaulting to `<username>` for `@username`, file stem for `.pub` path, or key comment/prompted alias; handles multi-key GitHub accounts cleanly via indexed aliases like `alice`, `alice-2` or user selection as specified in `04-DESIGN.md`).
+  3. **TOFU Confirmation & Selective Multi-Key Pinning (`FEAT-13`):**
+     * **Single candidate (`1` key):** Prompts `Add recipient(s) to environment '<ENV>'? [y/N]: ` (bypassed when `--yes` is passed).
+     * **Multiple candidates (`>1` keys):**
+       * Interactive (`!yes && !all_keys`): Prompts `Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: ` (empty Enter selects key `[1]` only; accepts comma-separated 1-based indices, `all`/`*`, or `n`/`no`/`q`/`quit`/`cancel`/EOF to abort).
+       * Interactive with `--all-keys` (`!yes && all_keys`): Prompts `Add all <N> recipient(s) to environment '<ENV>'? [y/N]: `.
+       * Non-interactive `--yes` without `--all-keys`: Exits `1` before modifying `.envlock.toml` or `trusted.toml` with an actionable error explaining interactive selection vs `--yes --all-keys`.
+       * Non-interactive `--yes --all-keys`: Pins all compatible candidate keys without prompting.
+  4. Determines recipient alias (`--name <ALIAS>`, defaulting to `<username>` for `@username`, file stem for `.pub` path, or key comment/prompted alias; handles multi-key selections cleanly via indexed aliases like `alice`, `alice-2`, while selecting 1 of N keys yields `<base>` with no `-2` suffix).
   5. Saves pinned key(s) in `[recipients]`, appends alias(es) to `[env.<ENV>].recipients` (creating `[env.<ENV>]` with standard defaults if adding to a new named environment), and records the confirmed `SHA256:...` fingerprint(s) in `<CONFIG_DIR>/envlock/trusted.toml` for `(canonical_repo_root, <ENV>)` so subsequent `envlock lock` runs on that workstation do not double-prompt (`FEAT-11`).
   6. Prints an explicit reminder: `Run 'envlock lock' (or 'envlock lock --env <ENV>') to re-encrypt secrets for the newly added recipient.`
 * **Acceptance Criteria:**
   * Keys are pinned verbatim in `.envlock.toml`.
+  * Multi-key targets default to key `[1]` interactively and refuse `--yes` without `--all-keys` so retired/unwanted keys are not silently pinned.
   * Unsupported `ecdsa-sha2-nistp256` and `sk-ssh-ed25519@openssh.com` lines are filtered out with an informative notice rather than crashing or being written to config.
 
 ---
@@ -146,7 +153,7 @@
 
 ---
 
-### 3.5 `envlock unlock` (`FEAT-07`)
+### 3.5 `envlock unlock` (`FEAT-07`, `FEAT-13`)
 
 * **Synopsis:** `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]`
 * **Functional Behavior:**
@@ -157,15 +164,15 @@
      3. `<HOME>/.ssh/id_ed25519`
      4. `<HOME>/.ssh/id_rsa`
      5. `<CONFIG_DIR>/envlock/key.txt`
-  3. If the identity is an encrypted SSH key, prompts securely for passphrase via `rpassword` (no terminal echo).
-  4. Decrypts `.env.enc` in memory. Fails with a clear message if the current identity is not among the encrypted file's recipients.
+  3. If the identity is an encrypted SSH key, prompts securely for passphrase via `rpassword` (no terminal echo) into a `zeroize::Zeroizing<String>` buffer.
+  4. Decrypts `.env.enc` into a `zeroize::Zeroizing<Vec<u8>>` buffer in memory. Fails with a clear message if the current identity is not among the encrypted file's recipients.
   5. Checks target plaintext path (e.g., `.env`):
      * If it exists and its content differs from decrypted bytes, warns the user and asks confirmation before overwriting (or aborts in non-TTY) unless `--force` is passed.
      * If it exists and is already identical, reports up-to-date cleanly.
-  6. Writes plaintext `.env` and applies `0o600` (`rw-------`) file permissions on Unix (`#[cfg(unix)]`).
+  6. Writes plaintext `.env` atomically via sibling `<filename>.envlock-tmp` (`create_new(true)`, `0o600` on Unix via `#[cfg(unix)]`, `sync_all()`, and `rename()`, refusing symlinks on both temp and target paths) (`FEAT-13`).
 * **Acceptance Criteria:**
   * Unauthorized keys fail cleanly without corrupting or deleting an existing `.env`.
-  * Decrypted `.env` on Linux/macOS has exact `0o600` mode bits.
+  * Decrypted `.env` on Linux/macOS has exact `0o600` mode bits, leaves zero `.envlock-tmp` files, and wipes plaintext/passphrase buffers on drop.
 
 ---
 

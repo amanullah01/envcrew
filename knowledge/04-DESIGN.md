@@ -57,6 +57,9 @@ pub enum Commands {
         /// Skip interactive fingerprint confirmation
         #[arg(short, long)]
         yes: bool,
+        /// Pin all compatible keys when a target yields multiple keys
+        #[arg(long)]
+        all_keys: bool,
     },
     /// Remove a recipient's access from an environment (or all environments)
     Remove {
@@ -258,28 +261,34 @@ Validation logic on trimmed key line:
 * Uses `age::Encryptor::with_recipients(...)` wrapped in `age::armor::ArmoredWriter::wrap_output(..., age::armor::Format::AsciiArmor)`.
 * Normalizes armor output line endings (`\r\n` -> `\n`) so `.env.enc` is always LF-clean on Windows, macOS, and Linux.
 
-### 4.4 5-Step Private Identity Discovery & Decryption
+### 4.4 5-Step Private Identity Discovery, Zeroization & Decryption (`FEAT-04`, `FEAT-13`)
 
 Identity candidate search order:
 1. Explicit CLI `--identity <PATH>` (if supplied, **do not silently fall back** if this file is missing/unreadable—fail explicitly!).
-2. `ENVLOCK_IDENTITY` environment variable:
+2. `ENVLOCK_IDENTITY` environment variable (wrapped in `zeroize::Zeroizing<String>`):
    * If value points to an existing file path -> read identity from that path.
-   * (Support inline `AGE-SECRET-KEY-1...` string if passed directly in CI env vars, or file path—supporting both file path and inline `AGE-SECRET-KEY-1...` makes CI pipelines effortless while strictly obeying the hierarchy!)
+   * Inline `AGE-SECRET-KEY-1...` string -> stored as `InlineSecretKey(Zeroizing<String>)` with redacted `Debug`.
 3. `dirs::home_dir()?.join(".ssh").join("id_ed25519")`
 4. `dirs::home_dir()?.join(".ssh").join("id_rsa")`
 5. `dirs::config_dir()?.join("envlock").join("key.txt")`
 
-Parsing & Passphrase Handling:
+Parsing, Passphrase & Memory Zeroization:
+* Identity file bytes are read into `Zeroizing<Vec<u8>>`.
 * Native `age` identity files (`AGE-SECRET-KEY-1...`): parsed via `age::IdentityFile::from_buffer(...)`.
 * SSH private keys (`-----BEGIN OPENSSH PRIVATE KEY-----` / PEM): parsed via `age::ssh::Identity::from_buffer(...)`.
-  * If `Identity::Encrypted(_)` is returned, prompt once (or up to 3 attempts) using `rpassword::prompt_password(...)` without terminal echo.
+  * `prompt_passphrase_tty` wraps `rpassword::prompt_password(...)` in `Zeroizing<String>`, and `PassphraseCallbacks` returns `Result<Zeroizing<String>, std::io::Error>` moved cleanly into `SecretString::from(std::mem::take(&mut *s))`.
+* `decrypt_bytes` and `decrypt_bytes_with_identities` return `Result<Zeroizing<Vec<u8>>, CryptoError>`, and `lock.rs` / `unlock.rs` hold plaintext file reads in `Zeroizing<Vec<u8>>` so secret buffers are wiped on drop.
 
-### 4.5 Restrictive Plaintext File Writer (`INV-SEC-05`)
+### 4.5 Atomic Symlink-Safe Restrictive Secret File Writer (`INV-SEC-05`, `FEAT-13`)
 
-* On `#[cfg(unix)]`:
-  * Open/create file using `std::fs::OpenOptions` with `.mode(0o600)` AND explicitly call `fs::set_permissions(path, Permissions::from_mode(0o600))` (so pre-existing files with looser `0o644` permissions are tightened to `0o600` on overwrite!).
-* On `#[cfg(not(unix))]` (Windows):
-  * Standard `std::fs::write` within user directory without Unix-specific imports.
+`crypto::write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError>`:
+1. Refuses symlink at destination `path` via `fs::symlink_metadata(path)` -> `CryptoError::SymlinkNotAllowed`.
+2. Computes sibling temp path `<filename>.envlock-tmp` (covered by `.env.*` in `.gitignore` and disallowed as a tracked role filename in `config.rs`).
+3. Refuses symlink at `<filename>.envlock-tmp` (removes stale regular file if present).
+4. Opens `<filename>.envlock-tmp` exclusively with `OpenOptions::new().write(true).create_new(true)`:
+   * On `#[cfg(unix)]`: sets `.mode(0o600)` at open time (`O_CREAT | O_EXCL` never follows symlinks) AND calls `file.set_permissions(Permissions::from_mode(0o600))` before writing any secret bytes.
+   * On `#[cfg(not(unix))]` (Windows): creates exclusively without Unix imports (relies on per-user profile NTFS ACLs).
+5. Writes `contents`, calls `file.sync_all()`, drops handle (cleaning up `.envlock-tmp` on any failure), re-checks `path` for symlinks, and atomically replaces `path` via `fs::rename(&tmp_path, path)`.
 
 ---
 
@@ -407,3 +416,17 @@ prod = ["SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44"]
 * **`record_trusted_recipients(repo_root: &Path, env: &str, fingerprints: &[String], config_dir: Option<&Path>) -> Result<PathBuf, TrustError>`:**
   * Inserts `fingerprints` into `store.repos[repo_key][env]` and persists atomically via `save_trust_store`.
   * Invoked automatically when `envlock init` initializes a new environment, when `envlock add` pins confirmed recipient(s), and when `envlock lock` succeeds after the user confirms untrusted recipient(s) via `[y/N]` or `--yes`.
+
+---
+
+## 9. Selective Multi-Key Pinning (`src/commands/add.rs` — `FEAT-13`)
+
+`select_candidates(candidates, env, yes, all_keys, reader, stdout) -> Result<Vec<CandidateKey>>`:
+1. **Single candidate (`candidates.len() <= 1`):** Preserves existing `[y/N]: ` confirmation when `!yes`.
+2. **Multiple candidates (`candidates.len() > 1`):**
+   * `yes && !all_keys`: fails before mutating `.envlock.toml` or `trusted.toml` (`target returned N compatible public keys; re-run interactively to select specific key(s) or pass --all-keys with --yes to pin all N keys`).
+   * `yes && all_keys`: selects all candidates without prompting.
+   * `!yes && all_keys`: prompts `Add all N recipient(s) to environment '<env>'? [y/N]: `.
+   * `!yes && !all_keys`: prompts `Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: `:
+     * Empty input -> `[1]`; `all` / `*` -> all candidates; `n` / `no` / `q` / `quit` / `cancel` / EOF -> abort cleanly; comma-separated 1-based indices -> validated (`1..=N`) and deduplicated in selection order.
+     * Selecting 1 of N keys yields `selected.len() == 1`, assigning `<base>` with no `-2` suffix.

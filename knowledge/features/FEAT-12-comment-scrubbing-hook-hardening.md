@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-12-comment-scrubbing-hook-hardening` |
-| **PR Status** | `Pending` |
+| **PR Status** | `OPEN` [#19](https://github.com/amanullah01/envlock/pull/19) |
 | **Required Test Cases** | `TC-12-01` .. `TC-12-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-10](./FEAT-10-config-role-paths-gitignore-guard.md) |
 | **Blocks (Features)** | [FEAT-13](./FEAT-13-key-selection-atomic-io-supply-chain.md) |
@@ -48,5 +48,5 @@ Remediate **Finding 4 (Medium)** and **Finding 5 (Low–Medium)** from the `v0.1
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** All tasks (`TASK-12-01..03`), `TC-12-01..03` tests, living docs, and `fmt`/`clippy`/`test` checks completed on `feat/FEAT-12-comment-scrubbing-hook-hardening`; PR pending creation.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** All tasks (`TASK-12-01..03`), `TC-12-01..03` tests, living docs, and `fmt`/`clippy`/`test` checks completed on `feat/FEAT-12-comment-scrubbing-hook-hardening`; PR #19 opened targeting `main`.
+* **PR Link:** [#19](https://github.com/amanullah01/envlock/pull/19)

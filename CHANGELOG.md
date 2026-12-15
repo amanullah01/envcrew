@@ -7,14 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `envlock lock --keep-inline-comments` (`FEAT-12`) to explicitly opt into retaining safe inline `# comments` on variable assignments in `.env.example` (stripped by default).
+- Interactive multi-key selection (`Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]:`) and `--all-keys` flag on `envlock add` (`FEAT-13`) when `@username` or a `.pub` file yields multiple compatible public keys.
+- `.github/dependabot.yml` (`FEAT-13`) for weekly `github-actions` and `cargo` security/dependency updates.
+
 ### Security
 
 - `envlock lock` now checks every recipient fingerprint against a local trust store outside the repository (`<CONFIG_DIR>/envlock/trusted.toml`, override with `ENVLOCK_CONFIG_DIR`), so a recipient injected or swapped in `.envlock.toml` needs `[y/N]` approval.
 - `.envlock.toml` aliases and paths containing control or text-direction characters are rejected, so they cannot hide that warning.
+- `envlock lock` (`FEAT-12`) scrubs commented-out variable assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) and strips inline `# comments` on assignments by default in `.env.example`, while emitting an `INV-SEC-08`-safe line-number-only warning on `stderr` if any kept full-line comment matches a high-confidence credential prefix (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
+- Hardened `.git/hooks/pre-commit` (`FEAT-12`) with `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths and `git mv` renames), case-insensitive basename matching (`LC_ALL=C tr`, blocking `.ENV`), and `-----BEGIN AGE ENCRYPTED FILE-----` armor header verification on staged `.env*.enc` blobs (translating NUL bytes via `LC_ALL=C tr '\000' '?'` to prevent NUL-prefixed spoofing). Re-running `envlock init --hook` idempotently upgrades older hooks.
+- Atomic symlink-safe secret writes and memory zeroization (`FEAT-13`): `crypto::write_secret_file` now writes through an exclusive `<filename>.envlock-tmp` sibling (`create_new(true)`, `0o600` on Unix, `sync_all`, symlink refusal, and `rename`), and `zeroize::Zeroizing` wipes decrypted plaintext, inline identity keys, and passphrases on drop across `crypto.rs`, `lock.rs`, and `unlock.rs`.
+- CI and release supply-chain hardening (`FEAT-13`): scoped `.github/workflows/release.yml` write/OIDC permissions (`contents: write`, `id-token: write`, `attestations: write`) exclusively to `publish` under top-level `contents: read`, removed `Swatinem/rust-cache` from release builds, added `actions/attest-build-provenance`, pinned all GitHub Actions across `ci.yml` and `release.yml` to verified 40-character commit SHAs, added `cargo audit` to CI, and made CI's tracked-`.env` check case-insensitive (`grep -iE`).
 
 ### Changed
 
 - `envlock lock` prints every recipient's `SHA256:` fingerprint and accepts `--yes` / `-y`. **Upgrade note:** the first `lock` on each machine asks for approval once; non-interactive scripts and CI that run `lock` must pass `--yes`.
+- `envlock add --yes` (`FEAT-13`) now requires `--all-keys` when a target returns multiple compatible public keys instead of silently pinning every key.
+- Updated `README.md` installation instructions (`FEAT-13`) with `SHA256SUMS.txt` checksum verification, `--tag v0.1.0 --locked` source build commands, Windows NTFS permission guidance, and a recommended server-side GitHub Actions secret-scanning workflow (`FEAT-12`).
 
 ## [0.1.0] - 2026-12-12
 

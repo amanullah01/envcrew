@@ -543,3 +543,230 @@ fn tc_12_03_git_hook_hardening_blocks_bypass_vectors_in_real_repo() {
     run_git(&["add", ".env.enc", ".env.example"]);
     assert!(run_hook().status.success());
 }
+
+#[test]
+fn tc_13_01_multi_key_yes_refuses_over_pinning_without_all_keys() {
+    let repo = TempDir::new().expect("repo");
+    let key1 = age::x25519::Identity::generate().to_public().to_string();
+    let key2 = age::x25519::Identity::generate().to_public().to_string();
+
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &key1, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+
+    let cfg_before = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config");
+    let multi_pub = repo.path().join("team.pub");
+    fs::write(&multi_pub, format!("{key1}\n{key2}\n")).expect("write team.pub");
+
+    // `--yes` without `--all-keys` must fail cleanly without modifying `.envlock.toml`.
+    envlock_cmd(repo.path())
+        .args(["add", "team.pub", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--all-keys"));
+    assert_eq!(
+        fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config"),
+        cfg_before
+    );
+
+    // Interactive default (`\n`) pins only key [1].
+    envlock_cmd(repo.path())
+        .args(["add", "team.pub", "--name", "teammate"])
+        .write_stdin("\n")
+        .assert()
+        .success();
+    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    assert_eq!(cfg.recipients.get("teammate"), Some(&key1));
+    assert!(!cfg.recipients.contains_key("teammate-2"));
+}
+
+#[test]
+fn tc_13_02_zeroize_and_atomic_secret_file_hardening() {
+    // 1. Static audit: `zeroize` in Cargo.toml and `Zeroizing` in crypto, lock, and unlock.
+    let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(
+        manifest
+            .lines()
+            .any(|l| l.trim_start().starts_with("zeroize ")),
+        "Cargo.toml must depend on `zeroize`"
+    );
+
+    for rel_path in [
+        "src/crypto.rs",
+        "src/commands/lock.rs",
+        "src/commands/unlock.rs",
+    ] {
+        let has_zeroizing = production_lines(&manifest_dir().join(rel_path))
+            .iter()
+            .any(|(_, line)| line.contains("Zeroizing"));
+        assert!(
+            has_zeroizing,
+            "{rel_path} must use `zeroize::Zeroizing` in production code"
+        );
+    }
+
+    // 2. Behavioral regression: atomic `.envlock-tmp` replacement, 0o600 enforcement, zero leftovers.
+    let dir = TempDir::new().expect("tempdir");
+    let secret_path = dir.path().join(".env");
+    let tmp_path = dir.path().join(".env.envlock-tmp");
+
+    crypto::write_secret_file(&secret_path, b"SECRET=first\n").expect("write new secret");
+    assert_eq!(fs::read(&secret_path).expect("read"), b"SECRET=first\n");
+    assert!(!tmp_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&secret_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Overwrite a loosened 0o644 file -> replaced atomically with 0o600.
+        fs::set_permissions(&secret_path, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+    }
+
+    crypto::write_secret_file(&secret_path, b"SECRET=second\n").expect("overwrite secret");
+    assert_eq!(fs::read(&secret_path).expect("read"), b"SECRET=second\n");
+    assert!(!tmp_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&secret_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Symlink refusal on both destination `path` and pre-existing `.envlock-tmp` symlink.
+        use std::os::unix::fs::symlink;
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, b"UNTOUCHED").expect("write victim");
+
+        let sym_dest = dir.path().join(".env.sym");
+        symlink(&victim, &sym_dest).expect("symlink dest");
+        let err_dest = crypto::write_secret_file(&sym_dest, b"NEW=1\n")
+            .expect_err("must refuse symlinked destination");
+        assert!(matches!(
+            err_dest,
+            crypto::CryptoError::SymlinkNotAllowed(_)
+        ));
+        assert_eq!(fs::read(&victim).expect("read victim"), b"UNTOUCHED");
+
+        let target_real = dir.path().join(".env.prod");
+        let sym_tmp = dir.path().join(".env.prod.envlock-tmp");
+        symlink(&victim, &sym_tmp).expect("symlink .envlock-tmp");
+        let err_tmp = crypto::write_secret_file(&target_real, b"NEW=2\n")
+            .expect_err("must refuse symlinked .envlock-tmp");
+        assert!(matches!(err_tmp, crypto::CryptoError::SymlinkNotAllowed(_)));
+        assert_eq!(fs::read(&victim).expect("read victim"), b"UNTOUCHED");
+        assert!(!target_real.exists());
+    }
+}
+
+fn is_sha_pinned_uses_value(value: &str) -> bool {
+    let trimmed = value.trim().trim_matches('"').trim_matches('\'');
+    let Some((action_ref, rest)) = trimmed.split_once('@') else {
+        return false;
+    };
+    if action_ref.is_empty() || action_ref.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let sha = match rest.split_once('#') {
+        Some((before_comment, _)) => {
+            if !before_comment.ends_with(char::is_whitespace) {
+                return false;
+            }
+            before_comment.trim_end()
+        }
+        None => rest.trim_end(),
+    };
+    sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn assert_all_uses_sha_pinned(workflow_name: &str, text: &str) {
+    let mut count = 0usize;
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let after_dash = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim_start();
+        if let Some(uses_val) = after_dash.strip_prefix("uses:") {
+            count += 1;
+            assert!(
+                is_sha_pinned_uses_value(uses_val),
+                "{workflow_name}:{} `uses:` is not pinned to a 40-char hex SHA: {line}",
+                idx + 1
+            );
+        }
+    }
+    assert!(count > 0, "{workflow_name} must contain `uses:` steps");
+}
+
+#[test]
+fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
+    let root = manifest_dir();
+
+    // 1. `.github/workflows/release.yml`
+    let release_yml = fs::read_to_string(root.join(".github/workflows/release.yml"))
+        .expect("read release.yml")
+        .replace("\r\n", "\n");
+    let release_top_perms = release_yml
+        .split("\njobs:")
+        .next()
+        .expect("release.yml header before jobs:");
+    assert!(
+        release_top_perms.contains("permissions:\n  contents: read"),
+        "release.yml must restrict top-level permissions to `contents: read`"
+    );
+    assert!(
+        !release_top_perms.contains("contents: write"),
+        "release.yml must not grant top-level `contents: write`"
+    );
+    let publish_section = release_yml
+        .split("\n  publish:")
+        .nth(1)
+        .expect("release.yml must define `publish:` job");
+    assert!(publish_section.contains("contents: write"));
+    assert!(publish_section.contains("id-token: write"));
+    assert!(publish_section.contains("attestations: write"));
+    assert!(
+        !release_yml.contains("rust-cache"),
+        "release.yml must not use rust-cache"
+    );
+    assert!(
+        release_yml.contains("actions/attest-build-provenance@"),
+        "release.yml must attest build provenance"
+    );
+    assert_all_uses_sha_pinned("release.yml", &release_yml);
+
+    // 2. `.github/workflows/ci.yml`
+    let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replace("\r\n", "\n");
+    let ci_top_perms = ci_yml
+        .split("\njobs:")
+        .next()
+        .expect("ci.yml header before jobs:");
+    assert!(
+        ci_top_perms.contains("permissions:\n  contents: read"),
+        "ci.yml must restrict top-level permissions to `contents: read`"
+    );
+    assert!(
+        ci_yml.contains("grep -iE"),
+        "ci.yml `.env` scan must use case-insensitive `grep -iE`"
+    );
+    assert!(
+        ci_yml.contains("cargo audit"),
+        "ci.yml must run `cargo audit`"
+    );
+    assert_all_uses_sha_pinned("ci.yml", &ci_yml);
+
+    // 3. `.github/dependabot.yml`
+    let dependabot = fs::read_to_string(root.join(".github/dependabot.yml"))
+        .expect("read dependabot.yml")
+        .replace("\r\n", "\n");
+    assert!(dependabot.contains("github-actions"));
+    assert!(dependabot.contains("cargo"));
+}

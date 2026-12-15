@@ -14,6 +14,7 @@ use envlock::crypto::{
     load_identities_with_passphrase, parse_recipient, CryptoError, IdentitySource,
 };
 use tempfile::TempDir;
+use zeroize::Zeroizing;
 
 fn generate_ssh_key(
     dir: &Path,
@@ -91,25 +92,27 @@ fn tc_04_02_multi_recipient_age_ssh_ed25519_and_ssh_rsa_round_trip() {
 
     // 1. age x25519 decrypts
     let dec_age = decrypt_bytes(ciphertext.as_bytes(), &age_id).expect("age decrypt");
-    assert_eq!(dec_age, plaintext);
+    assert_eq!(dec_age.as_slice(), plaintext);
 
     // 2. ssh-ed25519 decrypts
-    let ed_ids =
-        load_identities_with_passphrase(&IdentitySource::File(ed_priv), |_| Ok(String::new()))
-            .expect("load ed25519");
+    let ed_ids = load_identities_with_passphrase(&IdentitySource::File(ed_priv), |_| {
+        Ok(Zeroizing::new(String::new()))
+    })
+    .expect("load ed25519");
     let dec_ed =
         decrypt_bytes_with_identities(ciphertext.as_bytes(), ed_ids.iter().map(|i| i.as_ref()))
             .expect("ed25519 decrypt");
-    assert_eq!(dec_ed, plaintext);
+    assert_eq!(dec_ed.as_slice(), plaintext);
 
     // 3. ssh-rsa decrypts
-    let rsa_ids =
-        load_identities_with_passphrase(&IdentitySource::File(rsa_priv), |_| Ok(String::new()))
-            .expect("load rsa");
+    let rsa_ids = load_identities_with_passphrase(&IdentitySource::File(rsa_priv), |_| {
+        Ok(Zeroizing::new(String::new()))
+    })
+    .expect("load rsa");
     let dec_rsa =
         decrypt_bytes_with_identities(ciphertext.as_bytes(), rsa_ids.iter().map(|i| i.as_ref()))
             .expect("rsa decrypt");
-    assert_eq!(dec_rsa, plaintext);
+    assert_eq!(dec_rsa.as_slice(), plaintext);
 }
 
 #[test]
@@ -128,18 +131,18 @@ fn tc_04_03_passphrase_protected_ssh_key_and_unauthorized_ssh_key() {
     // Correct passphrase decrypts cleanly
     let good_ids =
         load_identities_with_passphrase(&IdentitySource::File(enc_priv.clone()), move |_| {
-            Ok(passphrase.to_string())
+            Ok(Zeroizing::new(passphrase.to_string()))
         })
         .expect("load encrypted key");
     let decrypted =
         decrypt_bytes_with_identities(ciphertext.as_bytes(), good_ids.iter().map(|i| i.as_ref()))
             .expect("decrypt with correct passphrase");
-    assert_eq!(decrypted, plaintext);
+    assert_eq!(decrypted.as_slice(), plaintext);
 
     // Wrong passphrase fails cleanly without leaking passphrase or secret
     let wrong_pass = "definitely-wrong-passphrase-xyz";
     let bad_ids = load_identities_with_passphrase(&IdentitySource::File(enc_priv), move |_| {
-        Ok(wrong_pass.to_string())
+        Ok(Zeroizing::new(wrong_pass.to_string()))
     })
     .expect("load encrypted key with bad passphrase callback");
     let err =
@@ -151,9 +154,10 @@ fn tc_04_03_passphrase_protected_ssh_key_and_unauthorized_ssh_key() {
     assert!(!msg.contains("super_secret_token_999"));
 
     // Unpinned SSH key fails cleanly
-    let unauth_ids =
-        load_identities_with_passphrase(&IdentitySource::File(unauth_priv), |_| Ok(String::new()))
-            .expect("load unauthorized key");
+    let unauth_ids = load_identities_with_passphrase(&IdentitySource::File(unauth_priv), |_| {
+        Ok(Zeroizing::new(String::new()))
+    })
+    .expect("load unauthorized key");
     let err =
         decrypt_bytes_with_identities(ciphertext.as_bytes(), unauth_ids.iter().map(|i| i.as_ref()))
             .expect_err("unauthorized key must fail");

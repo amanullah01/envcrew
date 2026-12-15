@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.1.0`
 > **Total Tracked Test Cases:** `48` (`TC-01-01` – `TC-13-04`)
-> **Test Cases Passed:** `44 / 48` (`91.7%`)
+> **Test Cases Passed:** `48 / 48` (`100%`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -177,7 +177,7 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-13-01` | Unit & CLI (`add`) | Multi-key selection & `--all-keys` guard | `envlock add` on multi-key source: interactive `[1]`, `1,2`, `all`, `n`, and `--yes` without vs with `--all-keys` | Interactive default pins key `[1]`; `--yes` without `--all-keys` refuses multi-key over-pinning; `--yes --all-keys` pins all | `PENDING` |
-| `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envlock-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envlock-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PENDING` |
-| `TC-13-03` | Static Audit (`security_audit.rs`) | CI & release workflow supply-chain audit | Inspect `ci.yml`, `release.yml`, and `dependabot.yml` | `release.yml` uses top-level `contents: read`, no `rust-cache`, provenance attestation, SHA-pinned actions, and `ci.yml` runs `cargo audit` + case-insensitive `.env` check | `PENDING` |
-| `TC-13-04` | Multi-OS GitHub CI | Full Wave 5–6 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-13-04` pass across all 3 OS targets | `PENDING` |
+| `TC-13-01` | Unit & CLI (`add`) | Multi-key selection & `--all-keys` guard | `envlock add` on multi-key source: interactive `[1]`, `1,2`, `all`, `n`, and `--yes` without vs with `--all-keys` | Interactive default pins key `[1]`; `--yes` without `--all-keys` refuses multi-key over-pinning; `--yes --all-keys` pins all | `PASSED` |
+| `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envlock-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envlock-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PASSED` |
+| `TC-13-03` | Static Audit (`security_audit.rs`) | CI & release workflow supply-chain audit | Inspect `ci.yml`, `release.yml`, and `dependabot.yml` | `release.yml` uses top-level `contents: read`, no `rust-cache`, provenance attestation, SHA-pinned actions, and `ci.yml` runs `cargo audit` + case-insensitive `.env` check | `PASSED` |
+| `TC-13-04` | Multi-OS GitHub CI | Full Wave 5–6 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-13-04` pass across all 3 OS targets | `PASSED` |

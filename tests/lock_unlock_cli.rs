@@ -145,7 +145,7 @@ fn tc_07_01_lock_crlf_env_writes_lf_enc_and_example_offline() {
     );
 
     let decrypted = crypto::decrypt_bytes(&enc_bytes, &age_id).expect("decrypt with age key");
-    assert_eq!(decrypted, raw_crlf);
+    assert_eq!(decrypted.as_slice(), raw_crlf);
 }
 
 #[test]
@@ -1063,7 +1063,7 @@ API= # prev: sk_live_PREV\n"
     // Encrypted .env.enc still decrypts to exact original .env.
     let enc_bytes = fs::read(repo.path().join(".env.enc")).expect("read .env.enc");
     let decrypted = crypto::decrypt_bytes(&enc_bytes, &age_id).expect("decrypt");
-    assert_eq!(decrypted, raw_env.as_bytes());
+    assert_eq!(decrypted.as_slice(), raw_env.as_bytes());
 }
 
 #[test]
@@ -1094,4 +1094,38 @@ API_KEY=prod_secret_987\n";
     assert!(!stdout.contains("sk_live_123456789"));
     assert!(!stdout.contains("sk_live_"));
     assert!(!stdout.contains("prod_secret_987"));
+}
+
+#[test]
+fn tc_13_02_lock_and_unlock_leave_no_envlock_tmp_and_enforce_0600() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let keys = TempDir::new().expect("keys tempdir");
+    let age_id = age::x25519::Identity::generate();
+    let age_pub = age_id.to_public().to_string();
+    let key_path = write_age_key(keys.path(), "alice.age", &age_id);
+    save_config(repo.path(), "dev", &[("alice", &age_pub)]);
+
+    fs::write(repo.path().join(".env"), "API_KEY=atomic_secret\n").expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    assert!(!repo.path().join(".env.enc.envlock-tmp").exists());
+    assert!(!repo.path().join(".env.example.envlock-tmp").exists());
+
+    // Loosen .env permissions & replace contents, then `unlock --force` replaces atomically with 0600.
+    fs::write(repo.path().join(".env"), "API_KEY=stale\n").expect("write stale");
+    #[cfg(unix)]
+    set_mode_0644(&repo.path().join(".env"));
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&key_path)
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(repo.path().join(".env")).expect("read .env"),
+        "API_KEY=atomic_secret\n"
+    );
+    assert!(!repo.path().join(".env.envlock-tmp").exists());
+    #[cfg(unix)]
+    assert_eq!(file_mode(&repo.path().join(".env")), 0o600);
 }

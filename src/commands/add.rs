@@ -29,11 +29,22 @@ enum TargetOrigin {
     Inline,
 }
 
-/// Entrypoint called by CLI dispatch (`src/lib.rs`).
+/// Entrypoint preserved for backward compatibility (`all_keys = false`).
 pub fn run(target: String, env: String, name: Option<String>, yes: bool) -> Result<()> {
+    run_with_options(target, env, name, yes, false)
+}
+
+/// Entrypoint called by CLI dispatch (`src/lib.rs`).
+pub fn run_with_options(
+    target: String,
+    env: String,
+    name: Option<String>,
+    yes: bool,
+    all_keys: bool,
+) -> Result<()> {
     let repo_root =
         std::env::current_dir().context("failed to determine current working directory")?;
-    run_in(&repo_root, &target, &env, name.as_deref(), yes)
+    run_in_with_options(&repo_root, &target, &env, name.as_deref(), yes, all_keys)
 }
 
 /// Execute `envlock add` rooted at `repo_root` using process `stdin`/`stdout`/`stderr`.
@@ -44,16 +55,30 @@ pub fn run_in(
     name: Option<&str>,
     yes: bool,
 ) -> Result<()> {
+    run_in_with_options(repo_root, target, env, name, yes, false)
+}
+
+/// Execute `envlock add` rooted at `repo_root` with explicit `all_keys` option.
+pub fn run_in_with_options(
+    repo_root: &Path,
+    target: &str,
+    env: &str,
+    name: Option<&str>,
+    yes: bool,
+    all_keys: bool,
+) -> Result<()> {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    run_in_with_io(
+    run_in_with_config_and_io_options(
         repo_root,
+        None,
         target,
         env,
         name,
         yes,
+        all_keys,
         &mut reader,
         &mut stdout,
         &mut stderr,
@@ -72,13 +97,13 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    run_in_with_config_and_io(
-        repo_root, None, target, env, name, yes, reader, stdout, stderr,
+    run_in_with_config_and_io_options(
+        repo_root, None, target, env, name, yes, false, reader, stdout, stderr,
     )
 }
 
 /// Deterministic, testable implementation of `envlock add` accepting an explicit
-/// trust-store `config_dir` and injected I/O streams.
+/// trust-store `config_dir` and injected I/O streams (`all_keys = false`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
@@ -87,6 +112,26 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     env: &str,
     name: Option<&str>,
     yes: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_config_and_io_options(
+        repo_root, config_dir, target, env, name, yes, false, reader, stdout, stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock add` accepting an explicit
+/// trust-store `config_dir`, `all_keys` option, and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    target: &str,
+    env: &str,
+    name: Option<&str>,
+    yes: bool,
+    all_keys: bool,
     reader: &mut R,
     stdout: &mut W,
     stderr: &mut E,
@@ -135,33 +180,20 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
         )?;
     }
 
-    // 4. TOFU Confirmation.
-    if !yes {
-        write!(stdout, "Add recipient(s) to environment '{env}'? [y/N]: ")?;
-        stdout.flush()?;
-
-        let mut response = String::new();
-        let bytes_read = reader
-            .read_line(&mut response)
-            .context("failed to read confirmation from stdin")?;
-        let accepted =
-            bytes_read > 0 && matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes");
-        if !accepted {
-            return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
-        }
-    }
+    // 4. TOFU Confirmation / Selective Multi-Key Pinning.
+    let selected = select_candidates(candidates, env, yes, all_keys, reader, stdout)?;
 
     // 5. Assign aliases and pin verbatim keys in `.envlock.toml`.
-    let base_alias = determine_base_alias(explicit_name.as_deref(), &origin, &candidates);
-    let mut pinned = Vec::with_capacity(candidates.len());
-    let mut used_in_batch = Vec::with_capacity(candidates.len());
+    let base_alias = determine_base_alias(explicit_name.as_deref(), &origin, &selected);
+    let mut pinned = Vec::with_capacity(selected.len());
+    let mut used_in_batch = Vec::with_capacity(selected.len());
 
-    for (idx, candidate) in candidates.iter().enumerate() {
+    for (idx, candidate) in selected.iter().enumerate() {
         let alias = assign_alias(
             &config,
             &base_alias,
             idx,
-            candidates.len(),
+            selected.len(),
             explicit_name.is_some(),
             &candidate.raw_key,
             &used_in_batch,
@@ -201,6 +233,125 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     }
 
     Ok(())
+}
+
+fn select_candidates<R: BufRead, W: Write>(
+    candidates: Vec<CandidateKey>,
+    env: &str,
+    yes: bool,
+    all_keys: bool,
+    reader: &mut R,
+    stdout: &mut W,
+) -> Result<Vec<CandidateKey>> {
+    if candidates.len() <= 1 {
+        if !yes {
+            write!(stdout, "Add recipient(s) to environment '{env}'? [y/N]: ")?;
+            stdout.flush()?;
+
+            let mut response = String::new();
+            let bytes_read = reader
+                .read_line(&mut response)
+                .context("failed to read confirmation from stdin")?;
+            let accepted = bytes_read > 0
+                && matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+            if !accepted {
+                return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+            }
+        }
+        return Ok(candidates);
+    }
+
+    let count = candidates.len();
+    if yes && !all_keys {
+        bail!(
+            "target returned {count} compatible public keys; re-run interactively to select specific key(s) or pass --all-keys with --yes to pin all {count} keys"
+        );
+    }
+
+    if yes && all_keys {
+        return Ok(candidates);
+    }
+
+    if all_keys {
+        write!(
+            stdout,
+            "Add all {count} recipient(s) to environment '{env}'? [y/N]: "
+        )?;
+        stdout.flush()?;
+
+        let mut response = String::new();
+        let bytes_read = reader
+            .read_line(&mut response)
+            .context("failed to read confirmation from stdin")?;
+        let accepted =
+            bytes_read > 0 && matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        if !accepted {
+            return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+        }
+        return Ok(candidates);
+    }
+
+    write!(
+        stdout,
+        "Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: "
+    )?;
+    stdout.flush()?;
+
+    let mut response = String::new();
+    let bytes_read = reader
+        .read_line(&mut response)
+        .context("failed to read key selection from stdin")?;
+    if bytes_read == 0 {
+        return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+    }
+
+    let trimmed = response.trim();
+    if matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "n" | "no" | "q" | "quit" | "cancel"
+    ) {
+        return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+    }
+
+    if trimmed.is_empty() {
+        return Ok(candidates.into_iter().take(1).collect());
+    }
+
+    if matches!(trimmed.to_ascii_lowercase().as_str(), "all" | "*") {
+        return Ok(candidates);
+    }
+
+    let mut selected_indices = Vec::new();
+    for raw_token in trimmed.split(',') {
+        let token = raw_token.trim();
+        if token.is_empty() {
+            bail!(
+                "invalid key selection `{trimmed}`; enter comma-separated key numbers (e.g. 1,2), `all`, or `n` to cancel"
+            );
+        }
+        let idx: usize = token.parse().map_err(|_| {
+            anyhow!(
+                "invalid key selection `{token}`; enter comma-separated key numbers (e.g. 1,2), `all`, or `n` to cancel"
+            )
+        })?;
+        if idx == 0 || idx > count {
+            bail!("key index {idx} out of range (expected 1..={count})");
+        }
+        let zero_based = idx - 1;
+        if !selected_indices.contains(&zero_based) {
+            selected_indices.push(zero_based);
+        }
+    }
+
+    let mut selected = Vec::with_capacity(selected_indices.len());
+    for idx in selected_indices {
+        let candidate = candidates
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| anyhow!("key index {} out of range (expected 1..={count})", idx + 1))?;
+        selected.push(candidate);
+    }
+    Ok(selected)
 }
 
 fn validate_env_name_early(env: &str) -> Result<()> {
@@ -690,5 +841,375 @@ mod tests {
         assert!(err_res
             .to_string()
             .contains("failed to read public key file"));
+    }
+
+    const SAMPLE_ED25519_SECOND: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea rfc8032-test1";
+    const SAMPLE_AGE_THIRD: &str = SAMPLE_AGE;
+
+    fn write_three_key_pub(dir: &Path) {
+        let pub_path = dir.join("team.pub");
+        fs::write(
+            &pub_path,
+            format!("{SAMPLE_ED25519}\n{SAMPLE_ED25519_SECOND}\n{SAMPLE_AGE_THIRD}\n"),
+        )
+        .expect("write team.pub");
+    }
+
+    #[test]
+    fn tc_13_01_single_key_preserves_yn_prompt() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        let mut input = Cursor::new(b"y\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            SAMPLE_ED25519,
+            "dev",
+            None,
+            false,
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("single key confirmation should succeed");
+
+        let stdout_str = String::from_utf8(out).expect("utf8");
+        assert!(stdout_str.contains("Add recipient(s) to environment 'dev'? [y/N]: "));
+        assert!(!stdout_str.contains("Select key(s) to add"));
+    }
+
+    #[test]
+    fn tc_13_01_multi_key_empty_enter_defaults_to_first_key_without_suffix() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        write_three_key_pub(dir.path());
+
+        let mut input = Cursor::new(b"\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            false,
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("empty enter should select key 1");
+
+        let stdout_str = String::from_utf8(out).expect("utf8");
+        assert!(
+            stdout_str.contains("Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: ")
+        );
+
+        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(loaded.recipients.len(), 1);
+        assert_eq!(
+            loaded.recipients.get("team").map(String::as_str),
+            Some(SAMPLE_ED25519)
+        );
+        assert_eq!(loaded.env["dev"].recipients, vec!["team"]);
+    }
+
+    #[test]
+    fn tc_13_01_multi_key_comma_selection_and_deduplication() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        write_three_key_pub(dir.path());
+
+        let mut input = Cursor::new(b"1, 3, 1\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            Some("alice"),
+            false,
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("comma selection should succeed");
+
+        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(loaded.recipients.len(), 2);
+        assert_eq!(
+            loaded.recipients.get("alice").map(String::as_str),
+            Some(SAMPLE_ED25519)
+        );
+        assert_eq!(
+            loaded.recipients.get("alice-2").map(String::as_str),
+            Some(SAMPLE_AGE_THIRD)
+        );
+        assert_eq!(loaded.env["dev"].recipients, vec!["alice", "alice-2"]);
+    }
+
+    #[test]
+    fn tc_13_01_multi_key_all_and_star_select_all_keys() {
+        for reply in [b"all\n".as_slice(), b"*\n".as_slice()] {
+            let dir = init_repo();
+            let cfg_dir = TempDir::new().expect("cfg tempdir");
+            write_three_key_pub(dir.path());
+
+            let mut input = Cursor::new(reply);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+
+            run_in_with_config_and_io_options(
+                dir.path(),
+                Some(cfg_dir.path()),
+                "team.pub",
+                "dev",
+                None,
+                false,
+                false,
+                &mut input,
+                &mut out,
+                &mut err,
+            )
+            .expect("all/* should select all keys");
+
+            let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+            assert_eq!(loaded.recipients.len(), 3);
+            assert_eq!(
+                loaded.recipients.get("team").map(String::as_str),
+                Some(SAMPLE_ED25519)
+            );
+            assert_eq!(
+                loaded.recipients.get("team-2").map(String::as_str),
+                Some(SAMPLE_ED25519_SECOND)
+            );
+            assert_eq!(
+                loaded.recipients.get("team-3").map(String::as_str),
+                Some(SAMPLE_AGE_THIRD)
+            );
+        }
+    }
+
+    #[test]
+    fn tc_13_01_multi_key_cancel_and_eof_leave_config_untouched() {
+        for reply in [
+            b"n\n".as_slice(),
+            b"NO\n".as_slice(),
+            b"q\n".as_slice(),
+            b"quit\n".as_slice(),
+            b"cancel\n".as_slice(),
+            b"".as_slice(),
+        ] {
+            let dir = init_repo();
+            let cfg_dir = TempDir::new().expect("cfg tempdir");
+            write_three_key_pub(dir.path());
+            let before =
+                fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+
+            let mut input = Cursor::new(reply);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+
+            let err_res = run_in_with_config_and_io_options(
+                dir.path(),
+                Some(cfg_dir.path()),
+                "team.pub",
+                "dev",
+                None,
+                false,
+                false,
+                &mut input,
+                &mut out,
+                &mut err,
+            )
+            .expect_err("cancel/EOF must fail");
+
+            assert!(err_res
+                .to_string()
+                .contains("cancelled — `.envlock.toml` was not modified"));
+            let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+            assert_eq!(before, after);
+            assert!(!trust::trust_store_path(Some(cfg_dir.path()))
+                .expect("trust path")
+                .exists());
+        }
+    }
+
+    #[test]
+    fn tc_13_01_multi_key_invalid_and_out_of_range_selections_fail_cleanly() {
+        for bad in [
+            b"0\n".as_slice(),
+            b"4\n".as_slice(),
+            b"99\n".as_slice(),
+            b"abc\n".as_slice(),
+            b"1,,2\n".as_slice(),
+            b",\n".as_slice(),
+        ] {
+            let dir = init_repo();
+            let cfg_dir = TempDir::new().expect("cfg tempdir");
+            write_three_key_pub(dir.path());
+            let before =
+                fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+
+            let mut input = Cursor::new(bad);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+
+            let err_res = run_in_with_config_and_io_options(
+                dir.path(),
+                Some(cfg_dir.path()),
+                "team.pub",
+                "dev",
+                None,
+                false,
+                false,
+                &mut input,
+                &mut out,
+                &mut err,
+            )
+            .expect_err("invalid selection must fail");
+
+            let msg = err_res.to_string();
+            assert!(
+                msg.contains("out of range") || msg.contains("invalid key selection"),
+                "unexpected error message: {msg}"
+            );
+            let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+            assert_eq!(before, after);
+            assert!(!trust::trust_store_path(Some(cfg_dir.path()))
+                .expect("trust path")
+                .exists());
+        }
+    }
+
+    #[test]
+    fn tc_13_01_yes_without_all_keys_errors_on_multi_key_without_modifying_config() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        write_three_key_pub(dir.path());
+        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+
+        let mut input = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        let err_res = run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            true,
+            false,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect_err("--yes without --all-keys must fail on multi-key target");
+
+        let msg = err_res.to_string();
+        assert!(msg.contains("3"), "should mention candidate count: {msg}");
+        assert!(
+            msg.contains("--all-keys"),
+            "should mention --all-keys: {msg}"
+        );
+        let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+        assert_eq!(before, after);
+        assert!(!trust::trust_store_path(Some(cfg_dir.path()))
+            .expect("trust path")
+            .exists());
+    }
+
+    #[test]
+    fn tc_13_01_yes_with_all_keys_pins_all_without_prompt() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        write_three_key_pub(dir.path());
+
+        let mut input = Cursor::new(b"");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            true,
+            true,
+            &mut input,
+            &mut out,
+            &mut err,
+        )
+        .expect("--yes --all-keys should succeed");
+
+        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(loaded.recipients.len(), 3);
+        let stdout_str = String::from_utf8(out).expect("utf8");
+        assert!(!stdout_str.contains("Add all 3"));
+        assert!(!stdout_str.contains("Select key(s)"));
+    }
+
+    #[test]
+    fn tc_13_01_interactive_all_keys_prompts_confirmation_and_supports_cancel() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        write_three_key_pub(dir.path());
+
+        // Cancel on 'n'
+        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+        let mut cancel_in = Cursor::new(b"n\n");
+        let mut cancel_out = Vec::new();
+        let mut cancel_err = Vec::new();
+        let cancel_res = run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            false,
+            true,
+            &mut cancel_in,
+            &mut cancel_out,
+            &mut cancel_err,
+        )
+        .expect_err("declining all-keys prompt must cancel");
+        assert!(cancel_res.to_string().contains("cancelled"));
+        let cancel_stdout = String::from_utf8(cancel_out).expect("utf8");
+        assert!(cancel_stdout.contains("Add all 3 recipient(s) to environment 'dev'? [y/N]: "));
+        let after_cancel =
+            fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+        assert_eq!(before, after_cancel);
+
+        // Confirm on 'y'
+        let mut accept_in = Cursor::new(b"y\n");
+        let mut accept_out = Vec::new();
+        let mut accept_err = Vec::new();
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            false,
+            true,
+            &mut accept_in,
+            &mut accept_out,
+            &mut accept_err,
+        )
+        .expect("accepting all-keys prompt should pin all");
+        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(loaded.recipients.len(), 3);
     }
 }

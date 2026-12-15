@@ -29,6 +29,7 @@
 | **Error Handling** | `thiserror`, `anyhow` | Standard | Structured typed errors in domain modules (`thiserror`); ergonomic user-facing context chains in CLI handlers (`anyhow`). |
 | **OS Paths** | `dirs` | Standard | Cross-platform resolution of `<HOME>` and `<CONFIG_DIR>` without hardcoded `~` or `/`. |
 | **Passphrase Input** | `rpassword` | Standard | Secure no-echo terminal passphrase prompt for encrypted SSH private keys. |
+| **Memory Zeroization** | `zeroize` (`1`) | Standard | `Zeroizing<Vec<u8>>` / `Zeroizing<String>` wiping of decrypted secrets, inline keys, and passphrases on drop (`FEAT-13`). |
 | **Key Fingerprinting** | `sha2`, `base64` | Standard | Computing OpenSSH-compatible `SHA256:<base64>` public key fingerprints during TOFU verification. |
 | **Integration Testing** | `tempfile`, `assert_cmd`, `predicates` | `[dev-dependencies]` | Isolated filesystem sandboxes and black-box binary execution tests. |
 
@@ -39,10 +40,11 @@
 ```text
 envlock/
 ├── .github/
+│   ├── dependabot.yml           # Weekly github-actions & cargo dependency update PRs (FEAT-13)
 │   ├── pull_request_template.md
 │   └── workflows/
-│       ├── ci.yml               # Multi-OS (Linux, macOS, Windows) fmt, clippy, test & security gate
-│       └── release.yml          # Tag-triggered (`v*`) cross-platform binary & SHA256SUMS publisher
+│       ├── ci.yml               # Multi-OS fmt, clippy, test, cargo audit & case-insensitive .env gate (SHA-pinned)
+│       └── release.yml          # Uncached tag-triggered (`v*`) binary, SHA256SUMS & provenance publisher (SHA-pinned)
 ├── docs/
 │   └── GUIDE.md                 # End-user setup, SSH/multi-key guide, team workflow & troubleshooting
 ├── knowledge/                   # Living specification, architecture, workflows, features, tasks & rules
@@ -106,10 +108,12 @@ Every feature and PR **must** preserve all eight security invariants:
 | **Arbitrary Repo File Overwrite** | Malicious `.envlock.toml` points `file` or `example` at `scripts/setup.sh` or `Makefile` | `config.rs` strictly restricts profile basenames to `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` (`FEAT-10`). |
 | **Silent Recipient Injection / Key Swap in `.envlock.toml`** | Malicious PR or compromised branch adds attacker key (`lead-laptop`) or swaps `alice`'s key in `.envlock.toml` before victim runs `envlock lock` | **Invariant #3 & #5:** Approved recipient `SHA256:...` fingerprints are stored out-of-repo in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600`, symlink-guarded). `envlock lock` prints all recipient fingerprints and blocks unapproved additions/swaps behind a `stderr` warning + `[y/N]` prompt (unless `--yes`), paired with recommended `.github/CODEOWNERS` protection (`FEAT-11`). |
 | **Arbitrary Code Execution via `age` Plugins** | Malicious `.envlock.toml` contains `age1plugin...` recipient | **Invariant #2:** `crypto.rs` explicitly allowlists only `age1...` (Bech32 x25519), `ssh-ed25519`, and `ssh-rsa`. Plugin strings are rejected before `age` dispatch (`FEAT-04`). |
+| **Multi-Key Over-Pinning** | `@username` or `.pub` contains multiple keys including a retired/compromised laptop key | `envlock add` defaults interactive multi-key selection to `[1]` (`1`, `1,2`, `all`) and refuses `--yes` without `--all-keys` (`FEAT-13`). |
 | **Remote Key Swap / GitHub Compromise** | Attacker adds rogue key to teammate's GitHub profile prior to `lock` | **Invariant #3 (TOFU):** Keys are fetched *only* during `envlock add`, verified by SHA-256 fingerprint, and pinned verbatim in `.envlock.toml`. `envlock lock` never touches the network (`FEAT-06`, `FEAT-07`). |
-| **Multi-User Local Read Exposure** | Shared Unix workstation or container reads unlocked `.env` | **Invariant #5:** `envlock unlock` creates/sets `.env` permissions to `0o600` (`rw-------`) via `#[cfg(unix)]` (`FEAT-04`, `FEAT-07`). |
-| **Secret Leakage in Logs / `.env.example` / Crash Output** | Parser error, debug print, or commented-out `.env` secrets (`# OLD_KEY=sk_live_...`) leak into output or `.env.example` | **Invariant #8:** Errors report line numbers and key names only—never raw line values or decrypted buffers. Parser scrubs commented-out assignments, strips inline comments by default (`--keep-inline-comments` opt-in), and warns by line number only on suspicious kept comments (`FEAT-03`, `FEAT-04`, `FEAT-12`). |
+| **Multi-User Local Read / Symlink Race** | Shared Unix workstation reads unlocked `.env` or races temp/destination symlink | **Invariant #5:** `envlock unlock` writes atomically via exclusive `<filename>.envlock-tmp` (`create_new`, `0o600` at open + `set_permissions` on `#[cfg(unix)]`, `sync_all`, `rename`) and refuses symlinks on both temp and destination paths (`FEAT-04`, `FEAT-07`, `FEAT-13`). |
+| **Secret Leakage in Logs / Memory / `.env.example` / Crash Output** | Parser error, debug print, residual heap buffer, or commented-out `.env` secrets (`# OLD_KEY=sk_live_...`) leak secrets | **Invariant #8:** Errors report line numbers and key names only—never raw line values or decrypted buffers. Parser scrubs commented-out assignments, strips inline comments by default (`--keep-inline-comments` opt-in), and warns by line number only on suspicious kept comments (`FEAT-12`); `zeroize::Zeroizing` wipes plaintext, inline keys, and passphrases on drop (`FEAT-13`). |
 | **Command Injection / Binary Hijacking** | Malicious `$PATH` intercepts `ssh` or `age` subprocess | **Invariant #4:** Zero `std::process::Command` calls for crypto or Git operations; 100% in-process Rust crates (`FEAT-04`, `FEAT-05`). |
+| **CI/CD & Release Supply-Chain Tampering** | Mutable action tags, cached release artifacts, or unverified binary downloads | All actions in `ci.yml` / `release.yml` pinned to verified 40-char commit SHAs (with weekly Dependabot), `release.yml` uses top-level `contents: read` (write/OIDC scoped to `publish`), zero build cache in `release.yml`, `actions/attest-build-provenance`, `SHA256SUMS.txt`, and `cargo audit` (`FEAT-13`). |
 | **Stale Access After Teammate Offboarding** | Removed user decrypts historical Git commits | `envlock remove` emits mandatory high-visibility warning requiring immediate re-`lock` and credential rotation (`FEAT-06`). |
 
 ### 4.2 Mandatory Security Invariants Checklist
@@ -121,7 +125,7 @@ Every feature and PR **must** preserve all eight security invariants:
 5. **INV-SEC-05 (Restrictive File Permissions):** Set `0o600` on unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` (with `0o700` on newly created `<CONFIG_DIR>/envlock`) on Unix (`#[cfg(unix)]`); compile cleanly on Windows without Unix imports.
 6. **INV-SEC-06 (Plaintext Leak Prevention):** Enforce `.gitignore` rules on `init` (and verify coverage at runtime on `lock`/`unlock`) and provide hardened LF-normalized `pre-commit` hook (`0o755` on Unix) blocking non-ASCII, case-insensitive `.ENV`, renamed plaintext `.env`, and unarmored `.env*.enc`.
 7. **INV-SEC-07 (Zero Telemetry):** Zero analytics, crash reporting, or background network calls anywhere in the binary.
-8. **INV-SEC-08 (Memory & Error Hygiene):** Never log, display, or include plaintext secret values in errors, warnings, diffs, or panic messages; scrub commented-out assignments and default-strip inline comments in `.env.example`.
+8. **INV-SEC-08 (Memory & Error Hygiene):** Never log, display, or include plaintext secret values in errors, warnings, diffs, or panic messages; scrub commented-out assignments and default-strip inline comments in `.env.example`; wrap decrypted plaintext, inline identity keys, and passphrases in `zeroize::Zeroizing` (`FEAT-13`).
 
 ---
 

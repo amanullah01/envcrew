@@ -8,6 +8,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
+use zeroize::Zeroizing;
 
 use crate::config::EnvlockConfig;
 use crate::{crypto, env_parser, git, trust};
@@ -123,7 +124,7 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
     git::verify_gitignore_protects_secrets(repo_root)?;
 
     let plaintext = match fs::read(&paths.file) {
-        Ok(bytes) => bytes,
+        Ok(bytes) => Zeroizing::new(bytes),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(anyhow!(
                 "plaintext environment file `{}` not found — create it or run `envlock unlock` first",
@@ -224,6 +225,7 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
 
     let armored = crypto::encrypt_armored(&plaintext, &recipient_keys)
         .context("failed to encrypt environment secrets")?;
+    drop(plaintext);
     if armored.as_bytes().contains(&b'\r') {
         return Err(anyhow!(
             "internal error: encrypted output for `{}` contained carriage returns",
@@ -407,7 +409,7 @@ mod tests {
         assert_eq!(example, "# App config\nexport DATABASE_URL=\nAPI_KEY=\n");
 
         let decrypted = crypto::decrypt_bytes(&enc_bytes, &id).expect("decrypt");
-        assert_eq!(decrypted, raw_env);
+        assert_eq!(decrypted.as_slice(), raw_env);
     }
 
     #[test]
