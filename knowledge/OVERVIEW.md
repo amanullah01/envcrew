@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 5–6 Security Hardening Complete — FEAT-12 (PR #19) & FEAT-13 (PR #20) merged to main; ready for v0.2.0 tag release` |
+| **Current Phase** | `v0.2.0 Released — Wave 5–6 Security Hardening (FEAT-10..13) & dependency updates shipped on main` |
 | **Features Completed** | `13 / 13` (`100%`) — *`FEAT-01`..`FEAT-13` completed* |
 | **Tasks Completed** | `45 / 45` (`100%`) |
 | **Test Cases Passed** | `48 / 48` (`100%`) — `TC-01-01`..`TC-13-04` PASSED; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` — All tracked Wave 1–6 features (`FEAT-01`..`FEAT-13`) merged to `main` via PR #19 & PR #20; ready for `v0.2.0` tag release |
-| **Recommended Model Tier (Next Feature)** | `N/A (v0.2.0 Tag Release)` |
+| **Current / Next Feature to Start** | `None` — All tracked Wave 1–6 features (`FEAT-01`..`FEAT-13`) released in `v0.2.0` |
+| **Recommended Model Tier (Next Feature)** | `N/A` |
 | **Current / Next Task to Resume** | `None` (`TASK-13-04` `COMPLETED`) |
-| **Required Feature Branch** | `main` (`v0.2.0` tag release) |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) released on `main`. Post-`v0.1.0` security audit remediations completed across Wave 5 (`FEAT-10`..`12`) and Wave 6 (`FEAT-13`). |
+| **Required Feature Branch** | `main` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) and `v0.2.0` (`FEAT-10`..`13` security hardening + dependency updates) released on `main`. |
 | **Last Updated** | `2026-12-15` |
 
 ---
