@@ -40,6 +40,7 @@ pub fn run(cli: Cli) -> Result<()> {
             yes,
             trust_fingerprints,
             keep_inline_comments,
+            strip_comments,
             sign,
             identity,
             file,
@@ -47,7 +48,10 @@ pub fn run(cli: Cli) -> Result<()> {
             &env,
             yes,
             &trust_fingerprints,
-            keep_inline_comments,
+            commands::lock::ExampleOptions {
+                keep_inline_comments,
+                strip_comments,
+            },
             commands::lock::SigningOptions {
                 sign,
                 identity: identity.as_deref(),

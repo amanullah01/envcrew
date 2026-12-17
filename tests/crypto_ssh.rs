@@ -5,6 +5,8 @@
 //! fresh ephemeral keypairs at test time (never committing private keys) while
 //! keeping `src/` 100% free of external process invocations (`INV-SEC-04`).
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

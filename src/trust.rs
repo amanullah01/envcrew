@@ -111,6 +111,10 @@ pub struct EnvTrustRecord {
     /// The operator chose to accept unsigned files here (`FEAT-16`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_unsigned: bool,
+    /// `local_keys` seen on this machine, so `lock` notices a push that drops
+    /// one and would expose the developer's own value (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub local_keys: BTreeSet<String>,
 }
 
 impl EnvTrustRecord {
@@ -175,9 +179,20 @@ pub struct TrustAuditReport {
     pub pinned_encrypted: Option<PathBuf>,
     pub allowed_signers: BTreeSet<String>,
     pub require_signature: bool,
+    /// `local_keys` remembered on this machine.
+    pub pinned_local_keys: BTreeSet<String>,
 }
 
 impl TrustAuditReport {
+    /// Remembered local keys that `.envlock.toml` no longer lists, sorted.
+    pub fn removed_local_keys(&self, current: &[String]) -> Vec<&str> {
+        self.pinned_local_keys
+            .iter()
+            .filter(|key| !current.contains(key))
+            .map(String::as_str)
+            .collect()
+    }
+
     /// Returns `true` if any recipient is `New`, `KeyChanged`, or `Removed`.
     pub fn has_recipient_changes(&self) -> bool {
         self.diffs
@@ -518,6 +533,7 @@ pub fn audit_env_trust(
             pinned_encrypted: None,
             allowed_signers: BTreeSet::new(),
             require_signature: false,
+            pinned_local_keys: BTreeSet::new(),
         });
     };
 
@@ -572,6 +588,7 @@ pub fn audit_env_trust(
         pinned_encrypted: record.pinned_encrypted.as_deref().map(normalize_rel_path),
         allowed_signers: record.allowed_signers.clone(),
         require_signature: record.require_signature,
+        pinned_local_keys: record.local_keys.clone(),
     })
 }
 
@@ -867,6 +884,41 @@ pub fn record_trusted_env(
     record.pinned_encrypted = Some(normalize_rel_path(paths.1));
 
     save_trust_store(&store, config_dir)
+}
+
+/// Remember `current` as local keys of `(repo_root, env)` and forget those in
+/// `approved_removals`. Other remembered keys stay, so a removal the developer
+/// never confirmed is still noticed later. Writes only when something changes.
+pub fn remember_local_keys(
+    repo_root: &Path,
+    env: &str,
+    current: &[String],
+    approved_removals: &[&str],
+    config_dir: Option<&Path>,
+) -> Result<(), TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let mut keys = store
+        .repos
+        .get(&repo_key)
+        .and_then(|envs| envs.get(env))
+        .map(|record| record.local_keys.clone())
+        .unwrap_or_default();
+    let before = keys.clone();
+    keys.retain(|key| !approved_removals.contains(&key.as_str()));
+    keys.extend(current.iter().cloned());
+    if keys == before {
+        return Ok(());
+    }
+    store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default()
+        .local_keys = keys;
+    save_trust_store(&store, config_dir)?;
+    Ok(())
 }
 
 /// Incrementally insert/update `recipients` `(alias, fingerprint)` for

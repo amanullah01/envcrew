@@ -13,15 +13,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envlock unlock --verify-signer <SHA256:...>` and `ENVLOCK_ALLOWED_SIGNERS` (`FEAT-16`) require a signature from a listed key.
 - `envlock trust --require-signature` / `--allow-signer <ALIAS_OR_FP>` (`FEAT-16`) store the same policy outside the repository; `--status` shows it, `--revoke` also accepts a signer fingerprint, and `--allow-unsigned` turns it off. Signing or verifying an environment once sets this policy automatically on machines with local trust.
 - `--file <PATH>` on `envlock lock` and `envlock unlock` (`FEAT-16`) states the expected plaintext path. It is needed when signing, or unlocking with explicit signers, if `.envlock.toml` uses a non-default path and nothing is pinned locally.
+- `local_keys = [...]` on `[env.<name>]` (`FEAT-17`) lists per-developer variables. `envlock lock` never encrypts them and lists them empty in `.env.example`; `envlock unlock` keeps each developer's own values. Refused on production environments. If a key is later removed from the list, `envlock lock` asks before encrypting your own value; `--yes` does not approve it, `envlock trust` does.
+- `envlock lock --strip-comments` and `strict_example = true` (`FEAT-17`) drop prose comments from `.env.example`, keeping only `# ---` and `## ` section headers.
 
 ### Changed
 
+- Unknown settings under `[env.<name>]` in `.envlock.toml` are errors, so a misspelled `sign` or `local_keys` is not silently ignored (`FEAT-17`).
+- The pre-commit hook blocks `.env*.example` files that contain a non-empty value, such as `PORT=3000`, or a line that is neither a comment nor a variable (`FEAT-17`). `KEY=`, `KEY=""` and `KEY= # note` are accepted. Re-run `envlock init --hook` in existing repositories to get the new checks.
 - In a repository with several projects, once one requires signatures for an environment on your machine, `unlock` refuses that environment in projects with no signer policy. Run `envlock trust --env <ENV> --allow-unsigned` there if that is intended (`FEAT-16`).
 - `envlock init` adds `!.env.enc.sig` and `!.env.*.enc.sig` to `.gitignore`, and the pre-commit hook validates staged `.enc.sig` files. Re-run `envlock init --hook` in existing repositories.
 - Minimum supported Rust version is now `1.89`. The declared `1.80` was already out of date (locked dependencies needed `1.88`).
 
 ### Security
 
+- Updated `age` from `0.11` to `0.13`, which fixes timing advisory `RUSTSEC-2023-0071` (`CVE-2023-49092`, `ssh-rsa` decryption) and `RUSTSEC-2026-0620` (`curve25519-dalek`). Existing `.env*.enc` files keep working, and older envlock versions can read files written by this one.
+- `envlock lock` scrubs commented-out values that span several lines, such as private keys, and lines commented out twice (`# # KEY=value`). Earlier versions copied them into `.env.example` (`FEAT-17`).
+- The pre-commit hook checks that staged `.env*.enc` files are complete `age` armor, so plaintext after a valid first line is blocked (`FEAT-17`, finding `N7`).
+- `envlock lock` warns about more credential formats in comments kept in `.env.example`: OpenAI, Anthropic, Google, SendGrid, Slack, GitHub, npm, PyPI, Hugging Face, DigitalOcean, Stripe and AWS tokens, JWTs, and URIs containing a password (`FEAT-17`, finding `N8`).
 - Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
 - `envlock lock --yes` refuses to sign after a path change in `.envlock.toml` (`FEAT-16`).
 - A private key put in `ENVLOCK_IDENTITY` or `--identity` in place of a path, encoded or not, is no longer printed in the error message.

@@ -11,6 +11,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
+use crate::env_parser::{self, MergeError};
 use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
 
@@ -289,6 +290,7 @@ fn run_in_with_env(
     };
 
     // Authenticate the sender BEFORE loading a private key or decrypting (`FEAT-16` / `N2`).
+    let mut signature_verified = false;
     let ciphertext = match effective_signers(
         repo_root,
         &config,
@@ -319,6 +321,7 @@ fn run_in_with_env(
                         paths.encrypted.display()
                     )
                 })?;
+            signature_verified = true;
             writeln!(writer, "Verified signature for `{env}` by {signer}")?;
             if signers.pin {
                 pin_signers(
@@ -349,25 +352,34 @@ fn run_in_with_env(
         crypto::decrypt_bytes_with_identities(&ciphertext, identities.iter().map(|i| i.as_ref()))
             .context("failed to decrypt environment secrets")?;
 
-    if let Ok(meta) = fs::symlink_metadata(&paths.file) {
-        if meta.file_type().is_symlink() {
-            return Err(crypto::CryptoError::SymlinkNotAllowed(paths.file).into());
-        }
-        if meta.is_dir() {
-            return Err(anyhow!(
-                "target path `{}` is a directory, not a file",
-                paths.file.display()
-            ));
-        }
-        let existing = Zeroizing::new(fs::read(&paths.file).with_context(|| {
-            format!(
-                "failed to read existing plaintext file `{}`",
-                paths.file.display()
-            )
-        })?);
-        if existing.as_slice() == decrypted.as_slice() {
+    if !profile.local_keys.is_empty() {
+        reject_hidden_shared_values(
+            &decrypted,
+            &profile.local_keys,
+            env,
+            signature_verified,
+            stderr,
+        )?;
+    }
+
+    let existing = read_existing_file(&paths.file)?;
+    let (output, missing_local_keys) = if profile.local_keys.is_empty() {
+        (decrypted, Vec::new())
+    } else {
+        merge_local_keys(
+            &decrypted,
+            existing.as_ref().map(|bytes| bytes.as_slice()),
+            &profile.local_keys,
+            &profile.file,
+        )?
+    };
+
+    if let Some(existing) = existing {
+        let up_to_date = existing.as_slice() == output.as_slice()
+            || (!profile.local_keys.is_empty() && is_same_document(&existing, &output));
+        if up_to_date {
             // Re-apply restrictive permissions (`0o600` on Unix) even when content matches.
-            crypto::write_secret_file(&paths.file, &decrypted).with_context(|| {
+            crypto::write_secret_file(&paths.file, &existing).with_context(|| {
                 format!(
                     "failed to tighten permissions on `{}`",
                     paths.file.display()
@@ -378,13 +390,28 @@ fn run_in_with_env(
                 "`{}` is already up to date ({env})",
                 paths.file.display()
             )?;
+            remember_local_keys(
+                repo_root,
+                env,
+                &profile.local_keys,
+                trust_config_dir,
+                stderr,
+            )?;
             return Ok(());
         }
 
-        if !force {
+        // Adding empty entries for unset local keys changes no existing line.
+        let only_adds_local_keys = !missing_local_keys.is_empty()
+            && only_appends_placeholders(&existing, &output, &missing_local_keys);
+        if !force && !only_adds_local_keys {
+            let kept = if profile.local_keys.is_empty() {
+                ""
+            } else {
+                " (your `local_keys` values are kept)"
+            };
             writeln!(
                 stderr,
-                "warning: local `{}` has differing contents and will be overwritten",
+                "warning: local `{}` has differing contents and will be overwritten{kept}",
                 paths.file.display()
             )?;
             write!(writer, "Overwrite {}? [y/N]: ", paths.file.display())?;
@@ -402,7 +429,7 @@ fn run_in_with_env(
         }
     }
 
-    crypto::write_secret_file(&paths.file, &decrypted).with_context(|| {
+    crypto::write_secret_file(&paths.file, &output).with_context(|| {
         format!(
             "failed to write decrypted secrets to `{}`",
             paths.file.display()
@@ -410,7 +437,152 @@ fn run_in_with_env(
     })?;
 
     writeln!(writer, "Unlocked `{env}` -> `{}`", paths.file.display())?;
+    if !missing_local_keys.is_empty() {
+        writeln!(
+            stderr,
+            "note: set your own values in `{}` for: {}",
+            profile.file.display(),
+            missing_local_keys.join(", ")
+        )?;
+    }
+    remember_local_keys(
+        repo_root,
+        env,
+        &profile.local_keys,
+        trust_config_dir,
+        stderr,
+    )
+}
+
+/// Remember `local_keys` so a later `lock` notices when a push drops one. The
+/// secrets are already written, so a read-only config directory only warns.
+fn remember_local_keys(
+    repo_root: &Path,
+    env: &str,
+    local_keys: &[String],
+    trust_config_dir: Option<&Path>,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    if let Err(err) = trust::remember_local_keys(repo_root, env, local_keys, &[], trust_config_dir)
+    {
+        writeln!(
+            stderr,
+            "{} could not record `local_keys` in the local trust store: {err}",
+            "warning:".yellow().bold()
+        )?;
+    }
     Ok(())
+}
+
+/// Read the current plaintext file, refusing symlinks and directories. Returns
+/// `None` when it does not exist.
+fn read_existing_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        return Err(crypto::CryptoError::SymlinkNotAllowed(path.to_path_buf()).into());
+    }
+    if meta.is_dir() {
+        return Err(anyhow!(
+            "target path `{}` is a directory, not a file",
+            path.display()
+        ));
+    }
+    let bytes = fs::read(path).with_context(|| {
+        format!(
+            "failed to read existing plaintext file `{}`",
+            path.display()
+        )
+    })?;
+    Ok(Some(Zeroizing::new(bytes)))
+}
+
+/// Combine decrypted shared values with the developer's own `local_keys` from
+/// the existing plaintext file, returning the content to write and the names of
+/// keys that have no local assignment yet.
+///
+/// An unreadable existing file is an error even with `--force`: overwriting it
+/// would destroy local values that exist nowhere else.
+fn merge_local_keys(
+    decrypted: &[u8],
+    existing: Option<&[u8]>,
+    local_keys: &[String],
+    file: &Path,
+) -> Result<(Zeroizing<Vec<u8>>, Vec<String>)> {
+    let decrypted = std::str::from_utf8(decrypted)
+        .map_err(|_| anyhow!("decrypted content is not valid UTF-8 (required by `local_keys`)"))?;
+    let existing = existing.map(std::str::from_utf8).transpose().map_err(|_| {
+        anyhow!(
+            "cannot keep your `local_keys` values: `{0}` is not valid UTF-8; fix or move `{0}` and retry",
+            file.display()
+        )
+    })?;
+    let (merged, missing) = env_parser::merge_decrypted_with_local_keys(
+        decrypted, existing, local_keys,
+    )
+    .map_err(|err| match err {
+        MergeError::Decrypted(_) => anyhow!(err),
+        MergeError::ExistingLocal(_) => anyhow!(err).context(format!(
+            "cannot keep your `local_keys` values; fix or move `{}` and retry",
+            file.display()
+        )),
+    })?;
+    Ok((Zeroizing::new(merged.as_bytes().to_vec()), missing))
+}
+
+/// Handle ciphertext that still carries values for `local_keys`.
+///
+/// `lock` never writes those, so either a key became local after the last lock,
+/// or someone edited the unsigned `.envlock.toml` to hide a shared value (for
+/// example to block a rotation). With a verified signature this is an error:
+/// unsigned settings must not override signed content.
+fn reject_hidden_shared_values(
+    decrypted: &[u8],
+    local_keys: &[String],
+    env: &str,
+    signature_verified: bool,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    let text = std::str::from_utf8(decrypted)
+        .map_err(|_| anyhow!("decrypted content is not valid UTF-8 (required by `local_keys`)"))?;
+    let keys = env_parser::extract_keys(text)
+        .context("decrypted content is not a valid `.env` document")?;
+    let hidden: Vec<&str> = local_keys
+        .iter()
+        .filter(|key| keys.contains(key))
+        .map(String::as_str)
+        .collect();
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let names = hidden.join(", ");
+    if signature_verified {
+        bail!(
+            "refusing to unlock `{env}`: the signed file has shared values for {names}, but `.envlock.toml` lists them in `local_keys`; check `git log -p .envlock.toml`, and if the change is intended, ask an allowed signer to lock again"
+        );
+    }
+    writeln!(
+        stderr,
+        "{} ignoring shared values for {names}, which `.envlock.toml` lists in `local_keys`; if that is intended, run `envlock lock --env {env}` again",
+        "warning:".yellow().bold()
+    )?;
+    Ok(())
+}
+
+/// Whether `merged` is `existing` plus one empty `KEY=` line per missing key.
+fn only_appends_placeholders(existing: &[u8], merged: &[u8], missing: &[String]) -> bool {
+    let placeholders: String = missing.iter().map(|key| format!("{key}=\n")).collect();
+    merged
+        .strip_suffix(placeholders.as_bytes())
+        .is_some_and(|before| is_same_document(existing, before))
+}
+
+/// Whether `existing` equals the merged output apart from line endings, a BOM,
+/// or a missing final newline.
+fn is_same_document(existing: &[u8], merged: &[u8]) -> bool {
+    std::str::from_utf8(existing)
+        .is_ok_and(|text| env_parser::canonicalize(text).as_bytes() == merged)
 }
 
 /// Parse `--verify-signer` flags, else the comma-separated
@@ -546,6 +718,8 @@ fn pin_signers(
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use crate::commands::lock;
     use age::secrecy::ExposeSecret;

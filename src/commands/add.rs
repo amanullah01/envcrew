@@ -218,7 +218,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     if selected.iter().any(|c| c.key_type == "ssh-rsa") {
         writeln!(
             stderr,
-            "{} pinned an `ssh-rsa` key (age's `rsa` crate dependency carries advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "{} pinned an `ssh-rsa` key (envlock `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
             "warning:".yellow().bold()
         )?;
     }

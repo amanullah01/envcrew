@@ -20,7 +20,7 @@ name = "envlock"
 path = "src/main.rs"
 
 [dependencies]
-age = { version = "0.11", features = ["ssh", "armor"] }
+age = { version = "0.13", features = ["ssh", "armor"] }
 anyhow = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }

@@ -22,7 +22,7 @@ This guide walks you through everything you need to start using `envlock` with y
 
 `envlock` uses your existing **SSH public/private key pair** (`ssh-ed25519` or `ssh-rsa`)—or a native [`age`](https://age-encryption.org/) key—so there is no account to create and no cloud vault to configure.
 
-> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `envlock init` and `envlock add` emit a non-fatal warning when pinning `ssh-rsa` due to upstream `rsa` timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support is planned for deprecation in `v1.0`)*.
+> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `envlock init` and `envlock add` emit a non-fatal warning when pinning `ssh-rsa` because envlock `0.2.x` and older are affected by timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support is planned for deprecation in `v1.0`)*.
 > **Unsupported key types:** `ecdsa-*`, hardware security keys (`sk-*`), and `age1plugin...` keys are intentionally skipped/rejected for security.
 
 ### Step 1A — Check if you already have an SSH key
@@ -150,7 +150,7 @@ envlock init --hook
 What this does (100% offline):
 - Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`), creates `.envlock.toml`, and seeds your key's `SHA256:...` fingerprint into your local out-of-repo trust store (`<CONFIG_DIR>/envlock/trusted.toml`, `0600` on Unix). *(If you don't have a default SSH key, `envlock` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
 - Updates `.gitignore` so plaintext `.env` and `.env.*` files are never accidentally committed (while allowing `.env.enc` and `.env.example`).
-- Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file (covering non-ASCII paths, case-insensitive `.ENV`, `git mv` renames, and verifying staged `.env*.enc` files begin with `-----BEGIN AGE ENCRYPTED FILE-----`). Re-running `envlock init --hook` idempotently upgrades older hooks.
+- Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file (covering non-ASCII paths, case-insensitive `.ENV`, `git mv` renames, and checking that staged `.env*.enc` files are complete `age` armor and that staged `.env*.example` files contain no values). Re-running `envlock init --hook` idempotently upgrades older hooks.
 
 ### Step 2 — Add your teammates using their GitHub usernames
 
@@ -206,7 +206,7 @@ What this does (100% offline):
   DATABASE_URL=
   export STRIPE_KEY=
   ```
-  *(Need to retain safe descriptive inline `# comments` in `.env.example`? Run `envlock lock --keep-inline-comments`. If a kept full-line prose comment matches a known credential prefix like `sk_live_` or `ghp_`, `envlock lock` prints a line-number-only warning on `stderr` without echoing any secret text.)*
+  *(Need to retain safe descriptive inline `# comments` in `.env.example`? Run `envlock lock --keep-inline-comments`. If a kept full-line prose comment matches a known credential prefix like `sk_live_` or `ghp_`, `envlock lock` prints a line-number-only warning on `stderr` without echoing any secret text. To drop prose comments entirely, run `envlock lock --strip-comments` or set `strict_example = true` under `[env.dev]`; only section headers starting with `# ---` or `## ` are kept.)*
 
 ### Step 4 — Commit and push the safe files to Git
 
@@ -324,6 +324,25 @@ envlock unlock
 
 - If your local `.env` is identical to the decrypted file, `envlock` says it's already up to date.
 - If your local `.env` differs, `envlock` warns you and asks `Overwrite .env? [y/N]:` before replacing it (pass `--force` to skip the prompt).
+
+### Keeping your own database password (`local_keys`)
+
+If your framework reads only `.env` (Laravel, plain `dotenv`), list the variables that differ per developer:
+
+```toml
+[env.dev]
+file = ".env"
+encrypted = ".env.enc"
+example = ".env.example"
+recipients = ["aman", "sarah"]
+local_keys = ["DB_HOST", "DB_USERNAME", "DB_PASSWORD"]
+```
+
+1. The person who adds the list runs `envlock lock` and commits `.envlock.toml`, `.env.enc` and `.env.example`.
+2. Teammates run `git pull`, then `envlock unlock`. Shared values are updated, and each person's own `DB_*` lines stay as they are.
+3. On a fresh clone the local variables are created empty. Fill in the ones named in the note.
+
+Changing only a local value never triggers the overwrite prompt. If your existing `.env` has a syntax error, `unlock` stops, even with `--force`, instead of losing your local values. `local_keys` is refused on production environments. Values committed before a key was listed remain in the Git history, so rotate them if they matter.
 
 ### Checking for missing/extra keys (`envlock check`)
 
@@ -456,7 +475,11 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `no private key identity found` | No key exists at `~/.ssh/id_ed25519`, `~/.ssh/id_rsa`, or `<CONFIG_DIR>/envlock/key.txt`. | Pass `-i <path-to-private-key>`, set `ENVLOCK_IDENTITY`, or generate a key (see [Section 1](#1-before-you-start-check-or-generate-an-ssh-key)). |
 | `envlock add @user` skips a key (`ecdsa-*` or `sk-*`) | GitHub account only has ECDSA or hardware-backed `sk-*` keys, which `age` SSH encryption does not support. | Generate an `ssh-ed25519` key (`ssh-keygen -t ed25519`) and add it to GitHub, or use a native `age` key. |
 | `envlock init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
-| `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, or a staged `.env*.enc` file lacks an `age` armor header (`-----BEGIN AGE ENCRYPTED FILE-----`). | Unstage it with `git reset HEAD -- <file>`, run `envlock lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. Run `envlock init --hook` to upgrade older hooks. |
+| `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, a staged `.env*.enc` file is not complete `age` armor, or a staged `.env*.example` file contains a value. | Unstage it with `git reset HEAD -- <file>`, run `envlock lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. For a hand-written example file, empty the values (`KEY=`); defaults can go in a comment. Run `envlock init --hook` to upgrade older hooks. |
+| `invalid local_keys for environment ...` | The list is on a production environment, repeats a name, has more than 200 entries, or contains something other than a variable name. | Fix `local_keys` in `.envlock.toml`. List names only, never `KEY=value`. |
+| `ignoring shared values for ...` or `refusing to unlock ...: the signed file has shared values for ...` | `.env*.enc` still holds a value for a key listed in `local_keys`. Either the list changed and nobody locked again, or someone edited `.envlock.toml` to hide a shared value. | Check `git log -p .envlock.toml`. If the change is intended, run `envlock lock` again (with `--sign` for signed environments). |
+| `no longer in local_keys for ...` | `.envlock.toml` stopped listing a key that was local on your machine, so `lock` would send your own value to every recipient. | Check `git log -p .envlock.toml`. If the change is wrong, restore the key. If it is right, put the shared value in `.env` first, then confirm, or run `envlock trust --env <env>` for scripts. |
+| `cannot keep your local_keys values` | Your existing `.env` has a syntax error on the line shown, or is not UTF-8. Nothing was changed. | Fix that line, or move the file away and copy your own values back after `envlock unlock`. |
 | `envlock check` exits `1` with drift | You added/removed a key in `.env` without updating `.env.example` (or vice versa). | Run `envlock lock` to sync `.env.example` from `.env`, or add the missing key to your local `.env`. |
 | `target returned N compatible public keys; ...` | You passed `--yes` to `envlock add` on a `@user` or `.pub` target with multiple keys. | Re-run interactively (`envlock add @user`) to pick specific indices (`1`, `1,2`, `all`), or pass `envlock add @user --yes --all-keys` to pin every compatible key intentionally. |
 | `aborted — untrusted/new recipient(s) in .envlock.toml...` or `KEY CHANGED` | `.envlock.toml` contains a newly added recipient or a rotated/swapped key under an existing alias whose `SHA256:...` fingerprint is not approved in your local `<CONFIG_DIR>/envlock/trusted.toml` v2 (note: `--yes` never auto-approves `New` or `KEY CHANGED` fingerprints). | 1) Inspect `git log -p .envlock.toml` and verify the printed `SHA256:...` fingerprint (`was` vs `now`) with your teammate out-of-band.<br>2) Run `envlock lock` (or `envlock trust --env <env>`) interactively—type `y` for new recipients, or type the exact `<alias>` to confirm a `KEY CHANGED` rotation.<br>3) For trusted non-interactive pipelines, pass `--trust-fingerprint <SHA256:...>` to `envlock lock --yes`, or seed a fresh clone with `envlock trust --env <env> --yes` (for non-`KeyChanged` setups). |
