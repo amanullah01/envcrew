@@ -12,8 +12,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use thiserror::Error;
 
 use crate::crypto::{self, CryptoError};
@@ -108,22 +109,77 @@ pub struct HookInstallStatus {
 
 /// Defense-in-depth runtime check (`FEAT-10` / `TASK-10-02`, `INV-SEC-06`):
 /// when `repo_root` is a Git repository (`.git` exists), verify `<repo_root>/.gitignore`
-/// ignores `.env` and `.env.*` and does not re-include plaintext `.env` files.
+/// (together with `.git/info/exclude` and nested `.gitignore` files) ignores `.env`
+/// and `.env.*` without exposing plaintext `.env` files.
 ///
 /// Standalone non-Git directories (no `.git` entry) return `Ok(())` without
 /// requiring `.gitignore`.
 pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitError> {
+    verify_gitignore_protects_file(repo_root, Path::new(".env"))
+}
+
+/// Hierarchical `gitignore(5)` defense-in-depth check (`FEAT-14` / `TASK-14-02`, `INV-SEC-06`):
+/// when `repo_root` is a Git repository (`.git` exists), verify that `rel_file`,
+/// its sibling `<filename>.envlock-tmp` temp path, root `.env`, and root `.env.local`
+/// are all ignored according to Git's per-scope precedence:
+/// `.git/info/exclude` < `<repo_root>/.gitignore` < nested `<subdir>/.gitignore`.
+///
+/// Standalone non-Git directories (no `.git` entry) return `Ok(())`.
+pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Result<(), GitError> {
     let git_entry = repo_root.join(".git");
-    if fs::symlink_metadata(&git_entry).is_err() {
-        return Ok(());
+    let git_meta = match fs::symlink_metadata(&git_entry) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(GitError::SymlinkNotAllowed(git_entry));
+            }
+            meta
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(GitError::Io(err)),
+    };
+
+    let mut rel_clean = PathBuf::new();
+    for component in rel_file.components() {
+        match component {
+            Component::Normal(part) => rel_clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(GitError::PathEscapesRepo {
+                    path: rel_file.to_path_buf(),
+                    repo_root: repo_root.to_path_buf(),
+                });
+            }
+        }
     }
+    if rel_clean.as_os_str().is_empty() {
+        return Err(GitError::PathEscapesRepo {
+            path: rel_file.to_path_buf(),
+            repo_root: repo_root.to_path_buf(),
+        });
+    }
+    let file_name = rel_clean
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            GitError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid non-UTF-8 target path `{}`", rel_file.display()),
+            ))
+        })?;
 
-    let gitignore_path = repo_root.join(".gitignore");
-    reject_symlink(&gitignore_path)?;
-    crypto::ensure_path_within_repo(repo_root, &gitignore_path).map_err(map_path_check)?;
-
-    let raw = match fs::read_to_string(&gitignore_path) {
-        Ok(text) => text,
+    let root_gitignore = repo_root.join(".gitignore");
+    match fs::symlink_metadata(&root_gitignore) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(GitError::SymlinkNotAllowed(root_gitignore));
+            }
+            if !meta.is_file() {
+                return Err(GitError::UnprotectedPlaintextSecrets {
+                    repo_root: repo_root.to_path_buf(),
+                    reason: "`.gitignore` is not a regular file".to_string(),
+                });
+            }
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(GitError::UnprotectedPlaintextSecrets {
                 repo_root: repo_root.to_path_buf(),
@@ -131,61 +187,200 @@ pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitErro
             });
         }
         Err(err) => return Err(GitError::Io(err)),
+    }
+    crypto::ensure_path_within_repo(repo_root, &root_gitignore).map_err(map_path_check)?;
+
+    let exclude_matcher = if git_meta.is_dir() {
+        load_git_info_exclude(repo_root, &git_entry)?
+    } else {
+        None
     };
 
-    let normalized = normalize_lf(&raw);
-    let mut covers_dot_env = false;
-    let mut covers_dot_env_glob = false;
+    let root_matcher = build_gitignore_from_file(repo_root, repo_root, &root_gitignore)?;
 
-    for raw_line in normalized.split('\n') {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let cleaned = line.strip_prefix('/').unwrap_or(line);
-        match cleaned {
-            ".env" | ".env*" => {
-                covers_dot_env = true;
-                if cleaned == ".env*" {
-                    covers_dot_env_glob = true;
+    let mut nested_matchers: Vec<Gitignore> = Vec::new();
+    if let Some(parent) = rel_clean.parent() {
+        let mut cur_dir = repo_root.to_path_buf();
+        for component in parent.components() {
+            if let Component::Normal(part) = component {
+                cur_dir.push(part);
+                match fs::symlink_metadata(&cur_dir) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() {
+                            return Err(GitError::SymlinkNotAllowed(cur_dir));
+                        }
+                        if !meta.is_dir() {
+                            break;
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(GitError::Io(err)),
                 }
-            }
-            ".env.*" => {
-                covers_dot_env_glob = true;
-            }
-            _ => {}
-        }
 
-        if let Some(negated) = line.strip_prefix('!') {
-            let neg_clean = negated.trim().strip_prefix('/').unwrap_or(negated.trim());
-            let neg_lower = neg_clean.to_ascii_lowercase();
-            let safe_negation = neg_lower.ends_with(".enc") || neg_lower.ends_with(".example");
-            let targets_env = neg_lower == ".env"
-                || neg_lower.starts_with(".env.")
-                || neg_lower.starts_with(".env*");
-            if targets_env && !safe_negation {
-                return Err(GitError::UnprotectedPlaintextSecrets {
-                    repo_root: repo_root.to_path_buf(),
-                    reason: format!("negation rule `!{neg_clean}` exposes plaintext `.env` files"),
-                });
+                let sub_gi = cur_dir.join(".gitignore");
+                match fs::symlink_metadata(&sub_gi) {
+                    Ok(gi_meta) => {
+                        if gi_meta.file_type().is_symlink() {
+                            return Err(GitError::SymlinkNotAllowed(sub_gi));
+                        }
+                        if gi_meta.is_file() {
+                            nested_matchers
+                                .push(build_gitignore_from_file(repo_root, &cur_dir, &sub_gi)?);
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(GitError::Io(err)),
+                }
             }
         }
     }
 
-    if !covers_dot_env || !covers_dot_env_glob {
-        let missing = match (covers_dot_env, covers_dot_env_glob) {
-            (false, false) => "missing `.env` and `.env.*`",
-            (false, true) => "missing `.env`",
-            (true, false) => "missing `.env.*`",
-            (true, true) => "",
-        };
+    let mut target_matchers: Vec<&Gitignore> = Vec::with_capacity(nested_matchers.len() + 2);
+    for nested in nested_matchers.iter().rev() {
+        target_matchers.push(nested);
+    }
+    target_matchers.push(&root_matcher);
+    if let Some(ref exclude) = exclude_matcher {
+        target_matchers.push(exclude);
+    }
+
+    let mut root_matchers: Vec<&Gitignore> = Vec::with_capacity(2);
+    root_matchers.push(&root_matcher);
+    if let Some(ref exclude) = exclude_matcher {
+        root_matchers.push(exclude);
+    }
+
+    let target_probe = repo_root.join(&rel_clean);
+    if !eval_match(&target_matchers, &target_probe) {
         return Err(GitError::UnprotectedPlaintextSecrets {
             repo_root: repo_root.to_path_buf(),
-            reason: missing.to_string(),
+            reason: format!("plaintext file `{}` is not ignored", rel_clean.display()),
+        });
+    }
+
+    let rel_temp = rel_clean.with_file_name(format!("{file_name}.envlock-tmp"));
+    let temp_probe = repo_root.join(&rel_temp);
+    if !eval_match(&target_matchers, &temp_probe) {
+        return Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: format!(
+                "temporary secret file `{}` is not ignored",
+                rel_temp.display()
+            ),
+        });
+    }
+
+    let root_env_probe = repo_root.join(".env");
+    if !eval_match(&root_matchers, &root_env_probe) {
+        return Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: "root `.env` is not ignored".to_string(),
+        });
+    }
+
+    let root_env_local_probe = repo_root.join(".env.local");
+    if !eval_match(&root_matchers, &root_env_local_probe) {
+        return Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: "root `.env.*` (`.env.local`) is not ignored".to_string(),
+        });
+    }
+
+    let root_env_prod_probe = repo_root.join(".env.prod");
+    if !eval_match(&root_matchers, &root_env_prod_probe) {
+        return Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: "root `.env.*` (`.env.prod`) is not ignored".to_string(),
         });
     }
 
     Ok(())
+}
+
+fn load_git_info_exclude(repo_root: &Path, git_dir: &Path) -> Result<Option<Gitignore>, GitError> {
+    let info_dir = git_dir.join("info");
+    match fs::symlink_metadata(&info_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(GitError::SymlinkNotAllowed(info_dir));
+            }
+            if !meta.is_dir() {
+                return Ok(None);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(GitError::Io(err)),
+    }
+
+    let exclude_path = info_dir.join("exclude");
+    match fs::symlink_metadata(&exclude_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(GitError::SymlinkNotAllowed(exclude_path));
+            }
+            if !meta.is_file() {
+                return Ok(None);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(GitError::Io(err)),
+    }
+
+    let raw = fs::read_to_string(&exclude_path)?;
+    let normalized = normalize_lf(&raw);
+    let mut builder = GitignoreBuilder::new(repo_root);
+    for (idx, line) in normalized.split('\n').enumerate() {
+        let line = if idx == 0 {
+            line.trim_start_matches('\u{feff}')
+        } else {
+            line
+        };
+        builder
+            .add_line(None, line)
+            .map_err(|err| map_ignore_error(repo_root, &exclude_path, err))?;
+    }
+    let matcher = builder
+        .build()
+        .map_err(|err| map_ignore_error(repo_root, &exclude_path, err))?;
+    Ok(Some(matcher))
+}
+
+fn build_gitignore_from_file(
+    repo_root: &Path,
+    scope_dir: &Path,
+    gitignore_path: &Path,
+) -> Result<Gitignore, GitError> {
+    let mut builder = GitignoreBuilder::new(scope_dir);
+    if let Some(err) = builder.add(gitignore_path) {
+        return Err(map_ignore_error(repo_root, gitignore_path, err));
+    }
+    builder
+        .build()
+        .map_err(|err| map_ignore_error(repo_root, gitignore_path, err))
+}
+
+fn eval_match(matchers_high_to_low: &[&Gitignore], probe: &Path) -> bool {
+    for matcher in matchers_high_to_low {
+        let matched = matcher.matched_path_or_any_parents(probe, false);
+        if !matched.is_none() {
+            return matched.is_ignore();
+        }
+    }
+    false
+}
+
+fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitError {
+    if err.is_io() {
+        GitError::Io(std::io::Error::other(format!(
+            "failed to read `{}`: {err}",
+            path.display()
+        )))
+    } else {
+        GitError::UnprotectedPlaintextSecrets {
+            repo_root: repo_root.to_path_buf(),
+            reason: format!("invalid pattern in `{}`: {err}", path.display()),
+        }
+    }
 }
 
 /// Ensure all required `envlock` secret-protection patterns are present in
@@ -784,5 +979,175 @@ mod tests {
         let err = verify_gitignore_protects_secrets(repo.path())
             .expect_err("negated plaintext .env.prod must fail");
         assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+    }
+
+    // TC-14-02
+    #[test]
+    fn tc_14_02_rejects_double_star_and_char_class_negations() {
+        let repo = init_fake_git_repo();
+
+        // `!**/.env` unignores `.env`
+        fs::write(repo.path().join(".gitignore"), ".env\n.env.*\n!**/.env\n").expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("!**/.env must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // `[.]env` + `![.]env` unignores `.env`
+        fs::write(repo.path().join(".gitignore"), "[.]env\n.env.*\n![.]env\n").expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("![.]env must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // `[.]env` + `!.env` unignores `.env`
+        fs::write(repo.path().join(".gitignore"), "[.]env\n.env.*\n!.env\n").expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("!.env after [.]env must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+    }
+
+    // TC-14-02
+    #[test]
+    fn tc_14_02_rejects_anchored_root_pattern_for_nested_env() {
+        let repo = init_fake_git_repo();
+        fs::write(repo.path().join(".gitignore"), ".env\n/.env.*\n").expect("write");
+
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect_err("anchored /.env.* must not protect apps/api/.env.staging");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+    }
+
+    // TC-14-02
+    #[test]
+    fn tc_14_02_nested_gitignore_negation_and_scope_isolation() {
+        let repo = init_fake_git_repo();
+        fs::create_dir_all(repo.path().join("apps/api")).expect("mkdir apps/api");
+
+        // 1. Nested `apps/api/.gitignore` `!.env` overrides root `.env`
+        fs::write(repo.path().join(".gitignore"), ".env\n.env.*\n").expect("write root");
+        fs::write(repo.path().join("apps/api/.gitignore"), "!.env\n").expect("write nested");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env"))
+            .expect_err("nested !.env must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // 2. Nested `/.env` does not falsely satisfy root `.env` probe
+        fs::write(repo.path().join(".gitignore"), "target/\n").expect("write root");
+        fs::write(repo.path().join("apps/api/.gitignore"), "/.env\n/.env.*\n")
+            .expect("write nested");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect_err("nested /.env must not satisfy root .env probe");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // 3. Nested `!.env.local` does NOT leak to root `.env.local` probe
+        fs::write(repo.path().join(".gitignore"), ".env\n.env.*\n").expect("write root");
+        fs::write(repo.path().join("apps/api/.gitignore"), "!.env.local\n").expect("write nested");
+        verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect("nested !.env.local must not leak to root .env.local");
+
+        // 4. Nested `!.env.staging` fails when targeting `apps/api/.env.staging`
+        fs::write(repo.path().join("apps/api/.gitignore"), "!.env.staging\n")
+            .expect("write nested");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect_err("nested !.env.staging must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+    }
+
+    // TC-14-02
+    #[test]
+    fn tc_14_02_temp_probe_valid_nested_and_path_escape() {
+        let repo = init_fake_git_repo();
+
+        // Unprotected `.envlock-tmp` fails
+        fs::write(
+            repo.path().join(".gitignore"),
+            ".env\n.env.*\n!.env.envlock-tmp\n",
+        )
+        .expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("unignored .env.envlock-tmp must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // Valid `.gitignore` with root `.env` and `apps/api/.env.staging` passes
+        fs::remove_file(repo.path().join(".gitignore")).expect("rm");
+        ensure_gitignore_patterns(repo.path()).expect("ensure");
+        verify_gitignore_protects_file(repo.path(), Path::new(".env")).expect("root .env");
+        verify_gitignore_protects_file(repo.path(), Path::new("./.env")).expect("./.env");
+        verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect("nested .env.staging");
+
+        // Escaping / invalid rel_file fails with PathEscapesRepo
+        for bad in [Path::new("../.env"), Path::new("/etc/.env"), Path::new("")] {
+            let err = verify_gitignore_protects_file(repo.path(), bad)
+                .expect_err("escaping path must fail");
+            assert!(matches!(err, GitError::PathEscapesRepo { .. }));
+        }
+    }
+
+    // TC-14-02
+    #[test]
+    fn tc_14_02_git_info_exclude_and_symlink_refusal() {
+        let repo = init_fake_git_repo();
+        let info_dir = repo.path().join(".git/info");
+        fs::create_dir_all(&info_dir).expect("mkdir info");
+        fs::write(info_dir.join("exclude"), ".env\r\n.env.*\r\n").expect("write exclude");
+
+        // Root `.gitignore` is still required even when `.git/info/exclude` covers `.env`
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("missing root .gitignore must still fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // With regular root `.gitignore`, `.git/info/exclude` (repo-root relative) satisfies check
+        fs::write(repo.path().join(".gitignore"), "target/\n").expect("write root");
+        verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+            .expect("exclude rules apply relative to repo_root");
+
+        // Root `.gitignore` `!.env` overrides `.git/info/exclude`
+        fs::write(repo.path().join(".gitignore"), "!.env\n").expect("write root");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("root .gitignore negation must override .git/info/exclude");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tc_14_02_refuses_symlinks_on_gitignore_nested_and_exclude() {
+        use std::os::unix::fs::symlink;
+
+        let outside = TempDir::new().expect("outside");
+        let decoy = outside.path().join("decoy");
+        fs::write(&decoy, ".env\n.env.*\n").expect("write decoy");
+
+        // 1. Symlinked root `.gitignore`
+        {
+            let repo = init_fake_git_repo();
+            symlink(&decoy, repo.path().join(".gitignore")).expect("symlink root .gitignore");
+            let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+                .expect_err("symlinked root .gitignore must fail");
+            assert!(matches!(err, GitError::SymlinkNotAllowed(_)));
+        }
+
+        // 2. Symlinked nested `apps/api/.gitignore`
+        {
+            let repo = init_fake_git_repo();
+            ensure_gitignore_patterns(repo.path()).expect("ensure");
+            fs::create_dir_all(repo.path().join("apps/api")).expect("mkdir");
+            symlink(&decoy, repo.path().join("apps/api/.gitignore"))
+                .expect("symlink nested .gitignore");
+            let err =
+                verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env.staging"))
+                    .expect_err("symlinked nested .gitignore must fail");
+            assert!(matches!(err, GitError::SymlinkNotAllowed(_)));
+        }
+
+        // 3. Symlinked `.git/info/exclude`
+        {
+            let repo = init_fake_git_repo();
+            ensure_gitignore_patterns(repo.path()).expect("ensure");
+            let info_dir = repo.path().join(".git/info");
+            fs::create_dir_all(&info_dir).expect("mkdir");
+            symlink(&decoy, info_dir.join("exclude")).expect("symlink exclude");
+            let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+                .expect_err("symlinked .git/info/exclude must fail");
+            assert!(matches!(err, GitError::SymlinkNotAllowed(_)));
+        }
     }
 }

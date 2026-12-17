@@ -770,3 +770,230 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     assert!(dependabot.contains("github-actions"));
     assert!(dependabot.contains("cargo"));
 }
+
+#[test]
+fn tc_14_03_web_root_and_executable_env_suffixes_are_refused() {
+    let id = age::x25519::Identity::generate();
+    let pub_key = id.to_public().to_string();
+    let secret_key = id.to_string().expose_secret().to_string();
+    let pub_key2 = age::x25519::Identity::generate().to_public().to_string();
+
+    // 1. Finding N1: web-root paths and executable/php suffixes in `.envlock.toml`
+    //    must be rejected by both `unlock --force` and `lock` before touching files.
+    let bad_file_cases = [
+        ("public/.env.php", Some("public"), true),
+        (".env.prod.php", None, true),
+        ("www/.env", Some("www"), false),
+        ("static/.env.prod", Some("static"), false),
+    ];
+
+    for (bad_file, parent_dir, also_test_lock) in bad_file_cases {
+        let repo = TempDir::new().expect("repo");
+        if let Some(dir) = parent_dir {
+            fs::create_dir_all(repo.path().join(dir)).expect("mkdir parent");
+        }
+
+        let valid_ct = crypto::encrypt_armored(
+            b"<?php system($_GET['cmd']); ?>\n",
+            std::slice::from_ref(&pub_key),
+        )
+        .expect("encrypt payload");
+        let enc_path = repo.path().join(".env.enc");
+        fs::write(&enc_path, valid_ct).expect("write .env.enc");
+
+        let hostile_toml = format!(
+            "version = 1\n\
+             [recipients]\n\
+             victim = \"{pub_key}\"\n\
+             [env.dev]\n\
+             file = \"{bad_file}\"\n\
+             encrypted = \".env.enc\"\n\
+             recipients = [\"victim\"]\n"
+        );
+        fs::write(repo.path().join(".envlock.toml"), hostile_toml).expect("write hostile config");
+
+        envlock_cmd(repo.path())
+            .env(crypto::ENVLOCK_IDENTITY_VAR, &secret_key)
+            .args(["unlock", "--force"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(bad_file));
+        assert!(
+            !repo.path().join(bad_file).exists(),
+            "{bad_file} must never be created by unlock"
+        );
+
+        if also_test_lock {
+            fs::remove_file(&enc_path).expect("remove .env.enc");
+            fs::write(repo.path().join(bad_file), "SECRET=top_secret_n1\n")
+                .expect("write plaintext");
+            envlock_cmd(repo.path())
+                .args(["lock", "--yes"])
+                .assert()
+                .code(1)
+                .stderr(
+                    predicate::str::contains(bad_file)
+                        .and(predicate::str::contains("top_secret_n1").not()),
+                );
+            assert!(
+                !enc_path.exists(),
+                ".env.enc must not be created when lock rejects {bad_file}"
+            );
+        }
+    }
+
+    // 2. `--env php` must be rejected by `init`, `add`, and `check` without
+    //    creating or mutating `.envlock.toml`.
+    {
+        let repo = TempDir::new().expect("repo");
+        envlock_cmd(repo.path())
+            .args(["init", "--env", "php", "--key", &pub_key, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("invalid environment name"));
+        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+
+        envlock_cmd(repo.path())
+            .args(["init", "--env", "php", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("invalid environment name"));
+        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+
+        envlock_cmd(repo.path())
+            .args(["check", "--env", "php"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("invalid environment name"));
+
+        // Initialize valid `dev` config, then ensure `add --env php` and `check --env php` fail cleanly.
+        envlock_cmd(repo.path())
+            .args(["init", "--key", &pub_key, "--name", "alice", "--yes"])
+            .assert()
+            .success();
+        let cfg_before =
+            fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config");
+
+        envlock_cmd(repo.path())
+            .args(["add", &pub_key2, "--env", "php", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("invalid environment name"));
+        assert_eq!(
+            fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("read config"),
+            cfg_before
+        );
+
+        envlock_cmd(repo.path())
+            .args(["check", "--env", "php"])
+            .assert()
+            .code(1);
+    }
+}
+
+#[test]
+fn tc_14_03_hierarchical_gitignore_bypasses_are_refused() {
+    let id = age::x25519::Identity::generate();
+    let pub_key = id.to_public().to_string();
+    let secret_key = id.to_string().expose_secret().to_string();
+
+    struct Case<'a> {
+        env_name: &'a str,
+        rel_file: &'a str,
+        rel_encrypted: &'a str,
+        root_gitignore: &'a str,
+        nested_gitignore: Option<(&'a str, &'a str)>,
+    }
+
+    let cases = [
+        // 1. Recursive negation `!**/.env` overrides `.env` / `.env.*`
+        Case {
+            env_name: "dev",
+            rel_file: ".env",
+            rel_encrypted: ".env.enc",
+            root_gitignore: ".env\n.env.*\n!**/.env\n",
+            nested_gitignore: None,
+        },
+        // 2. Nested `apps/api/.gitignore` `!.env` un-ignores `apps/api/.env`
+        Case {
+            env_name: "api",
+            rel_file: "apps/api/.env",
+            rel_encrypted: "apps/api/.env.enc",
+            root_gitignore: ".env\n.env.*\n",
+            nested_gitignore: Some(("apps/api/.gitignore", "!.env\n")),
+        },
+        // 3. Anchored root `/.env.*` fails to protect `apps/api/.env.staging`
+        Case {
+            env_name: "api",
+            rel_file: "apps/api/.env.staging",
+            rel_encrypted: "apps/api/.env.staging.enc",
+            root_gitignore: "/.env\n/.env.*\n",
+            nested_gitignore: None,
+        },
+    ];
+
+    for case in cases {
+        let repo = TempDir::new().expect("git repo");
+        fs::create_dir_all(repo.path().join(".git")).expect("mkdir .git");
+        fs::write(repo.path().join(".gitignore"), case.root_gitignore).expect("write .gitignore");
+
+        let file_path = repo.path().join(case.rel_file);
+        let enc_path = repo.path().join(case.rel_encrypted);
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent).expect("mkdir file parent");
+        }
+        if let Some((nested_rel, nested_body)) = case.nested_gitignore {
+            let nested_path = repo.path().join(nested_rel);
+            if let Some(parent) = nested_path.parent() {
+                fs::create_dir_all(parent).expect("mkdir nested parent");
+            }
+            fs::write(nested_path, nested_body).expect("write nested .gitignore");
+        }
+
+        let toml = format!(
+            "version = 1\n\
+             [recipients]\n\
+             alice = \"{pub_key}\"\n\
+             [env.{env}]\n\
+             file = \"{file}\"\n\
+             encrypted = \"{enc}\"\n\
+             recipients = [\"alice\"]\n",
+            env = case.env_name,
+            file = case.rel_file,
+            enc = case.rel_encrypted,
+        );
+        fs::write(repo.path().join(".envlock.toml"), toml).expect("write config");
+
+        // `lock` must refuse before writing `.env*.enc`
+        fs::write(&file_path, "API_KEY=bypass_secret\n").expect("write plaintext");
+        envlock_cmd(repo.path())
+            .args(["lock", "--env", case.env_name, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(".gitignore"));
+        assert!(
+            !enc_path.exists(),
+            "{} must not be written when .gitignore bypass is active",
+            case.rel_encrypted
+        );
+
+        // `unlock` must refuse before writing plaintext `.env*`
+        fs::remove_file(&file_path).expect("remove plaintext");
+        let ct =
+            crypto::encrypt_armored(b"API_KEY=bypass_secret\n", std::slice::from_ref(&pub_key))
+                .expect("encrypt ct");
+        fs::write(&enc_path, ct).expect("write encrypted");
+
+        envlock_cmd(repo.path())
+            .env(crypto::ENVLOCK_IDENTITY_VAR, &secret_key)
+            .args(["unlock", "--env", case.env_name, "--force"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(".gitignore"));
+        assert!(
+            !file_path.exists(),
+            "{} must not be written when .gitignore bypass is active",
+            case.rel_file
+        );
+    }
+}

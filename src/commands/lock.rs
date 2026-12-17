@@ -98,6 +98,7 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
     stderr: &mut E,
 ) -> Result<()> {
     let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
 
@@ -121,7 +122,7 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
         crypto::ensure_path_within_repo(repo_root, example_path)?;
     }
     // Refuse reading/locking plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
-    git::verify_gitignore_protects_secrets(repo_root)?;
+    git::verify_gitignore_protects_file(repo_root, &profile.file)?;
 
     let plaintext = match fs::read(&paths.file) {
         Ok(bytes) => Zeroizing::new(bytes),

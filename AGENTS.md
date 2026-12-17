@@ -10,7 +10,7 @@ Follow these rules without exception on every task, branch, commit, Pull Request
 
 All specifications, architecture diagrams, feature specs, and task checkpoints live in [`knowledge/`](./knowledge/):
 
-1. **Always start at [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md):** Check the **Session Resume & Saved Progress State** table to locate the active `Feature ID` (`FEAT-01`..`FEAT-09`), `Task ID` (`TASK-01-01`..`TASK-09-03`), target Git branch, and upstream dependencies.
+1. **Always start at [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md):** Check the **Session Resume & Saved Progress State** table to locate the active `Feature ID` (`FEAT-01`..`FEAT-17`), `Task ID` (`TASK-01-01`..`TASK-17-04`), target Git branch, and upstream dependencies.
 2. **Respect Dependency Order:** Never start a feature or task until all of its `Depends On` Feature IDs and Task IDs are `COMPLETED` (and merged to `main` for cross-feature dependencies).
 3. **Persist Task Progress Continuously:** As you work through a task, update its checklist and `Saved Progress & Session Handoff Log` in `knowledge/tasks/TASK-XX-YY-*.md` **and** update [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) so any future session can resume cleanly from the exact stopping point.
 4. **Living Documentation Sync (Mandatory on Every Feature Update):** Whenever any feature, CLI flag, config schema, architecture boundary, or task scope is added, modified, or completed, inspect and synchronously update [`README.md`](./README.md) **and** all impacted `knowledge/` files in the same branch before opening/merging the PR:
@@ -26,8 +26,8 @@ All specifications, architecture diagrams, feature specs, and task checkpoints l
 5. **Antigravity Session & Model-Tier Hygiene:**
    - **One session per feature (`FEAT-XX`):** Select the feature's **Recommended Model Tier** (listed in [`knowledge/OVERVIEW.md §3`](./knowledge/OVERVIEW.md) and each `FEAT-XX` header) *at the start* of a fresh session:
      - **Fast / Efficient** *(e.g., Gemini Flash)*: `FEAT-01`, `FEAT-08`
-     - **Balanced Coding** *(e.g., Gemini Pro / Claude Sonnet)*: `FEAT-02`, `FEAT-05`, `FEAT-06`, `FEAT-07`
-     - **High-Reasoning** *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)*: `FEAT-03`, `FEAT-04`, `FEAT-09`
+     - **Balanced Coding** *(e.g., Gemini Pro / Claude Sonnet)*: `FEAT-02`, `FEAT-05`, `FEAT-06`, `FEAT-07`, `FEAT-10`, `FEAT-14`
+     - **High-Reasoning** *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)*: `FEAT-03`, `FEAT-04`, `FEAT-09`, `FEAT-11`, `FEAT-12`, `FEAT-13`, `FEAT-15`, `FEAT-16`, `FEAT-17`
    - **No mid-session model switching:** Do not toggle models, thinking effort, or Plan Mode mid-feature, as this invalidates Antigravity's prompt cache and spikes latency/token cost. Keep subagents on `Model: "inherit"`.
 
 ---
@@ -87,9 +87,9 @@ Use **Conventional Commits** for all commits and PR titles so changelogs and rel
 
 Every change in `envlock` must uphold all eight security invariants ([`knowledge/03-SYSTEM-ARCHITECTURE.md §4`](./knowledge/03-SYSTEM-ARCHITECTURE.md)):
 
-1. **`INV-SEC-01` — Zero Custom Cryptography:** Use the audited `age` crate (`features = ["ssh", "armor"]`) exclusively. Never hand-roll ciphers, KDFs, or custom crypto primitives.
+1. **`INV-SEC-01` — Zero Custom Cryptography:** Use the audited `age` crate (`features = ["ssh", "armor"]`) for encryption and the audited RustCrypto `ssh-key` crate (`ed25519` OpenSSH `SSHSIG`, `FEAT-16`) for detached ciphertext signatures exclusively. Never hand-roll ciphers, KDFs, or custom crypto primitives.
 2. **`INV-SEC-02` — Strict Recipient Allowlist (No Plugins):** Accept only `age1...` (native x25519), `ssh-ed25519`, and `ssh-rsa` recipients. Explicitly reject `age1plugin...`, `ecdsa-*`, `sk-*`, and unknown key formats to prevent arbitrary plugin/command execution.
-3. **`INV-SEC-03` — Key Pinning (TOFU):** Fetch `https://github.com/<user>.keys` **only** during `envlock add @username`, verify SHA-256 fingerprints with the user, and pin the exact key string in `.envlock.toml`. Never make network calls during `lock`, `unlock`, `check`, `init`, or `remove`.
+3. **`INV-SEC-03` — Key Pinning (TOFU):** Fetch `https://github.com/<user>.keys` **only** during `envlock add @username`, verify SHA-256 fingerprints with the user, and pin the exact key string in `.envlock.toml`. Never make network calls during `lock`, `unlock`, `check`, `init`, `remove`, or `trust`.
 4. **`INV-SEC-04` — No Shelling Out:** Never invoke `std::process::Command` to run external `ssh`, `age`, or `git` binaries. Keep all cryptographic and file operations in-process in Rust.
 5. **`INV-SEC-05` — Restrictive File Permissions:** On Unix (`#[cfg(unix)]`), enforce `0o600` (`rw-------`) on decrypted `.env` files and `0o755` on `.git/hooks/pre-commit`. Keep Windows builds clean of Unix-only imports.
 6. **`INV-SEC-06` — Plaintext Leak Prevention:** Never commit plaintext `.env` files, private keys, or `.local/` planning scratchpads. Ensure `envlock init` enforces `.gitignore` patterns and supports an LF-normalized `pre-commit` hook.

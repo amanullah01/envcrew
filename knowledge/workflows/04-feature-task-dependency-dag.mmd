@@ -57,3 +57,18 @@ flowchart TD
     F10 --> F12
     F11 --> F13
     F12 --> F13
+
+    subgraph Wave7["Wave 7 — v0.2.1 Security Hardening v2"]
+        F14["FEAT-14: Strict Role/Web-Root Paths & Hierarchical .gitignore (TASK-14-01..03)"]
+        F15["FEAT-15: Alias-Bound Trust v2, trust CLI & Key-Swap/Lockout Guards (TASK-15-01..04)"]
+    end
+
+    subgraph Wave8["Wave 8 — v0.3.0 Sender Auth, local_keys & Deep Hook/Comment Guards"]
+        F16["FEAT-16: OpenSSH SSHSIG Ciphertext Signing & Sender Verification (TASK-16-01..03)"]
+        F17["FEAT-17: .env local_keys Exclusion, Full Armor Hook & Comment Modes (TASK-17-01..04)"]
+    end
+
+    F13 --> F14
+    F14 --> F15
+    F15 --> F16
+    F16 --> F17

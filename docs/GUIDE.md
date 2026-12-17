@@ -22,7 +22,7 @@ This guide walks you through everything you need to start using `envlock` with y
 
 `envlock` uses your existing **SSH public/private key pair** (`ssh-ed25519` or `ssh-rsa`)—or a native [`age`](https://age-encryption.org/) key—so there is no account to create and no cloud vault to configure.
 
-> **Supported key types:** `ssh-ed25519` (recommended), `ssh-rsa`, and native `age1...` keys.
+> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `ssh-ed25519` / `age1...` are preferred due to upstream `rsa` timing advisory `RUSTSEC-2023-0071`; `ssh-rsa` may be deprecated in `v1.0`)*.
 > **Unsupported key types:** `ecdsa-*`, hardware security keys (`sk-*`), and `age1plugin...` keys are intentionally skipped/rejected for security.
 
 ### Step 1A — Check if you already have an SSH key
@@ -214,13 +214,20 @@ git push
 
 > **Check:** `.env` is ignored by `.gitignore` and blocked by the pre-commit hook. Only `.env.enc` (encrypted), `.env.example` (no values), and `.envlock.toml` (public keys only) go into Git.
 
-### Step 5 — (Recommended) Protect `.envlock.toml` with `.github/CODEOWNERS`
+### Step 5 — (Recommended) Protect `.envlock.toml`, `.env*.enc` & `.gitignore` with `.github/CODEOWNERS`
 
-For defense-in-depth alongside every developer's local `trusted.toml` check during `envlock lock`, add `.envlock.toml` to `.github/CODEOWNERS` so GitHub requires security/lead approval on any PR modifying recipients:
+For defense-in-depth alongside every developer's local `trusted.toml` check during `envlock lock`, protect `.envlock.toml`, encrypted `.env*.enc` envelopes, `.gitignore`, and `.github/` in `.github/CODEOWNERS`—and always run automated production `envlock unlock --env prod --force` deployments exclusively from reviewed, protected branches or signed release tags:
 
 ```text
 # .github/CODEOWNERS
-/.envlock.toml @your-org/security-leads
+/.envlock.toml      @your-org/security-leads
+/.env*.enc          @your-org/security-leads
+**/.env*.enc        @your-org/security-leads
+/.env*.enc.sig      @your-org/security-leads
+**/.env*.enc.sig    @your-org/security-leads
+/.gitignore         @your-org/security-leads
+**/.gitignore       @your-org/security-leads
+/.github/           @your-org/security-leads
 ```
 
 ---
