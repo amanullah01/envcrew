@@ -110,7 +110,7 @@ pub enum Commands {
         #[arg(short, long, default_value = "dev")]
         env: String,
         /// Explicit path to SSH or age private key
-        #[arg(short, long, env = "ENVLOCK_IDENTITY", value_parser = IdentityPathParser)]
+        #[arg(short, long, env = "ENVLOCK_IDENTITY", hide_env_values = true, value_parser = IdentityPathParser)]
         identity: Option<PathBuf>,
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
