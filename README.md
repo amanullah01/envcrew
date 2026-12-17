@@ -410,7 +410,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **5** | `FEAT-11` | Out-of-repo local recipient trust store (`trusted.toml`), `lock` `SHA256:...` audit & `[y/N]` gate | `COMPLETED` | [#18](https://github.com/amanullah01/envlock/pull/18) |
 | **5** | `FEAT-12` | `.env.example` commented-secret scrubbing & `pre-commit` hook bypass hardening | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) |
 | **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
-| **7** | `FEAT-14` | Strict single-token `.env.<suffix>` & web-root path validation + hierarchical `ignore` `.gitignore` engine | `COMPLETED` | `Pending` |
+| **7** | `FEAT-14` | Strict single-token `.env.<suffix>` & web-root path validation + hierarchical `ignore` `.gitignore` engine | `COMPLETED` | [#34](https://github.com/amanullah01/envlock/pull/34) |
 | **7** | `FEAT-15` | Alias-bound `trusted.toml` v2, `envlock trust` CLI, `--trust-fingerprint` & key-swap/lockout guards | `PLANNED` | `v0.2.1` |
 | **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envlock-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `PLANNED` | `v0.3.0` |
 | **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `PLANNED` | `v0.3.0` |

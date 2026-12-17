@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet)* |
 | **Git Branch** | `feat/FEAT-14-strict-path-roles-gitignore-engine` |
-| **PR Status** | `OPEN` |
+| **PR Status** | `OPEN` ([#34](https://github.com/amanullah01/envlock/pull/34)) |
 | **Required Test Cases** | `TC-14-01` .. `TC-14-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-13](./FEAT-13-key-selection-atomic-io-supply-chain.md) |
 | **Blocks (Features)** | [FEAT-15](./FEAT-15-alias-trust-v2-lock-guards.md), [FEAT-16](./FEAT-16-sshsig-ciphertext-signing.md), [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -48,4 +48,4 @@ Remediate **Finding N1 (High)** and **Finding N6 (Low–Medium)** from the `v0.2
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** Completed on `feat/FEAT-14-strict-path-roles-gitignore-engine` (`Last Updated: 2026-12-17`). `TASK-14-01`..`TASK-14-03` implemented, `TC-14-01`..`TC-14-03` and full `fmt`/`clippy`/`test` gate verified green, living docs synchronized, and PR opened to `main`.
-* **PR Link:** `Pending`
+* **PR Link:** [#34](https://github.com/amanullah01/envlock/pull/34)

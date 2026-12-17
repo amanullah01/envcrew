@@ -30,5 +30,5 @@ Execute the mandatory feature-end test gate for `FEAT-14` (`TC-14-01`..`TC-14-03
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added `TC-14-03` black-box CLI security tests in `tests/security_audit.rs`, verified `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` pass with zero warnings/failures, and synced `README.md`, `knowledge/05-TEST-PLAN.md`, `knowledge/OVERVIEW.md`, `FEAT-14`, and `TASK-14-01..03`.
-* **Next Exact Resume Step:** Merge the `FEAT-14` PR to `main` after CI and manual reviewer checks pass, then start `FEAT-15` (`TASK-15-01`) on `feat/FEAT-15-alias-trust-v2-lock-guards`.
+* **Next Exact Resume Step:** Merge PR [#34](https://github.com/amanullah01/envlock/pull/34) to `main` after CI and manual reviewer checks pass, then start `FEAT-15` (`TASK-15-01`) on `feat/FEAT-15-alias-trust-v2-lock-guards`.
 * **Last Updated:** `2026-12-17`
