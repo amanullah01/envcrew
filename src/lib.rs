@@ -41,6 +41,7 @@ pub fn run(cli: Cli) -> Result<()> {
             keep_inline_comments,
             sign,
             identity,
+            file,
         } => commands::lock::run_with_signing_options(
             &env,
             yes,
@@ -49,6 +50,7 @@ pub fn run(cli: Cli) -> Result<()> {
             commands::lock::SigningOptions {
                 sign,
                 identity: identity.as_deref(),
+                expected_file: file.as_deref(),
             },
         ),
         Commands::Trust {

@@ -117,8 +117,13 @@ pub fn resolve_signing_key_path(
     env_identity: Option<&OsStr>,
     home_dir: Option<&Path>,
 ) -> Result<PathBuf, SigningError> {
-    let explicit = match (cli_identity, env_identity) {
-        (Some(path), _) => Some(path.to_path_buf()),
+    let source = match (cli_identity, env_identity) {
+        (Some(path), _) => Some(crypto::resolve_identity_source_with(
+            Some(path),
+            None,
+            None,
+            None,
+        )?),
         (None, Some(raw)) => match raw.to_str().map(str::trim) {
             Some("") => None,
             Some(text) if text.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-") => {
@@ -126,14 +131,13 @@ pub fn resolve_signing_key_path(
                     "the `age` X25519 key in ENVLOCK_IDENTITY".to_string(),
                 ));
             }
-            Some(text) => Some(PathBuf::from(text)),
-            None => Some(PathBuf::from(raw)),
+            Some(text) => Some(crypto::env_identity_file(Path::new(text))?),
+            None => Some(crypto::env_identity_file(Path::new(raw))?),
         },
         (None, None) => None,
     };
-
-    if let Some(path) = explicit {
-        return match crypto::resolve_identity_source_with(Some(&path), None, None, None)? {
+    if let Some(source) = source {
+        return match source {
             IdentitySource::File(path) => Ok(path),
             IdentitySource::InlineAgeKey(_) => Err(SigningError::NoSigningKey),
         };

@@ -575,7 +575,9 @@ fn is_safe_relative(path: &Path) -> bool {
         match component {
             Component::Normal(name) => {
                 let name = name.to_string_lossy().to_lowercase();
-                if name.contains(':') || PROTECTED_COMPONENTS.contains(&name.as_str()) {
+                // On Unix `a\b` is one odd directory name, yet it reads (and compares,
+                // after normalization) like `a/b`, so it could bypass path pinning.
+                if name.contains([':', '\\']) || PROTECTED_COMPONENTS.contains(&name.as_str()) {
                     return false;
                 }
                 has_normal = true;

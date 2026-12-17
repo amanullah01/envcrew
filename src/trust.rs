@@ -108,6 +108,17 @@ pub struct EnvTrustRecord {
     pub allowed_signers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_signature: bool,
+    /// The operator chose to accept unsigned files here (`FEAT-16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_unsigned: bool,
+}
+
+impl EnvTrustRecord {
+    /// Whether this record demands a signature. Only `allowed_signers` may then
+    /// sign, so an active policy with an empty list refuses everything.
+    fn requires_signature(&self) -> bool {
+        self.require_signature || !self.allowed_signers.is_empty()
+    }
 }
 
 /// Classification of a recipient entry in `.envlock.toml` vs local `trusted.toml`.
@@ -590,11 +601,12 @@ pub struct SignerPolicy {
     pub trusted_recipients: BTreeSet<String>,
     /// Whether the plaintext path is pinned outside the repository.
     pub has_pinned_file: bool,
+    /// The operator chose to accept unsigned files here.
+    pub allow_unsigned: bool,
 }
 
 impl SignerPolicy {
-    /// Whether this machine demands a signature. Only `allowed_signers` may then
-    /// sign, so an active policy with an empty list refuses everything.
+    /// Whether this machine demands a signature for the environment.
     pub fn is_active(&self) -> bool {
         self.require_signature || !self.allowed_signers.is_empty()
     }
@@ -604,7 +616,7 @@ impl SignerPolicy {
 /// has since been replaced by a link to `repo_root`.
 ///
 /// Records are keyed by canonical path, so a push that swaps a project folder
-/// for a symlink would otherwise make its policy silently disappear.
+/// for a symlink would otherwise drop its policy or borrow another project's.
 pub fn redirected_signer_policy(
     repo_root: &Path,
     env: &str,
@@ -615,17 +627,77 @@ pub fn redirected_signer_policy(
     Ok(store
         .repos
         .iter()
-        .filter(|(key, _)| **key != repo_key)
         .filter(|(_, envs)| {
             envs.get(env)
-                .is_some_and(|rec| rec.require_signature || !rec.allowed_signers.is_empty())
+                .is_some_and(EnvTrustRecord::requires_signature)
         })
-        .find(|(key, _)| canonical_repo_key(Path::new(key)).is_ok_and(|now| now == repo_key))
+        .find(|(key, _)| is_redirected_to(key, &repo_key))
         .map(|(key, _)| key.clone()))
 }
 
-/// Turn off the signature policy for `(repo_root, env)`. Returns whether one
-/// was active.
+/// Find another project in the same Git work tree that has a signature policy
+/// for `env`. Covers a project reached through a committed symlink that a push
+/// points at a new folder: the original folder still exists, so
+/// [`redirected_signer_policy`] cannot see the change.
+pub fn work_tree_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let Some(work_tree) = Path::new(&repo_key)
+        .ancestors()
+        .find(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
+    else {
+        return Ok(None);
+    };
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .iter()
+        .filter(|(key, _)| **key != repo_key && Path::new(key).starts_with(work_tree))
+        .find(|(_, envs)| {
+            envs.get(env)
+                .is_some_and(EnvTrustRecord::requires_signature)
+        })
+        .map(|(key, _)| key.clone()))
+}
+
+fn is_redirected_to(recorded_key: &str, repo_key: &str) -> bool {
+    recorded_key != repo_key
+        && canonical_repo_key(Path::new(recorded_key)).is_ok_and(|now| now == repo_key)
+}
+
+/// Drop signature policies of directories that now link to `repo_root`, once
+/// the operator has explicitly set the policy here. Returns their paths.
+pub fn forget_redirected_policies(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Vec<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let mut forgotten = Vec::new();
+    for (key, envs) in &mut store.repos {
+        if !is_redirected_to(key, &repo_key) {
+            continue;
+        }
+        if envs
+            .get(env)
+            .is_some_and(EnvTrustRecord::requires_signature)
+        {
+            envs.remove(env);
+            forgotten.push(key.clone());
+        }
+    }
+    if !forgotten.is_empty() {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(forgotten)
+}
+
+/// Turn off the signature policy for `(repo_root, env)` and remember that this
+/// was deliberate. Returns whether a policy was active.
 pub fn clear_signer_policy(
     repo_root: &Path,
     env: &str,
@@ -633,19 +705,17 @@ pub fn clear_signer_policy(
 ) -> Result<bool, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
     let mut store = load_trust_store(config_dir)?;
-    let Some(record) = store
+    let record = store
         .repos
-        .get_mut(&repo_key)
-        .and_then(|envs| envs.get_mut(env))
-    else {
-        return Ok(false);
-    };
-    let was_active = record.require_signature || !record.allowed_signers.is_empty();
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+    let was_active = record.requires_signature();
     record.require_signature = false;
     record.allowed_signers.clear();
-    if was_active {
-        save_trust_store(&store, config_dir)?;
-    }
+    record.allow_unsigned = true;
+    save_trust_store(&store, config_dir)?;
     Ok(was_active)
 }
 
@@ -672,6 +742,7 @@ pub fn load_signer_policy(
                 .cloned()
                 .collect(),
             has_pinned_file: record.pinned_file.is_some(),
+            allow_unsigned: record.allow_unsigned,
         })
         .unwrap_or_default())
 }
@@ -693,6 +764,7 @@ pub fn tighten_signer_policy(
         .or_default()
         .entry(env.to_string())
         .or_default();
+    record.allow_unsigned = false;
     record.require_signature |= require_signature;
     record.allowed_signers.extend(allow_signers.iter().cloned());
     save_trust_store(&store, config_dir)
@@ -772,15 +844,15 @@ pub fn record_trusted_env(
         .entry(env.to_string())
         .or_default();
 
-    let previous = std::mem::take(&mut record.recipients);
+    let mut previous = std::mem::take(&mut record.legacy_fingerprints);
+    previous.extend(std::mem::take(&mut record.recipients).into_values());
     for (alias, fingerprint) in recipients {
         let fp = fingerprint.trim();
         if !fp.is_empty() {
             record.recipients.insert(alias.clone(), fp.to_string());
         }
     }
-    record.legacy_fingerprints.clear();
-    for old_fp in previous.values() {
+    for old_fp in &previous {
         drop_signer_unless_recipient(record, old_fp);
     }
     record.pinned_file = Some(normalize_rel_path(paths.0));

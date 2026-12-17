@@ -94,6 +94,9 @@ pub enum Commands {
         /// `ssh-ed25519` private key used for signing (default: ENVLOCK_IDENTITY, then ~/.ssh/id_ed25519)
         #[arg(short, long)]
         identity: Option<PathBuf>,
+        /// Plaintext path `.envlock.toml` must use (needed to sign a non-default path that is not pinned locally)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
     },
     /// Inspect, approve, or revoke out-of-repo local recipient and path trust
     Trust {
@@ -284,12 +287,13 @@ mod tests {
                 keep_inline_comments,
                 sign,
                 identity,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!yes);
                 assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
-                assert!(!sign && identity.is_none());
+                assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -315,12 +319,13 @@ mod tests {
                 keep_inline_comments,
                 sign,
                 identity,
+                file,
             } => {
                 assert_eq!(env, "prod");
                 assert!(yes);
                 assert_eq!(trust_fingerprints, vec!["SHA256:abc", "SHA256:def"]);
                 assert!(keep_inline_comments);
-                assert!(sign);
+                assert!(sign && file.is_none());
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
             }
             other => panic!("unexpected {other:?}"),
@@ -333,12 +338,13 @@ mod tests {
                 keep_inline_comments,
                 sign,
                 identity,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert!(yes);
                 assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
-                assert!(!sign && identity.is_none());
+                assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }

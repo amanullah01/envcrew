@@ -23,6 +23,8 @@ pub struct SigningOptions<'a> {
     pub sign: bool,
     /// `--identity`: explicit `ssh-ed25519` private signing key.
     pub identity: Option<&'a Path>,
+    /// `--file`: plaintext path `.envlock.toml` must use.
+    pub expected_file: Option<&'a Path>,
 }
 
 /// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
@@ -473,6 +475,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 );
             }
         }
+    }
+
+    if signing_options.expected_file.is_some() || (should_sign && report.pinned_file.is_none()) {
+        super::ensure_expected_file("lock", env, &profile.file, signing_options.expected_file)?;
     }
 
     // Only a signed lock ever touches a private key. Load it after every trust

@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::{EnvProfile, EnvlockConfig};
+use crate::config::EnvlockConfig;
 use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
 
@@ -262,7 +262,12 @@ fn run_in_with_env(
         }
     }
 
-    ensure_expected_file(repo_root, env, &profile.file, explicit, trust_config_dir)?;
+    let file_is_pinned = trust::load_signer_policy(repo_root, env, trust_config_dir)
+        .context("failed to load local trust store")?
+        .has_pinned_file;
+    if explicit.expected_file.is_some() || (explicit.signers.is_some() && !file_is_pinned) {
+        super::ensure_expected_file("unlock", env, &profile.file, explicit.expected_file)?;
+    }
 
     let ciphertext = match fs::read(&paths.encrypted) {
         Ok(bytes) => bytes,
@@ -445,42 +450,6 @@ fn parse_explicit_signers(
     Ok(Some(signers))
 }
 
-/// Refuse to write somewhere the operator did not expect.
-///
-/// A signature covers the secrets, not `file` in `.envlock.toml`. Without a
-/// locally pinned path, a push could redirect verified secrets elsewhere and
-/// leave an attacker's plaintext where the application reads it.
-fn ensure_expected_file(
-    repo_root: &Path,
-    env: &str,
-    file: &Path,
-    explicit: ExplicitPolicy<'_>,
-    trust_config_dir: Option<&Path>,
-) -> Result<()> {
-    let file = trust::normalize_rel_path(file);
-    let default = EnvProfile::for_env(env).file;
-    let expected = match explicit.expected_file {
-        Some(path) => trust::normalize_rel_path(path),
-        None if explicit.signers.is_some()
-            && !trust::load_signer_policy(repo_root, env, trust_config_dir)
-                .context("failed to load local trust store")?
-                .has_pinned_file =>
-        {
-            default
-        }
-        None => return Ok(()),
-    };
-    if file != expected {
-        bail!(
-            "refusing to unlock `{env}`: `.envlock.toml` writes to `{}`, not the expected `{}` (if that is correct, pass `--file {}`)",
-            file.display(),
-            expected.display(),
-            file.display()
-        );
-    }
-    Ok(())
-}
-
 /// Decide whether a signature is required and by whom (`None` = not required).
 ///
 /// Out-of-repo sources always win. Keys from `.envlock.toml` are consulted only
@@ -505,6 +474,15 @@ fn effective_signers(
         return enforced(signers.clone());
     }
 
+    // Before any policy lookup: a swapped folder must not borrow another's policy.
+    if let Some(original) = trust::redirected_signer_policy(repo_root, env, trust_config_dir)
+        .context("failed to check local trust store for moved projects")?
+    {
+        bail!(
+            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; if you made this change, run `envlock trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here"
+        );
+    }
+
     let policy = trust::load_signer_policy(repo_root, env, trust_config_dir)
         .context("failed to load signer policy from local trust store")?;
     if policy.is_active() {
@@ -515,23 +493,25 @@ fn effective_signers(
         }
         return enforced(policy.allowed_signers);
     }
-    if let Some(original) = trust::redirected_signer_policy(repo_root, env, trust_config_dir)
-        .context("failed to check local trust store for moved projects")?
-    {
-        bail!(
-            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; if you made this change, run `envlock trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here"
-        );
-    }
 
-    let signature_present = fs::symlink_metadata(signature_path).is_ok();
-    if !config.profile(env)?.sign && !signature_present {
-        return Ok(None);
-    }
-    if !policy.trusted_recipients.is_empty() {
+    let signed = config.profile(env)?.sign || fs::symlink_metadata(signature_path).is_ok();
+    if signed && !policy.trusted_recipients.is_empty() {
         return Ok(Some(EffectiveSigners {
             allowed: policy.trusted_recipients,
             pin: true,
         }));
+    }
+    if !policy.allow_unsigned {
+        if let Some(other) = trust::work_tree_signer_policy(repo_root, env, trust_config_dir)
+            .context("failed to check local trust store for related projects")?
+        {
+            bail!(
+                "refusing to unlock `{env}`: `{other}` in the same Git repository requires signatures, but this directory has no signer policy; run `envlock trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here, or `--allow-unsigned` if this project is unsigned on purpose"
+            );
+        }
+    }
+    if !signed {
+        return Ok(None);
     }
 
     writeln!(

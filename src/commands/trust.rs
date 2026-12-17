@@ -122,32 +122,40 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
         }
         let was_active = trust::clear_signer_policy(repo_root, env, config_dir)
             .context("failed to update local trust store")?;
+        report_forgotten_policies(repo_root, env, config_dir, stderr)?;
         if was_active {
             writeln!(
                 stdout,
                 "Signatures are no longer required for `{env}` on this machine."
             )?;
         } else {
-            writeln!(stdout, "No signature policy was set for `{env}`.")?;
+            writeln!(
+                stdout,
+                "No signature policy was set for `{env}`; unsigned files are accepted here."
+            )?;
         }
         return Ok(());
     }
 
     let mut signers = resolve_signers(repo_root, env, update.allow_signers)?;
-    // Freeze today's recipients as the signers: approving a recipient later must
-    // not quietly let them sign.
-    if signers.is_empty()
-        && trust::load_signer_policy(repo_root, env, config_dir)
-            .context("failed to read local trust store")?
-            .allowed_signers
-            .is_empty()
-    {
-        let config = EnvlockConfig::load_from_dir(repo_root)?;
-        signers = signing::signing_capable(&config.resolve_env_recipient_keys(env)?)?;
-        if signers.is_empty() {
+    if signers.is_empty() {
+        let policy = trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?;
+        if policy.require_signature && policy.allowed_signers.is_empty() {
             bail!(
-                "no recipient of `{env}` can sign (an `ssh-ed25519` key is needed); pass `--allow-signer <SHA256:...>`"
+                "every allowed signer of `{env}` was revoked; name the new one with `--allow-signer <ALIAS_OR_FP>`"
             );
+        }
+        // First policy: freeze today's recipients as the signers, so approving a
+        // recipient later does not quietly let them sign.
+        if !policy.is_active() {
+            let config = EnvlockConfig::load_from_dir(repo_root)?;
+            signers = signing::signing_capable(&config.resolve_env_recipient_keys(env)?)?;
+            if signers.is_empty() {
+                bail!(
+                    "no recipient of `{env}` can sign (an `ssh-ed25519` key is needed); pass `--allow-signer <SHA256:...>`"
+                );
+            }
         }
     }
     run_in_with_io(
@@ -161,6 +169,7 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
         config_dir,
     )
     .context("failed to record signer policy in local trust store")?;
+    report_forgotten_policies(repo_root, env, config_dir, stderr)?;
 
     writeln!(
         stdout,
@@ -169,6 +178,26 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
     )?;
     for signer in &signers {
         writeln!(stdout, "  allowed signer: {signer}")?;
+    }
+    Ok(())
+}
+
+/// The operator just set the policy for this directory, so it replaces the one
+/// of any recorded directory that now links here.
+fn report_forgotten_policies<E: Write>(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+    stderr: &mut E,
+) -> Result<()> {
+    let forgotten = trust::forget_redirected_policies(repo_root, env, config_dir)
+        .context("failed to update local trust store")?;
+    for path in forgotten {
+        writeln!(
+            stderr,
+            "{} `{path}` now links here, so its own signer policy for `{env}` was replaced",
+            "warning:".yellow().bold()
+        )?;
     }
     Ok(())
 }
