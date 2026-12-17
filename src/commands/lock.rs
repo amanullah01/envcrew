@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::config::EnvlockConfig;
 use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
-use crate::{crypto, env_parser, git, trust};
+use crate::{crypto, env_parser, git, git_index, trust};
 
 /// Detached `SSHSIG` signing options for `envlock lock` (`FEAT-16`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -233,6 +233,20 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     }
     // Refuse reading/locking plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
     git::verify_gitignore_protects_file(repo_root, &profile.file)?;
+    if should_sign {
+        // `git pull` overwrites an ignored file that someone force-added, so a
+        // tracked plaintext file may hold values the signer never wrote.
+        let tracked = git_index::is_tracked(&paths.file)
+            .with_context(|| format!("cannot sign `{env}`: failed to read the Git index"))?;
+        if tracked {
+            bail!(
+                "refusing to sign `{env}`: plaintext `{0}` is tracked by Git, so a pull may have replaced your values; check its contents, run `git rm --cached {0}`, commit, and lock again",
+                profile.file.display()
+            );
+        }
+    } else {
+        super::warn_if_tracked(&paths.file, &profile.file, stderr)?;
+    }
 
     let plaintext = match fs::read(&paths.file) {
         Ok(bytes) => Zeroizing::new(bytes),

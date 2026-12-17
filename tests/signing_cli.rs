@@ -911,3 +911,189 @@ fn tc_16_02_encoded_keys_are_hidden_but_odd_key_file_names_work() {
         .assert()
         .success();
 }
+
+/// Run real `git` in `dir`, isolated from the user's configuration.
+fn git_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    StdCommand::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", dir.join("no-global-config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git on PATH")
+}
+
+fn git_ok(dir: &Path, args: &[&str]) {
+    let out = git_in(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn tc_16_02_tracked_plaintext_is_never_signed() {
+    let f = Fixture::new();
+    let repo = f.repo.path();
+    git_ok(repo, &["init", "-q"]);
+    envlock::git::ensure_gitignore_patterns(repo).expect("gitignore");
+    git_ok(repo, &["add", ".gitignore", ".envlock.toml"]);
+    f.lock_signed();
+    let before = fs::read(f.file(".env.prod.enc")).expect("read");
+    let sign = || {
+        let mut cmd = f.cmd(&["lock", "-e", "prod", "--yes", "--sign", "-i"]);
+        cmd.arg(&f.aman.path);
+        cmd
+    };
+
+    // Someone force-adds their own values, which replace the ignored file.
+    fs::write(f.file(".env.prod"), "TOKEN=evil\n").expect("write");
+    git_ok(repo, &["add", "-f", ".env.prod"]);
+    git_ok(repo, &["commit", "-q", "-m", "innocent change"]);
+    sign().assert().code(1).stderr(
+        predicate::str::contains("is tracked by Git").and(predicate::str::contains("evil").not()),
+    );
+    assert_eq!(fs::read(f.file(".env.prod.enc")).expect("read"), before);
+
+    // `unlock` and unsigned `lock` keep working, with a warning.
+    f.unlock("cfg", &[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("is tracked by Git"));
+    f.cmd(&["lock", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("is tracked by Git"));
+
+    // The suggested fix works, and nothing is reported afterwards.
+    git_ok(repo, &["rm", "-q", "--cached", ".env.prod"]);
+    sign()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("tracked").not());
+
+    // An index that cannot be read blocks signing only.
+    fs::write(f.file(".git/index"), "damaged").expect("damage index");
+    sign()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("failed to read the Git index"));
+    f.unlock("cfg", &[]).assert().success();
+}
+
+/// The real attack: the file arrives through `git pull`.
+#[test]
+fn tc_16_02_pulled_plaintext_is_never_signed() {
+    let f = Fixture::new();
+    let origin = f.repo.path();
+    git_ok(origin, &["init", "-q"]);
+    envlock::git::ensure_gitignore_patterns(origin).expect("gitignore");
+    git_ok(origin, &["add", ".gitignore", ".envlock.toml"]);
+    git_ok(origin, &["commit", "-q", "-m", "setup"]);
+
+    let holder = TempDir::new().expect("clone holder");
+    let clone = holder.path().join("clone");
+    let url = origin.to_str().expect("utf-8 path");
+    git_ok(holder.path(), &["clone", "-q", url, "clone"]);
+    fs::write(clone.join(".env.prod"), "TOKEN=mine\n").expect("write");
+
+    fs::write(f.file(".env.prod"), "TOKEN=evil\n").expect("write");
+    git_ok(origin, &["add", "-f", ".env.prod"]);
+    git_ok(origin, &["commit", "-q", "-m", "innocent change"]);
+    git_ok(&clone, &["pull", "-q", "--ff-only"]);
+    let pulled = fs::read_to_string(clone.join(".env.prod")).expect("read");
+    assert!(pulled.contains("evil"), "git replaced the ignored file");
+
+    f.cmd(&["trust", "-e", "prod", "-y"])
+        .current_dir(&clone)
+        .assert()
+        .success();
+    f.cmd(&["lock", "-e", "prod", "--yes", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .current_dir(&clone)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("is tracked by Git"));
+    assert!(!clone.join(".env.prod.enc").exists());
+}
+
+#[test]
+fn tc_16_02_git_index_formats_are_understood() {
+    use envlock::git_index::is_tracked;
+    let names = [
+        "a/b/.env.prod",
+        "a/b/.env.staging",
+        "a/bc/.env",
+        "servic\u{e9}/.env",
+        "x",
+    ];
+    let long = format!("{}/.env", "d".repeat(150));
+    let check = |dir: &Path, label: &str| {
+        for name in names.iter().copied().chain([long.as_str()]) {
+            assert!(is_tracked(&dir.join(name)).expect(label), "{label}: {name}");
+        }
+        assert!(
+            is_tracked(&dir.join("a/b/.ENV.PROD")).expect(label),
+            "{label}"
+        );
+        for name in ["a/b/.env", "a/.env.prod", ".env", "a/b/.env.prod2"] {
+            assert!(
+                !is_tracked(&dir.join(name)).expect(label),
+                "{label}: {name}"
+            );
+        }
+    };
+    let populate = |dir: &Path| {
+        for name in names.iter().copied().chain([long.as_str()]) {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, "K=v\n").expect("write");
+        }
+        git_ok(dir, &["add", "-f", "."]);
+    };
+
+    for format in ["sha1", "sha256"] {
+        for version in ["2", "3", "4"] {
+            let dir = TempDir::new().expect("tempdir");
+            let object_format = format!("--object-format={format}");
+            git_ok(dir.path(), &["init", "-q", &object_format]);
+            populate(dir.path());
+            git_ok(dir.path(), &["commit", "-q", "-m", "c"]);
+            git_ok(dir.path(), &["update-index", "--index-version", version]);
+            if version == "3" {
+                // Version 3 is written only when an entry has extended flags.
+                git_ok(dir.path(), &["update-index", "--skip-worktree", "x"]);
+            }
+            let raw = fs::read(dir.path().join(".git/index")).expect("read index");
+            assert_eq!(raw[7].to_string(), version, "{format}");
+            check(dir.path(), &format!("{format} v{version}"));
+
+            git_ok(dir.path(), &["update-index", "--split-index"]);
+            fs::write(dir.path().join("later"), "x").expect("write");
+            git_ok(dir.path(), &["add", "later"]);
+            check(dir.path(), &format!("{format} v{version} split"));
+            assert!(is_tracked(&dir.path().join("later")).expect("split"));
+        }
+    }
+
+    // A linked worktree has a `.git` file and its own index.
+    let main = TempDir::new().expect("tempdir");
+    git_ok(main.path(), &["init", "-q"]);
+    populate(main.path());
+    git_ok(main.path(), &["commit", "-q", "-m", "c"]);
+    let holder = TempDir::new().expect("tempdir");
+    let linked = holder.path().join("linked");
+    let target = linked.to_str().expect("utf-8 path");
+    git_ok(main.path(), &["worktree", "add", "-q", "--detach", target]);
+    assert!(linked.join(".git").is_file());
+    check(&linked, "worktree");
+}

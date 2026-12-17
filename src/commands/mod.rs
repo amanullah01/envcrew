@@ -8,11 +8,14 @@ pub mod remove;
 pub mod trust;
 pub mod unlock;
 
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use owo_colors::OwoColorize;
 
 use crate::config::EnvProfile;
+use crate::git_index;
 use crate::trust::normalize_rel_path;
 
 /// Check `file` from `.envlock.toml` against `--file`, or against the default
@@ -35,6 +38,22 @@ fn ensure_expected_file(
             expected.display(),
             file.display()
         );
+    }
+    Ok(())
+}
+
+/// Warn when the plaintext file is tracked by Git: its secrets are probably in
+/// the history already, and a pull can replace it with someone else's values.
+fn warn_if_tracked(path: &Path, file: &Path, stderr: &mut dyn Write) -> Result<()> {
+    // Advisory only, so an unreadable index does not get in the way here.
+    if git_index::is_tracked(path).unwrap_or(false) {
+        writeln!(
+            stderr,
+            "{} plaintext `{}` is tracked by Git, so its secrets may already be in the history; run `git rm --cached {}`, commit, and rotate them",
+            "warning:".yellow().bold(),
+            file.display(),
+            file.display()
+        )?;
     }
     Ok(())
 }
