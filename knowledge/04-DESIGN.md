@@ -89,12 +89,15 @@ pub enum Commands {
         /// Strip prose comments from `.env.example` (retaining only `# ---` / `## ` section headers) (planned in `FEAT-17`)
         #[arg(long)]
         strip_comments: bool,
-        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (planned in `FEAT-16`)
+        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (`FEAT-16`)
         #[arg(long)]
         sign: bool,
-        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (planned in `FEAT-16`)
+        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (`FEAT-16`)
         #[arg(short, long)]
         identity: Option<PathBuf>,
+        /// Plaintext path `.envlock.toml` must use (`FEAT-16`)
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     /// Inspect, approve, or revoke out-of-repo local recipient and path trust (`FEAT-15`)
     Trust {
@@ -107,12 +110,15 @@ pub enum Commands {
         /// Revoke a recipient alias from local `trusted.toml` for `--env`
         #[arg(long, value_name = "ALIAS")]
         revoke: Option<String>,
-        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (planned in `FEAT-16`)
+        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (`FEAT-16`)
         #[arg(long)]
         require_signature: bool,
-        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (planned in `FEAT-16`)
+        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (`FEAT-16`)
         #[arg(long = "allow-signer")]
         allow_signers: Vec<String>,
+        /// Stop requiring signatures for `--env` on this machine (`FEAT-16`)
+        #[arg(long)]
+        allow_unsigned: bool,
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
         #[arg(short, long)]
         yes: bool,
@@ -128,9 +134,12 @@ pub enum Commands {
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
-        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (planned in `FEAT-16`)
+        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (`FEAT-16`)
         #[arg(long = "verify-signer")]
         verify_signers: Vec<String>,
+        /// Plaintext path `.envlock.toml` must use (`FEAT-16`)
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -419,6 +428,9 @@ pub struct EnvTrustRecord {
     pub allowed_signers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_signature: bool,
+    /// The operator chose to accept unsigned files here (`FEAT-16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_unsigned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,7 +549,34 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
   3. Signs the exact LF-normalized `.env*.enc` bytes and writes `<encrypted>.sig` (`-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----`, LF-only) atomically.
 * **Verification (`envlock unlock`):**
   1. Computes effective allowed signer fingerprints (`BTreeSet<String>`):
-     * Explicit `--verify-signer <SHA256:...>` flags or `ENVLOCK_ALLOWED_SIGNERS` comma-separated env var (highest precedence; ideal for stateless CI/CD and systemd servers).
-     * Else `trusted.toml` `allowed_signers` for `(canonical_repo_root, env)` when non-empty.
-     * Else (when `trusted.toml` `require_signature == true`, `profile.sign == true`, or `<encrypted>.sig` exists on disk): trusted `ssh-ed25519` recipient fingerprints for `(repo, env)`.
+     * Explicit `--verify-signer <SHA256:...>` flags, else `ENVLOCK_ALLOWED_SIGNERS` (highest precedence; for stateless CI/CD and systemd servers). Malformed or set-but-empty values are errors.
+     * Else, when another recorded directory with a signature policy for `env` now resolves to this one: refuse (`redirected_signer_policy`). This runs first so a swapped folder cannot borrow another project's policy.
+     * Else, when `trusted.toml` has `require_signature` or a non-empty `allowed_signers`: exactly `allowed_signers`. An empty list refuses everything.
+     * Else, when `profile.sign == true` or `<encrypted>.sig` exists, and there are locally trusted recipients: those recipients, and the policy is pinned on success.
+     * Else, when another project in the same Git work tree has a policy for `env` and this one is not marked `allow_unsigned`: refuse (`work_tree_signer_policy`; submodules count as part of the enclosing repository). Covers a committed symlink that is pointed at a new folder.
+     * Else, when signed: `ssh-ed25519` recipients from `.envlock.toml`, with a `stderr` warning; nothing is pinned.
+     * Else no signature is required.
   2. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), parses `ssh_key::SshSig::from_pem(...)`, verifies `SshSig::verify` against `ciphertext` and `namespace = format!("envlock-v1:{env}")`, checks `allowed_signers.contains(&signer_fp)`, and aborts **before** `age` decryption or any touch to `paths.file` on failure.
+  3. Verification and decryption use the same in-memory bytes, after CRLF -> LF normalization so `core.autocrlf` checkouts verify.
+
+### 10.2 Implementation Decisions
+
+* **`ssh-key` `0.7`**, not `0.6`: `0.6` adds `crypto-bigint 0.5` to `Cargo.lock` (`RUSTSEC-2026-0387`), which fails the `cargo audit` gate. This raises the MSRV to `1.89`.
+* **Accepted signatures:** `ssh-ed25519` with `sha512` only. Output is identical to `ssh-keygen -Y sign -n envlock-v1:<env>` (tested).
+* **Signing order in `lock`:** the key is loaded after all trust gates and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
+* **Unsigned re-lock** deletes an outdated `<encrypted>.sig` and warns, since the pair would no longer verify.
+* **Policy pinning:** a successful `lock --sign`, or a verified `unlock` on a machine with trusted recipients, records `require_signature` and a snapshot of the trusted `ssh-ed25519` recipients, so a later push cannot strip the signature. `trust --require-signature` without `--allow-signer` takes the same snapshot. Only `trust --allow-unsigned` relaxes it, and records that choice. The snapshot is never retaken after revocation empties the list; `--allow-signer` is then required.
+* **After a folder swap**, `trust` accepts new signers for that folder only as `SHA256:...` fingerprints, because its `.envlock.toml` is untrusted.
+* **Signing rights** are granted only by that snapshot or `--allow-signer`, never by approving a recipient later. Rotating out, removing or revoking a recipient key withdraws its rights.
+* **`lock --yes` never signs after a path change**, because a push could point `file` at attacker-written plaintext.
+* **Expected output path:** signatures do not cover `file`. Without a pinned path, signing with `lock`, and `unlock` with explicit signers, accept only the default path or the one given with `--file`. Paths containing `\` are rejected.
+* **Keys given as paths:** an unreadable `ENVLOCK_IDENTITY` value is never printed, and `--identity` values that look like a key are hidden (`INV-SEC-08`).
+
+### 10.3 Known Limits
+
+* **Rollback:** an older `.enc` + `.sig` pair signed for the same environment still verifies. Branch protection covers this.
+* **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies if the server can decrypt it.
+* **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
+* **Moved or copied clones** start without a policy, because records are keyed by canonical path.
+* **Committed plaintext:** if a push adds a tracked `.env.<env>`, `git pull` overwrites the ignored local copy and `lock --sign` signs it. Git does this before `envlock` runs; the CI guardrail and pre-commit hook block such commits.
+* **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.

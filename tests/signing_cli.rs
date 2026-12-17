@@ -1,0 +1,913 @@
+//! Black-box CLI tests for signed `lock` / verified `unlock` / signer policy
+//! (`FEAT-16` / `TC-16-02`). 100% offline with ephemeral keys.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
+
+use assert_cmd::Command;
+use envlock::config::EnvlockConfig;
+use envlock::signing::ENVLOCK_ALLOWED_SIGNERS_VAR;
+use envlock::{crypto, trust};
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+struct Key {
+    path: PathBuf,
+    public: String,
+    fp: String,
+}
+
+fn keygen(dir: &Path, name: &str) -> Key {
+    let path = dir.join(name);
+    let status = StdCommand::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
+        .arg(&path)
+        .status()
+        .expect("ssh-keygen on PATH");
+    assert!(status.success());
+    let public = fs::read_to_string(dir.join(format!("{name}.pub")))
+        .expect("read .pub")
+        .trim()
+        .to_string();
+    let fp = crypto::compute_fingerprint(&public).expect("fingerprint");
+    Key { path, public, fp }
+}
+
+/// `home` isolates `~/.ssh` and `cfg` the trust store from the real user.
+struct Fixture {
+    repo: TempDir,
+    home: TempDir,
+    aman: Key,
+    bob: Key,
+}
+
+impl Fixture {
+    /// `prod` repository with `aman` and `bob` as locally trusted recipients.
+    fn new() -> Self {
+        let repo = TempDir::new().expect("repo");
+        let home = TempDir::new().expect("home");
+        let aman = keygen(home.path(), "aman");
+        let bob = keygen(home.path(), "bob");
+        let mut cfg = EnvlockConfig::default();
+        cfg.upsert_recipient("prod", "aman", &aman.public)
+            .expect("aman");
+        cfg.upsert_recipient("prod", "bob", &bob.public)
+            .expect("bob");
+        cfg.save_to_dir(repo.path()).expect("save config");
+        fs::write(repo.path().join(".env.prod"), "TOKEN=signed_value\n").expect("write env");
+        let fixture = Self {
+            repo,
+            home,
+            aman,
+            bob,
+        };
+        fixture
+            .cmd(&["trust", "-e", "prod", "-y"])
+            .assert()
+            .success();
+        fixture
+    }
+
+    fn cmd_with_cfg(&self, args: &[&str], cfg: &str) -> Command {
+        let mut cmd = Command::cargo_bin("envlock").expect("binary");
+        cmd.current_dir(self.repo.path())
+            .env("NO_COLOR", "1")
+            .env("HOME", self.home.path())
+            .env("USERPROFILE", self.home.path())
+            .env_remove(crypto::ENVLOCK_IDENTITY_VAR)
+            .env_remove(ENVLOCK_ALLOWED_SIGNERS_VAR)
+            .env(trust::ENVLOCK_CONFIG_DIR_VAR, self.home.path().join(cfg))
+            .args(args);
+        cmd
+    }
+
+    fn cmd(&self, args: &[&str]) -> Command {
+        self.cmd_with_cfg(args, "cfg")
+    }
+
+    fn lock_signed(&self) {
+        self.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+            .arg(&self.aman.path)
+            .assert()
+            .success();
+    }
+
+    /// Non-interactive `unlock -e prod` as `aman`.
+    fn unlock(&self, cfg: &str, extra: &[&str]) -> Command {
+        let mut cmd = self.cmd_with_cfg(&["unlock", "-e", "prod", "--force", "-i"], cfg);
+        cmd.arg(&self.aman.path).args(extra);
+        cmd
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.repo.path().join(name)
+    }
+}
+
+#[test]
+fn tc_16_02_unsigned_lock_never_needs_a_private_key() {
+    let f = Fixture::new();
+    // No `~/.ssh/id_ed25519`, and an unusable ENVLOCK_IDENTITY that must never be read.
+    f.cmd(&["lock", "-e", "prod"])
+        .env(crypto::ENVLOCK_IDENTITY_VAR, "/nonexistent/key")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Signed").not());
+    assert!(!f.file(".env.prod.enc.sig").exists());
+    f.unlock("cfg", &[]).assert().success();
+
+    f.cmd(&["lock", "-e", "prod", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--sign"));
+}
+
+#[test]
+fn tc_16_02_lock_sign_via_flag_config_env_and_home_key() {
+    let f = Fixture::new();
+    let sig = f.file(".env.prod.enc.sig");
+
+    f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("by aman ({})", f.aman.fp)));
+    let armor = fs::read_to_string(&sig).expect("read sig");
+    assert!(armor.starts_with("-----BEGIN SSH SIGNATURE-----\n"));
+    assert!(armor.ends_with("-----END SSH SIGNATURE-----\n"));
+    assert!(!armor.contains('\r'));
+    f.unlock("cfg", &[])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Verified signature"));
+
+    // An unsigned re-lock drops the now-outdated signature, with a warning.
+    f.cmd(&["lock", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("removed outdated signature"));
+    assert!(!sig.exists());
+
+    // `sign = true` signs without the flag, via ENVLOCK_IDENTITY.
+    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+    cfg.env.get_mut("prod").expect("prod").sign = true;
+    cfg.save_to_dir(f.repo.path()).expect("save");
+    f.cmd(&["lock", "-e", "prod"])
+        .env(crypto::ENVLOCK_IDENTITY_VAR, &f.bob.path)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("by bob"));
+
+    // ... and fails without writing anything when no signing key exists.
+    let before = fs::read(f.file(".env.prod.enc")).expect("read enc");
+    // A non-recipient key is refused too.
+    let outsider = keygen(f.home.path(), "outsider");
+    f.cmd(&["lock", "-e", "prod", "-i"])
+        .arg(&outsider.path)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not a recipient"));
+    if cfg!(unix) {
+        f.cmd(&["lock", "-e", "prod"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("no signing key found"));
+    }
+    assert_eq!(fs::read(f.file(".env.prod.enc")).expect("enc"), before);
+
+    if cfg!(unix) {
+        fs::create_dir(f.home.path().join(".ssh")).expect("mkdir");
+        fs::copy(&f.aman.path, f.home.path().join(".ssh/id_ed25519")).expect("copy key");
+        f.cmd(&["lock", "-e", "prod"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("by aman"));
+    }
+}
+
+#[test]
+fn tc_16_02_stateless_verify_signer_flag_and_env_var() {
+    let f = Fixture::new();
+    f.lock_signed();
+
+    f.unlock("fresh", &["--verify-signer", &f.aman.fp])
+        .assert()
+        .success();
+    f.unlock("fresh", &[])
+        .env(
+            ENVLOCK_ALLOWED_SIGNERS_VAR,
+            format!("{}, {}", f.bob.fp, f.aman.fp),
+        )
+        .assert()
+        .success();
+    // The flag overrides the environment variable.
+    f.unlock("fresh", &["--verify-signer", &f.bob.fp])
+        .env(ENVLOCK_ALLOWED_SIGNERS_VAR, &f.aman.fp)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not an allowed signer"));
+    // Malformed allowlists fail closed instead of being skipped.
+    f.unlock("fresh", &["--verify-signer", "aman"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid signer fingerprint"));
+    for bad in [",", "SHA256:short"] {
+        f.unlock("fresh", &[])
+            .env(ENVLOCK_ALLOWED_SIGNERS_VAR, bad)
+            .assert()
+            .code(1);
+    }
+    f.unlock("fresh", &[])
+        .env(ENVLOCK_ALLOWED_SIGNERS_VAR, "")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("set but empty"));
+
+    // No out-of-repo policy: still verified, with a warning about the weaker source.
+    f.unlock("fresh", &[])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no local signer policy"));
+}
+
+#[test]
+fn tc_16_02_crlf_checkout_verifies_but_tampering_does_not() {
+    let f = Fixture::new();
+    f.lock_signed();
+    for name in [".env.prod.enc", ".env.prod.enc.sig"] {
+        let text = fs::read_to_string(f.file(name)).expect("read");
+        fs::write(f.file(name), text.replace('\n', "\r\n")).expect("write crlf");
+    }
+    fs::remove_file(f.file(".env.prod")).expect("rm");
+    f.unlock("cfg", &["--verify-signer", &f.aman.fp])
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(f.file(".env.prod")).expect("read"),
+        "TOKEN=signed_value\n"
+    );
+
+    fs::write(f.file(".env.prod.enc.sig"), "garbage\n").expect("write");
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("malformed signature"));
+}
+
+#[test]
+fn tc_16_02_trust_policy_allow_status_and_revoke() {
+    let f = Fixture::new();
+    f.cmd(&["lock", "-e", "prod"]).assert().success();
+
+    for conflict in [&["--status"][..], &["--revoke", "bob"]] {
+        f.cmd(&["trust", "-e", "prod", "--require-signature"])
+            .args(conflict)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("cannot combine"));
+    }
+    for bad in ["nobody", "SHA256:short"] {
+        f.cmd(&["trust", "-e", "prod", "--allow-signer", bad])
+            .assert()
+            .code(1);
+    }
+    f.unlock("cfg", &[]).assert().success();
+
+    f.cmd(&["trust", "-e", "prod", "--require-signature"])
+        .args(["--allow-signer", "aman", "--allow-signer", &f.bob.fp])
+        .assert()
+        .success();
+    f.cmd(&["trust", "-e", "prod", "--status"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("signature: required")
+                .and(predicate::str::contains(format!("{} (aman)", f.aman.fp)))
+                .and(predicate::str::contains(format!("{} (bob)", f.bob.fp))),
+        );
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("signature is required"));
+    f.cmd(&["lock", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("without a signature"));
+
+    f.lock_signed();
+    f.unlock("cfg", &[]).assert().success();
+
+    // Revoking a signer (by alias or fingerprint) stops accepting it, and
+    // revoking the last one never switches verification off.
+    f.cmd(&["trust", "-e", "prod", "--revoke", "aman"])
+        .assert()
+        .success();
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not an allowed signer"));
+    f.cmd(&["trust", "-e", "prod", "--revoke", &f.bob.fp])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no allowed signer remains"));
+    fs::remove_file(f.file(".env.prod.enc.sig")).expect("rm sig");
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("no signer is allowed"));
+}
+
+#[test]
+fn tc_16_02_allow_signer_rejects_keys_that_cannot_sign() {
+    let f = Fixture::new();
+    let age = age::x25519::Identity::generate().to_public().to_string();
+    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+    cfg.upsert_recipient("prod", "ci", &age).expect("ci");
+    cfg.save_to_dir(f.repo.path()).expect("save");
+    f.cmd(&["trust", "-e", "prod", "-y", "--allow-signer", "ci"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cannot sign"));
+}
+
+#[test]
+fn tc_16_02_lock_warns_when_old_gitignore_hides_the_signature() {
+    let f = Fixture::new();
+    fs::create_dir(f.file(".git")).expect("mkdir .git");
+    fs::write(
+        f.file(".gitignore"),
+        ".env\n.env.*\n!.env.example\n!.env.*.example\n!.env.enc\n!.env.*.enc\n",
+    )
+    .expect("old gitignore");
+    f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("is ignored by `.gitignore`"));
+
+    envlock::git::ensure_gitignore_patterns(f.repo.path()).expect("upgrade patterns");
+    f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("is ignored by `.gitignore`").not());
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_16_02_symlinked_signature_is_refused() {
+    let f = Fixture::new();
+    f.lock_signed();
+    let sig = f.file(".env.prod.enc.sig");
+    let moved = f.home.path().join("moved.sig");
+    fs::rename(&sig, &moved).expect("move");
+    std::os::unix::fs::symlink(&moved, &sig).expect("symlink");
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("symlink"));
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_16_02_git_tracks_signature_and_hook_validates_its_armor() {
+    let f = Fixture::new();
+    let git = |args: &[&str]| {
+        StdCommand::new("git")
+            .current_dir(f.repo.path())
+            .args(args)
+            .output()
+            .expect("git")
+    };
+    assert!(git(&["init", "-q"]).status.success());
+    f.cmd(&["init", "-e", "prod", "--hook", "--key", &f.aman.public])
+        .args(["--name", "aman", "-y"])
+        .assert()
+        .success();
+    f.lock_signed();
+
+    // No `-f`: `.gitignore` must leave the sidecar trackable.
+    let added = git(&["add", ".env.prod.enc", ".env.prod.enc.sig"]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let hook = || {
+        StdCommand::new(f.file(".git/hooks/pre-commit"))
+            .current_dir(f.repo.path())
+            .output()
+            .expect("run hook")
+    };
+    let ok = hook();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let valid = fs::read_to_string(f.file(".env.prod.enc.sig")).expect("read");
+    let begin = "-----BEGIN SSH SIGNATURE-----\n";
+    let end = "-----END SSH SIGNATURE-----\n";
+    let bad = [
+        "TOKEN=plaintext\n".to_string(),
+        String::new(),
+        format!("{begin}{end}"),
+        format!("{begin}TOKEN=plaintext\n{end}"),
+        format!("{begin}c2VjcmV0\n{end}"),
+        format!("{valid}TOKEN=trailing\n"),
+        valid.replace(end, ""),
+        format!("\0{valid}"),
+    ];
+    for content in bad {
+        fs::write(f.file(".env.prod.enc.sig"), &content).expect("write");
+        assert!(git(&["add", ".env.prod.enc.sig"]).status.success());
+        let out = hook();
+        assert_eq!(out.status.code(), Some(1), "hook accepted {content:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("invalid signature file"));
+    }
+}
+
+/// Rewrite `.envlock.toml` the way a hostile or careless push would.
+fn edit_config(f: &Fixture, edit: impl FnOnce(&mut EnvlockConfig)) {
+    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+    edit(&mut cfg);
+    cfg.save_to_dir(f.repo.path()).expect("save");
+}
+
+/// Replace `.env.prod.enc` with attacker values encrypted to the real recipients.
+fn forge_unsigned(f: &Fixture) {
+    let keys = [f.aman.public.clone(), f.bob.public.clone()];
+    let forged = crypto::encrypt_armored(b"TOKEN=evil\n", &keys).expect("encrypt");
+    fs::write(f.file(".env.prod.enc"), forged).expect("forge");
+    let _ = fs::remove_file(f.file(".env.prod.enc.sig"));
+}
+
+fn assert_not_forged(f: &Fixture) {
+    let text = fs::read_to_string(f.file(".env.prod")).expect("read .env.prod");
+    assert!(!text.contains("evil"), "forged value was written");
+}
+
+#[test]
+fn tc_16_02_seen_signature_cannot_be_stripped_later() {
+    // Plain `trust`, no explicit policy: either locking or unlocking a signed
+    // environment once must make signatures mandatory on that machine.
+    for seen_by_unlock in [false, true] {
+        let f = Fixture::new();
+        f.lock_signed();
+        if seen_by_unlock {
+            f.cmd(&["trust", "-e", "prod", "--allow-unsigned"])
+                .assert()
+                .success();
+            f.unlock("cfg", &[])
+                .assert()
+                .success()
+                .stdout(predicate::str::contains("Signatures are now required"));
+        }
+        forge_unsigned(&f);
+        f.unlock("cfg", &[])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("signature is required"));
+        assert_not_forged(&f);
+    }
+}
+
+#[test]
+fn tc_16_02_allow_unsigned_is_the_only_way_to_relax_the_policy() {
+    let f = Fixture::new();
+    f.lock_signed();
+    f.cmd(&["lock", "-e", "prod"]).assert().success();
+    f.unlock("cfg", &[]).assert().code(1);
+    f.cmd(&["trust", "-e", "prod", "-y"]).assert().success();
+    f.unlock("cfg", &[]).assert().code(1);
+
+    for conflict in [
+        &["--require-signature"][..],
+        &["--allow-signer", "aman"],
+        &["--status"],
+        &["--revoke", "aman"],
+    ] {
+        f.cmd(&["trust", "-e", "prod", "--allow-unsigned"])
+            .args(conflict)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("cannot combine"));
+    }
+    f.cmd(&["trust", "-e", "prod", "--allow-unsigned"])
+        .assert()
+        .success();
+    f.unlock("cfg", &[]).assert().success();
+}
+
+#[test]
+fn tc_16_02_rotated_or_removed_recipient_loses_signing_rights() {
+    for removed in [false, true] {
+        let f = Fixture::new();
+        f.cmd(&["trust", "-e", "prod", "--allow-signer", "aman"])
+            .args(["--allow-signer", "bob"])
+            .assert()
+            .success();
+        f.lock_signed();
+        let new_key = keygen(f.home.path(), "aman-new");
+        edit_config(&f, |cfg| {
+            if removed {
+                cfg.remove_recipient("aman", "prod", false).expect("remove");
+            } else {
+                cfg.upsert_recipient("prod", "aman", &new_key.public)
+                    .expect("rotate");
+            }
+        });
+        f.cmd(&["trust", "-e", "prod", "-y"])
+            .write_stdin("aman\n")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("may no longer sign"));
+        // The genuine file signed by aman's old key is no longer accepted.
+        f.unlock("cfg", &[])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("not an allowed signer"));
+    }
+}
+
+#[test]
+fn tc_16_02_approving_a_recipient_never_lets_them_sign() {
+    let f = Fixture::new();
+    f.cmd(&["trust", "-e", "prod", "--require-signature"])
+        .assert()
+        .success();
+    let eve = keygen(f.home.path(), "eve");
+    edit_config(&f, |cfg| {
+        cfg.upsert_recipient("prod", "eve", &eve.public)
+            .expect("add eve");
+    });
+    f.cmd(&["trust", "-e", "prod", "-y"]).assert().success();
+    f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&eve.path)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("not an allowed signer"));
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not an allowed signer"));
+    f.cmd(&["trust", "-e", "prod", "--allow-signer", "eve"])
+        .assert()
+        .success();
+    f.unlock("cfg", &[]).assert().success();
+}
+
+#[test]
+fn tc_16_02_lock_yes_never_signs_a_redirected_file() {
+    let f = Fixture::new();
+    f.lock_signed();
+    let before = fs::read(f.file(".env.prod.enc")).expect("read");
+    fs::write(f.file(".env.alt"), "TOKEN=evil\n").expect("write");
+    edit_config(&f, |cfg| {
+        let prod = cfg.env.get_mut("prod").expect("prod");
+        prod.file = PathBuf::from(".env.alt");
+        prod.sign = true;
+    });
+    f.cmd(&["lock", "-e", "prod", "--yes", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("never signs after a path change"));
+    assert_eq!(fs::read(f.file(".env.prod.enc")).expect("read"), before);
+}
+
+#[test]
+fn tc_16_02_stateless_unlock_refuses_redirected_output() {
+    let f = Fixture::new();
+    f.lock_signed();
+    edit_config(&f, |cfg| {
+        cfg.env.get_mut("prod").expect("prod").file = PathBuf::from(".env.unused");
+    });
+    let signer = ["--verify-signer", f.aman.fp.as_str()];
+    f.unlock("fresh", &signer)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not the expected `.env.prod`"));
+    assert!(!f.file(".env.unused").exists());
+    f.unlock("fresh", &signer)
+        .args(["--file", ".env.prod"])
+        .assert()
+        .code(1);
+    // A project that really uses another path states it explicitly.
+    f.unlock("fresh", &signer)
+        .args(["--file", "./.env.unused"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn tc_16_02_pasted_private_keys_are_never_printed() {
+    let f = Fixture::new();
+    f.cmd(&["lock", "-e", "prod"]).assert().success();
+    let pem = fs::read_to_string(&f.aman.path).expect("read key");
+    let body = pem.lines().nth(1).expect("key body").to_string();
+    let values = [
+        (pem.clone(), body.as_str()),
+        ("# key\nAGE-SECRET-KEY-1CANARY".to_string(), "CANARY"),
+    ];
+    for (value, secret) in &values {
+        for args in [
+            &["lock", "-e", "prod", "--sign"][..],
+            &["unlock", "-e", "prod"],
+        ] {
+            f.cmd(args)
+                .env(crypto::ENVLOCK_IDENTITY_VAR, value)
+                .assert()
+                .code(1)
+                .stderr(
+                    predicate::str::contains("value hidden")
+                        .and(predicate::str::contains(*secret).not()),
+                );
+        }
+    }
+    f.cmd(&["unlock", "-e", "prod", "-i", "AGE-SECRET-KEY-1CANARY"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("CANARY").not());
+}
+
+/// A push swaps the project folder for a symlink, so its canonical path (the
+/// trust store key) changes and the signature policy seems to be gone.
+#[cfg(unix)]
+#[test]
+fn tc_16_02_symlinked_project_folder_keeps_the_signature_policy() {
+    let f = Fixture::new();
+    let project = f.home.path().join("services-api");
+    let moved = f.home.path().join("services-api2");
+    fs::create_dir(&project).expect("mkdir");
+    for name in [".envlock.toml", ".env.prod"] {
+        fs::copy(f.file(name), project.join(name)).expect("copy");
+    }
+    let run = |args: &[&str]| {
+        let mut cmd = f.cmd(args);
+        cmd.current_dir(&project);
+        cmd
+    };
+    run(&["trust", "-e", "prod", "-y", "--require-signature"])
+        .assert()
+        .success();
+
+    fs::rename(&project, &moved).expect("rename");
+    std::os::unix::fs::symlink(&moved, &project).expect("symlink");
+    forge_unsigned(&f);
+    fs::copy(f.file(".env.prod.enc"), moved.join(".env.prod.enc")).expect("plant forgery");
+    let unlock = || {
+        let mut cmd = run(&["unlock", "-e", "prod", "--force", "-i"]);
+        cmd.arg(&f.aman.path);
+        cmd
+    };
+    unlock()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("now a link to this one"));
+    assert!(!fs::read_to_string(moved.join(".env.prod"))
+        .expect("read")
+        .contains("evil"));
+
+    // After a deliberate move, the operator sets the policy at the new place, but
+    // never from names or keys in the untrusted config.
+    for extra in [&[][..], &["--allow-signer", "aman"]] {
+        run(&["trust", "-e", "prod", "-y", "--require-signature"])
+            .args(extra)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("by fingerprint"));
+    }
+    run(&["trust", "-e", "prod", "-y", "--require-signature"])
+        .args(["--allow-signer", &f.aman.fp])
+        .assert()
+        .success();
+    unlock()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("signature is required"));
+}
+
+/// A Git repository with one project folder per name, sharing `f`'s trust store.
+#[cfg(unix)]
+fn monorepo(f: &Fixture, names: &[&str]) -> TempDir {
+    let root = TempDir::new().expect("monorepo");
+    fs::create_dir(root.path().join(".git")).expect("mkdir .git");
+    fs::write(
+        root.path().join(".gitignore"),
+        ".env\n.env.*\n!.env.*.enc\n!.env.*.enc.sig\n",
+    )
+    .expect("gitignore");
+    for name in names {
+        add_project(f, root.path(), name);
+    }
+    root
+}
+
+#[cfg(unix)]
+fn add_project(f: &Fixture, root: &Path, name: &str) {
+    let dir = root.join(name);
+    fs::create_dir(&dir).expect("mkdir project");
+    fs::write(dir.join(".gitignore"), ".env\n.env.*\n!.env.*.enc\n").expect("gitignore");
+    for file in [".envlock.toml", ".env.prod"] {
+        fs::copy(f.file(file), dir.join(file)).expect("copy");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_16_02_retargeted_symlink_cannot_drop_or_borrow_a_policy() {
+    let f = Fixture::new();
+    let root = monorepo(&f, &["api-v1", "web"]);
+    let at = |dir: &str, args: &[&str]| {
+        let mut cmd = f.cmd(args);
+        cmd.current_dir(root.path().join(dir));
+        cmd
+    };
+    let unlock = |dir: &str| {
+        let mut cmd = at(dir, &["unlock", "-e", "prod", "--force", "-i"]);
+        cmd.arg(&f.aman.path);
+        cmd
+    };
+    let link = root.path().join("api");
+    let retarget = |target: &str| {
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(target, &link).expect("symlink");
+    };
+
+    // The deploy path is a committed symlink from the start.
+    retarget("api-v1");
+    at("api", &["trust", "-e", "prod", "-y", "--require-signature"])
+        .args(["--allow-signer", "aman"])
+        .assert()
+        .success();
+    add_project(&f, root.path(), "v2");
+    forge_unsigned(&f);
+    fs::copy(
+        f.file(".env.prod.enc"),
+        root.path().join("v2/.env.prod.enc"),
+    )
+    .expect("plant forgery");
+    retarget("v2");
+    unlock("api")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("in the same Git repository"));
+
+    // A submodule has its own `.git` file but is still part of this repository.
+    let gitfile = root.path().join("v2/.git");
+    fs::write(&gitfile, "gitdir: ../.git/modules/v2\n").expect("submodule gitfile");
+    unlock("api")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("in the same Git repository"));
+    fs::remove_file(&gitfile).expect("rm gitfile");
+
+    // An unsigned sibling project has a one-command way out.
+    at("v2", &["trust", "-e", "prod", "--allow-unsigned"])
+        .assert()
+        .success();
+    unlock("v2").assert().success();
+
+    // A real folder swapped for a link to a sibling must not use its signers.
+    at("web", &["trust", "-e", "prod", "-y", "--require-signature"])
+        .args(["--allow-signer", "bob"])
+        .assert()
+        .success();
+    at("web", &["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&f.bob.path)
+        .assert()
+        .success();
+    unlock("web").assert().success();
+    fs::remove_dir_all(root.path().join("api-v1")).expect("rm");
+    std::os::unix::fs::symlink("web", root.path().join("api-v1")).expect("symlink");
+    unlock("api-v1")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("now a link to this one"));
+}
+
+#[test]
+fn tc_16_02_signing_an_unpinned_path_needs_the_default_or_file_flag() {
+    let f = Fixture::new();
+    fs::write(f.file(".env.alt"), "TOKEN=evil\n").expect("write");
+    edit_config(&f, |cfg| {
+        cfg.env.get_mut("prod").expect("prod").file = PathBuf::from(".env.alt");
+    });
+    // Fresh trust store: nothing is pinned, so there is no path change to notice.
+    let lock = |extra: &[&str]| {
+        let mut cmd = f.cmd_with_cfg(&["lock", "-e", "prod", "--yes", "--sign", "-i"], "fresh");
+        cmd.arg(&f.aman.path)
+            .args(["--trust-fingerprint", &f.aman.fp])
+            .args(["--trust-fingerprint", &f.bob.fp])
+            .args(extra);
+        cmd
+    };
+    lock(&[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not the expected `.env.prod`"));
+    assert!(!f.file(".env.prod.enc").exists());
+    lock(&["--file", ".env.alt"]).assert().success();
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_16_02_backslash_paths_are_rejected_on_unix() {
+    let f = Fixture::new();
+    edit_config(&f, |cfg| {
+        cfg.env.get_mut("prod").expect("prod").file = PathBuf::from("apps\\api/.env.prod");
+    });
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("unsafe"));
+}
+
+#[test]
+fn tc_16_02_rerunning_require_signature_never_restores_revoked_signers() {
+    let f = Fixture::new();
+    let provision = || f.cmd(&["trust", "-e", "prod", "-y", "--require-signature"]);
+    provision().assert().success();
+    provision().assert().success();
+    for alias in ["aman", "bob"] {
+        f.cmd(&["trust", "-e", "prod", "--revoke", alias])
+            .assert()
+            .success();
+    }
+    provision()
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("was revoked"));
+    provision()
+        .args(["--allow-signer", "bob"])
+        .assert()
+        .success();
+    f.lock_signed();
+    f.unlock("cfg", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not an allowed signer"));
+}
+
+#[test]
+fn tc_16_02_legacy_trust_store_signer_is_dropped_on_removal() {
+    let f = Fixture::new();
+    f.lock_signed();
+    let cfg_dir = f.home.path().join("legacy");
+    trust::record_trusted_recipients(
+        f.repo.path(),
+        "prod",
+        &[f.aman.fp.clone(), f.bob.fp.clone()],
+        Some(&cfg_dir),
+    )
+    .expect("seed v1-style record");
+    f.unlock("legacy", &[])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Signatures are now required"));
+    edit_config(&f, |cfg| {
+        cfg.remove_recipient("aman", "prod", false).expect("remove");
+    });
+    f.cmd_with_cfg(&["trust", "-e", "prod", "-y"], "legacy")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("may no longer sign"));
+    f.unlock("legacy", &[])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not an allowed signer"));
+}
+
+#[test]
+fn tc_16_02_encoded_keys_are_hidden_but_odd_key_file_names_work() {
+    use base64::Engine as _;
+    let f = Fixture::new();
+    f.lock_signed();
+    let raw = fs::read(&f.aman.path).expect("read key");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&raw);
+    for args in [
+        &["unlock", "-e", "prod"][..],
+        &["lock", "-e", "prod", "--sign"],
+    ] {
+        f.cmd(args)
+            .env(crypto::ENVLOCK_IDENTITY_VAR, &encoded)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(&encoded[..40]).not());
+        f.cmd(args)
+            .args(["-i", &encoded])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(&encoded[..40]).not());
+    }
+    let odd = f.home.path().join("age-secret-key-server.txt");
+    fs::copy(&f.aman.path, &odd).expect("copy");
+    f.cmd(&["unlock", "-e", "prod", "--force", "-i"])
+        .arg(&odd)
+        .assert()
+        .success();
+}

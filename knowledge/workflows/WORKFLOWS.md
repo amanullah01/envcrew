@@ -174,8 +174,12 @@ flowchart TD
     SyncExample --> SaveTrust["Record Approved Alias -> Fingerprint & Pinned Paths in trusted.toml v2"]
     SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
-    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Pinned Paths & Optional SSHSIG (.enc.sig, envlock-v1:<env>)"]
-    VerifyUnlockPre --> FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Pinned Paths"]
+    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVLOCK_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
+    SigNeeded -->|"Yes"| CheckSig{"Valid .enc.sig for this env by an allowed signer?"}
+    CheckSig -->|"No"| RefuseSig["Exit 1: Nothing Decrypted or Written"]
+    CheckSig -->|"Yes (Pin Policy if Local Trust Exists)"| FindIdentity
+    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]

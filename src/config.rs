@@ -160,6 +160,13 @@ pub struct EnvProfile {
     /// Aliases into the top-level `[recipients]` table.
     #[serde(default)]
     pub recipients: Vec<String>,
+    /// Policy making `envlock lock` always emit `<encrypted>.sig` (`FEAT-16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sign: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// An environment's files resolved against a repository root.
@@ -180,6 +187,7 @@ impl EnvProfile {
                 encrypted: PathBuf::from(".env.enc"),
                 example: Some(PathBuf::from(".env.example")),
                 recipients: Vec::new(),
+                sign: false,
             }
         } else {
             Self {
@@ -187,6 +195,7 @@ impl EnvProfile {
                 encrypted: PathBuf::from(format!(".env.{env_name}.enc")),
                 example: None,
                 recipients: Vec::new(),
+                sign: false,
             }
         }
     }
@@ -566,7 +575,9 @@ fn is_safe_relative(path: &Path) -> bool {
         match component {
             Component::Normal(name) => {
                 let name = name.to_string_lossy().to_lowercase();
-                if name.contains(':') || PROTECTED_COMPONENTS.contains(&name.as_str()) {
+                // On Unix `a\b` is one odd directory name, yet it reads (and compares,
+                // after normalization) like `a/b`, so it could bypass path pinning.
+                if name.contains([':', '\\']) || PROTECTED_COMPONENTS.contains(&name.as_str()) {
                     return false;
                 }
                 has_normal = true;

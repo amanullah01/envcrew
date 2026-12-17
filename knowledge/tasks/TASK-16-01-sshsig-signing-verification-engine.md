@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-16-01` |
 | **Parent Feature ID** | [FEAT-16](../features/FEAT-16-sshsig-ciphertext-signing.md) |
 | **Git Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-15](../features/FEAT-15-alias-trust-v2-lock-guards.md) |
 | **Depends On (Tasks)** | [TASK-15-04](./TASK-15-04-test-docsync-pr.md) |
 | **Blocks** | [TASK-16-02](./TASK-16-02-wire-signed-lock-unlock-guardrails.md), [TASK-16-03](./TASK-16-03-test-docsync-pr.md) |
@@ -17,8 +17,8 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 
 ## 2. Implementation Checklist
 
-- [ ] Add `ssh-key` (`ed25519`, `encryption`, `std` features) to `Cargo.toml` and update `tests/security_audit.rs` (`TC-09-04`) to validate `ssh-key` alongside `age`.
-- [ ] Implement `src/signing.rs` (`pub mod signing;` in `src/lib.rs`) with `SigningError` (`thiserror`):
+- [x] Add `ssh-key` (`ed25519`, `encryption`, `std` features) to `Cargo.toml` and update `tests/security_audit.rs` (`TC-09-04`) to validate `ssh-key` alongside `age`.
+- [x] Implement `src/signing.rs` (`pub mod signing;` in `src/lib.rs`) with `SigningError` (`thiserror`):
   - Load `ssh-ed25519` OpenSSH private key (supporting passphrase decryption via `Zeroizing<String>` callback; reporting an actionable error if the user supplies an `age1...` X25519 or `ssh-rsa` key for signing).
   - Compute the signer's OpenSSH `SHA256:<unpadded_b64>` public-key fingerprint (`crypto::compute_fingerprint` bit-identical).
   - Produce LF-normalized `-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----` over `ciphertext: &[u8]` using `HashAlg::Sha512` and namespace `format!("envlock-v1:{env_name}")`.
@@ -26,11 +26,11 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 
 ## 3. Verification Criteria
 
-- [ ] Unit tests (`TC-16-01`) verify unencrypted & encrypted `ssh-ed25519` signing, tampered-ciphertext rejection, untrusted-signer rejection, and cross-environment (`staging` -> `prod`) replay rejection.
+- [x] Unit tests (`TC-16-01`) verify unencrypted & encrypted `ssh-ed25519` signing, tampered-ciphertext rejection, untrusted-signer rejection, and cross-environment (`staging` -> `prod`) replay rejection.
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
-* **Completed Items:** None yet.
-* **Next Exact Resume Step:** After `FEAT-15` merges to `main`, checkout `feat/FEAT-16-sshsig-ciphertext-signing` and implement `src/signing.rs`.
-* **Last Updated:** `2026-12-15`
+* **Status:** `COMPLETED`
+* **Completed Items:** Added `src/signing.rs`, `tests/signing_ssh.rs` and the `ssh-key` `0.7` dependency (`0.6` fails `cargo audit`, `RUSTSEC-2026-0387`); raised MSRV to `1.89`.
+* **Next Exact Resume Step:** Merge PR [#37](https://github.com/amanullah01/envlock/pull/37) after the manual reviewer checks, then start `FEAT-17` (`TASK-17-01`).
+* **Last Updated:** `2026-12-17`

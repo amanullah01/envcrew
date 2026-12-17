@@ -57,6 +57,10 @@ pub enum CryptoError {
     IdentityNotFound,
     #[error("explicit identity file `{}` not found or unreadable: {1}", .0.display())]
     ExplicitIdentityUnavailable(PathBuf, #[source] std::io::Error),
+    #[error("ENVLOCK_IDENTITY does not name a readable key file (value hidden because it may be a key; set it to a file path or a bare `AGE-SECRET-KEY-1...`)")]
+    EnvIdentityUnavailable(#[source] std::io::Error),
+    #[error("--identity looks like key material, not a file path; save the key to a file and pass its path")]
+    InlineKeyInPath,
     #[error("invalid private identity key: {0}")]
     InvalidIdentity(String),
     #[error("decryption failed: no matching identity or incorrect passphrase")]
@@ -327,7 +331,7 @@ pub fn resolve_identity_source_with(
                     Zeroizing::new(trimmed.to_string()),
                 )));
             }
-            return verify_explicit_identity_file(Path::new(trimmed));
+            return env_identity_file(Path::new(trimmed));
         }
     }
 
@@ -356,20 +360,39 @@ pub fn resolve_identity_source_with(
     Err(CryptoError::IdentityNotFound)
 }
 
+/// Resolve a file named by `ENVLOCK_IDENTITY`. CI secrets often hold the key
+/// itself in some encoding, so a failure never echoes the value (`INV-SEC-08`).
+pub(crate) fn env_identity_file(path: &Path) -> Result<IdentitySource, CryptoError> {
+    regular_file(path).map_err(CryptoError::EnvIdentityUnavailable)
+}
+
 fn verify_explicit_identity_file(path: &Path) -> Result<IdentitySource, CryptoError> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(IdentitySource::File(path.to_path_buf())),
-        Ok(_) => Err(CryptoError::ExplicitIdentityUnavailable(
-            path.to_path_buf(),
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "identity path is not a regular file",
-            ),
-        )),
-        Err(err) => Err(CryptoError::ExplicitIdentityUnavailable(
-            path.to_path_buf(),
-            err,
-        )),
+    regular_file(path).map_err(|err| {
+        let text = path.to_string_lossy().to_ascii_uppercase();
+        let may_be_key = text.len() > MAX_ECHOED_PATH_LEN
+            || text.contains(['\n', '\r'])
+            || text.contains("-----BEGIN")
+            || text.contains("AGE-SECRET-KEY-");
+        if may_be_key {
+            CryptoError::InlineKeyInPath
+        } else {
+            CryptoError::ExplicitIdentityUnavailable(path.to_path_buf(), err)
+        }
+    })
+}
+
+/// Longest missing `--identity` value shown in an error. Encoded private keys
+/// are longer than this, while real paths rarely are.
+const MAX_ECHOED_PATH_LEN: usize = 200;
+
+fn regular_file(path: &Path) -> Result<IdentitySource, std::io::Error> {
+    if fs::metadata(path)?.is_file() {
+        Ok(IdentitySource::File(path.to_path_buf()))
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "identity path is not a regular file",
+        ))
     }
 }
 

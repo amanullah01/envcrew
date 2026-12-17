@@ -3,6 +3,7 @@
 //! 100% offline subcommand (`INV-SEC-03`) to inspect, seed/approve, or revoke
 //! out-of-repo alias-bound recipient and path trust in `<config_dir>/envlock/trusted.toml`.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
@@ -11,12 +12,52 @@ use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
 use crate::trust::RecipientTrustDiff;
-use crate::{crypto, trust};
+use crate::{crypto, signing, trust};
+
+/// `--require-signature` / `--allow-signer` changes for `envlock trust` (`FEAT-16`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SignerPolicyUpdate<'a> {
+    pub require_signature: bool,
+    /// Recipient aliases of the environment or `SHA256:...` fingerprints.
+    pub allow_signers: &'a [String],
+    /// Turn the local signature policy off.
+    pub allow_unsigned: bool,
+}
+
+impl SignerPolicyUpdate<'_> {
+    fn is_empty(&self) -> bool {
+        !self.require_signature && self.allow_signers.is_empty() && !self.allow_unsigned
+    }
+}
 
 /// Execute `envlock trust` in the current working directory.
 pub fn run(env: &str, status: bool, revoke: Option<&str>, yes: bool) -> Result<()> {
+    run_with_signer_policy(env, status, revoke, yes, SignerPolicyUpdate::default())
+}
+
+/// Execute `envlock trust`, optionally tightening the local signature policy,
+/// in the current working directory.
+pub fn run_with_signer_policy(
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    update: SignerPolicyUpdate<'_>,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in(&cwd, env, status, revoke, yes)
+    let stdin = io::stdin();
+    run_in_with_signer_policy_and_io(
+        &cwd,
+        None,
+        env,
+        status,
+        revoke,
+        yes,
+        update,
+        &mut stdin.lock(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )
 }
 
 /// Execute `envlock trust` relative to `repo_root` using process `stdin`/`stdout`/`stderr`.
@@ -44,6 +85,165 @@ pub fn run_in(
     )
 }
 
+/// Run `envlock trust` and then apply `update` to the local signature policy.
+///
+/// Signers are resolved up front so bad input changes nothing, but recorded only
+/// after recipient approval (including any typed `KEY CHANGED` confirmation), so
+/// an alias can never smuggle in an unapproved key.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    update: SignerPolicyUpdate<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    if update.is_empty() {
+        return run_in_with_io(
+            repo_root, config_dir, env, status, revoke, yes, reader, stdout, stderr,
+        );
+    }
+    if status || revoke.is_some() {
+        bail!(
+            "cannot combine `--require-signature`, `--allow-signer` or `--allow-unsigned` with `--status` or `--revoke`"
+        );
+    }
+    crate::config::validate_env_name(env)?;
+    if update.allow_unsigned {
+        if update.require_signature || !update.allow_signers.is_empty() {
+            bail!(
+                "cannot combine `--allow-unsigned` with `--require-signature` or `--allow-signer`"
+            );
+        }
+        let was_active = trust::clear_signer_policy(repo_root, env, config_dir)
+            .context("failed to update local trust store")?;
+        report_forgotten_policies(repo_root, env, config_dir, stderr)?;
+        if was_active {
+            writeln!(
+                stdout,
+                "Signatures are no longer required for `{env}` on this machine."
+            )?;
+        } else {
+            writeln!(
+                stdout,
+                "No signature policy was set for `{env}`; unsigned files are accepted here."
+            )?;
+        }
+        return Ok(());
+    }
+
+    // If this folder replaced a signed one, its `.envlock.toml` is untrusted, so
+    // neither its aliases nor its recipients may choose the new signers.
+    if let Some(original) = trust::redirected_signer_policy(repo_root, env, config_dir)
+        .context("failed to check local trust store for moved projects")?
+    {
+        let only_fingerprints = !update.allow_signers.is_empty()
+            && update
+                .allow_signers
+                .iter()
+                .all(|value| value.trim().starts_with("SHA256:"));
+        if !only_fingerprints {
+            bail!(
+                "`{original}` requires signatures for `{env}` and now links to this directory; if you made this change, name each signer by fingerprint: `--allow-signer <SHA256:...>`"
+            );
+        }
+    }
+
+    let mut signers = resolve_signers(repo_root, env, update.allow_signers)?;
+    if signers.is_empty() {
+        let policy = trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?;
+        if policy.require_signature && policy.allowed_signers.is_empty() {
+            bail!(
+                "every allowed signer of `{env}` was revoked; name the new one with `--allow-signer <ALIAS_OR_FP>`"
+            );
+        }
+        // First policy: freeze today's recipients as the signers, so approving a
+        // recipient later does not quietly let them sign.
+        if !policy.is_active() {
+            let config = EnvlockConfig::load_from_dir(repo_root)?;
+            signers = signing::signing_capable(&config.resolve_env_recipient_keys(env)?)?;
+            if signers.is_empty() {
+                bail!(
+                    "no recipient of `{env}` can sign (an `ssh-ed25519` key is needed); pass `--allow-signer <SHA256:...>`"
+                );
+            }
+        }
+    }
+    run_in_with_io(
+        repo_root, config_dir, env, false, None, yes, reader, stdout, stderr,
+    )?;
+    trust::tighten_signer_policy(
+        repo_root,
+        env,
+        update.require_signature,
+        &signers,
+        config_dir,
+    )
+    .context("failed to record signer policy in local trust store")?;
+    report_forgotten_policies(repo_root, env, config_dir, stderr)?;
+
+    writeln!(
+        stdout,
+        "{} `envlock unlock --env {env}` now requires a valid signature in this repository.",
+        "trusted:".green().bold()
+    )?;
+    for signer in &signers {
+        writeln!(stdout, "  allowed signer: {signer}")?;
+    }
+    Ok(())
+}
+
+/// The operator just set the policy for this directory, so it replaces the one
+/// of any recorded directory that now links here.
+fn report_forgotten_policies<E: Write>(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+    stderr: &mut E,
+) -> Result<()> {
+    let forgotten = trust::forget_redirected_policies(repo_root, env, config_dir)
+        .context("failed to update local trust store")?;
+    for path in forgotten {
+        writeln!(
+            stderr,
+            "{} `{path}` now links here, so its own signer policy for `{env}` was replaced",
+            "warning:".yellow().bold()
+        )?;
+    }
+    Ok(())
+}
+
+/// Resolve `--allow-signer` values to fingerprints. Aliases must name an
+/// `ssh-ed25519` recipient of `env`, the only key type that can sign.
+fn resolve_signers(repo_root: &Path, env: &str, values: &[String]) -> Result<BTreeSet<String>> {
+    let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let recipients = config.resolve_env_recipient_keys(env)?;
+    values
+        .iter()
+        .map(|value| {
+            let value = value.trim();
+            if value.starts_with("SHA256:") {
+                return Ok(signing::parse_fingerprint(value)?);
+            }
+            let Some((_, key)) = recipients.iter().find(|(alias, _)| alias == value) else {
+                bail!(
+                    "signer `{value}` is not a recipient of environment `{env}` (pass a recipient alias or a `SHA256:...` fingerprint)"
+                );
+            };
+            if !signing::is_signing_key(key) {
+                bail!("recipient `{value}` cannot sign: only `ssh-ed25519` keys are supported");
+            }
+            Ok(crypto::compute_fingerprint(key)?)
+        })
+        .collect()
+}
+
 /// Deterministic, testable implementation of `envlock trust` accepting an explicit
 /// trust-store `config_dir` and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
@@ -69,6 +269,10 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if trimmed.is_empty() {
             bail!("recipient alias for `--revoke` cannot be empty");
         }
+        let had_allowed_signers = !trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?
+            .allowed_signers
+            .is_empty();
         let fp = EnvlockConfig::load_from_dir(repo_root)
             .ok()
             .and_then(|cfg| {
@@ -76,13 +280,17 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                     .get(trimmed)
                     .and_then(|key| crypto::compute_fingerprint(key).ok())
             });
-        let revoked = trust::revoke_trusted_recipient_with_fingerprint(
-            repo_root,
-            trimmed,
-            fp.as_deref(),
-            Some(env),
-            config_dir,
-        )
+        let revoked = if trimmed.starts_with("SHA256:") {
+            trust::revoke_fingerprint(repo_root, env, trimmed, config_dir)
+        } else {
+            trust::revoke_trusted_recipient_with_fingerprint(
+                repo_root,
+                trimmed,
+                fp.as_deref(),
+                Some(env),
+                config_dir,
+            )
+        }
         .context("failed to update local trust store")?;
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");
@@ -92,6 +300,15 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             "{} Revoked local trust for `{trimmed}` in environment `{env}`.",
             "revoked:".green().bold()
         )?;
+        let policy = trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?;
+        if had_allowed_signers && policy.allowed_signers.is_empty() {
+            writeln!(
+                stderr,
+                "{} no allowed signer remains for `{env}`, so `envlock unlock` will refuse it until you run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`",
+                "warning:".yellow().bold()
+            )?;
+        }
         return Ok(());
     }
 
@@ -160,6 +377,20 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                         )?;
                     }
                 }
+            }
+        }
+
+        if report.require_signature || !report.allowed_signers.is_empty() {
+            writeln!(stdout, "  signature: required")?;
+            if report.allowed_signers.is_empty() {
+                writeln!(stdout, "    - no signer allowed (unlock is refused)")?;
+            }
+            for signer in &report.allowed_signers {
+                let alias = alias_fingerprints
+                    .iter()
+                    .find(|(_, fp)| fp == signer)
+                    .map_or("not a current recipient", |(alias, _)| alias.as_str());
+                writeln!(stdout, "    - {signer} ({alias})")?;
             }
         }
 
@@ -325,6 +556,16 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         "trusted:".green().bold(),
         alias_fingerprints.len()
     )?;
+    let remaining = trust::load_signer_policy(repo_root, env, config_dir)
+        .context("failed to read local trust store")?
+        .allowed_signers;
+    for signer in report.allowed_signers.difference(&remaining) {
+        writeln!(
+            stderr,
+            "{} {signer} is no longer a recipient of `{env}` and may no longer sign (use `--allow-signer` to allow its replacement)",
+            "warning:".yellow().bold()
+        )?;
+    }
     Ok(())
 }
 

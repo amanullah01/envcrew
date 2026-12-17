@@ -108,6 +108,17 @@ pub struct EnvTrustRecord {
     pub allowed_signers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_signature: bool,
+    /// The operator chose to accept unsigned files here (`FEAT-16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_unsigned: bool,
+}
+
+impl EnvTrustRecord {
+    /// Whether this record demands a signature. Only `allowed_signers` may then
+    /// sign, so an active policy with an empty list refuses everything.
+    fn requires_signature(&self) -> bool {
+        self.require_signature || !self.allowed_signers.is_empty()
+    }
 }
 
 /// Classification of a recipient entry in `.envlock.toml` vs local `trusted.toml`.
@@ -581,12 +592,250 @@ pub fn check_pinned_paths(
     Ok(diff_pinned_paths(record, current_paths))
 }
 
+/// Out-of-repo signature policy for one `(repo, env)` (`FEAT-16` / `N2`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SignerPolicy {
+    pub allowed_signers: BTreeSet<String>,
+    pub require_signature: bool,
+    /// Every locally trusted recipient fingerprint (alias-bound and legacy).
+    pub trusted_recipients: BTreeSet<String>,
+    /// Whether the plaintext path is pinned outside the repository.
+    pub has_pinned_file: bool,
+    /// The operator chose to accept unsigned files here.
+    pub allow_unsigned: bool,
+}
+
+impl SignerPolicy {
+    /// Whether this machine demands a signature for the environment.
+    pub fn is_active(&self) -> bool {
+        self.require_signature || !self.allowed_signers.is_empty()
+    }
+}
+
+/// Find a recorded project directory holding a signature policy for `env` that
+/// has since been replaced by a link to `repo_root`.
+///
+/// Records are keyed by canonical path, so a push that swaps a project folder
+/// for a symlink would otherwise drop its policy or borrow another project's.
+pub fn redirected_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .iter()
+        .filter(|(_, envs)| {
+            envs.get(env)
+                .is_some_and(EnvTrustRecord::requires_signature)
+        })
+        .find(|(key, _)| is_redirected_to(key, &repo_key))
+        .map(|(key, _)| key.clone()))
+}
+
+/// Find another project in the same Git work tree that has a signature policy
+/// for `env`. Covers a project reached through a committed symlink that a push
+/// points at a new folder: the original folder still exists, so
+/// [`redirected_signer_policy`] cannot see the change.
+pub fn work_tree_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    // A submodule has a `.git` file, and a push can add one, so keep climbing to
+    // the enclosing repository. Stop at the first real `.git` directory.
+    let mut outermost = None;
+    for dir in Path::new(&repo_key).ancestors() {
+        if let Ok(meta) = fs::symlink_metadata(dir.join(".git")) {
+            outermost = Some(dir);
+            if meta.is_dir() {
+                break;
+            }
+        }
+    }
+    let Some(work_tree) = outermost else {
+        return Ok(None);
+    };
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .iter()
+        .filter(|(key, _)| **key != repo_key && Path::new(key).starts_with(work_tree))
+        .find(|(_, envs)| {
+            envs.get(env)
+                .is_some_and(EnvTrustRecord::requires_signature)
+        })
+        .map(|(key, _)| key.clone()))
+}
+
+fn is_redirected_to(recorded_key: &str, repo_key: &str) -> bool {
+    recorded_key != repo_key
+        && canonical_repo_key(Path::new(recorded_key)).is_ok_and(|now| now == repo_key)
+}
+
+/// Drop signature policies of directories that now link to `repo_root`, once
+/// the operator has explicitly set the policy here. Returns their paths.
+pub fn forget_redirected_policies(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Vec<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let mut forgotten = Vec::new();
+    for (key, envs) in &mut store.repos {
+        if !is_redirected_to(key, &repo_key) {
+            continue;
+        }
+        if envs
+            .get(env)
+            .is_some_and(EnvTrustRecord::requires_signature)
+        {
+            envs.remove(env);
+            forgotten.push(key.clone());
+        }
+    }
+    if !forgotten.is_empty() {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(forgotten)
+}
+
+/// Turn off the signature policy for `(repo_root, env)` and remember that this
+/// was deliberate. Returns whether a policy was active.
+pub fn clear_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let record = store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+    let was_active = record.requires_signature();
+    record.require_signature = false;
+    record.allowed_signers.clear();
+    record.allow_unsigned = true;
+    save_trust_store(&store, config_dir)?;
+    Ok(was_active)
+}
+
+/// Load the locally pinned signature policy for `(repo_root, env)`, or an
+/// empty policy when there is no trust record.
+pub fn load_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<SignerPolicy, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .get(&repo_key)
+        .and_then(|envs| envs.get(env))
+        .map(|record| SignerPolicy {
+            allowed_signers: record.allowed_signers.clone(),
+            require_signature: record.require_signature,
+            trusted_recipients: record
+                .recipients
+                .values()
+                .chain(&record.legacy_fingerprints)
+                .cloned()
+                .collect(),
+            has_pinned_file: record.pinned_file.is_some(),
+            allow_unsigned: record.allow_unsigned,
+        })
+        .unwrap_or_default())
+}
+
+/// Tighten the signature policy for `(repo_root, env)`: add `allow_signers` and
+/// optionally set `require_signature`. Never removes or relaxes anything.
+pub fn tighten_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    require_signature: bool,
+    allow_signers: &BTreeSet<String>,
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let record = store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+    record.allow_unsigned = false;
+    record.require_signature |= require_signature;
+    record.allowed_signers.extend(allow_signers.iter().cloned());
+    save_trust_store(&store, config_dir)
+}
+
+/// Remove `fingerprint` from `allowed_signers`. Emptying the list turns on
+/// `require_signature`, so revoking the last signer can never silently disable
+/// verification.
+fn remove_allowed_signer(record: &mut EnvTrustRecord, fingerprint: &str) -> bool {
+    let removed = record.allowed_signers.remove(fingerprint);
+    if removed && record.allowed_signers.is_empty() {
+        record.require_signature = true;
+    }
+    removed
+}
+
+/// Drop the signing rights of a former recipient key, unless another alias
+/// still holds the same key.
+fn drop_signer_unless_recipient(record: &mut EnvTrustRecord, fingerprint: &str) {
+    if !record.recipients.values().any(|fp| fp == fingerprint) {
+        remove_allowed_signer(record, fingerprint);
+    }
+}
+
+/// Revoke a `SHA256:...` fingerprint for `(repo_root, env)` everywhere it is
+/// trusted: as an allowed signer and as a recipient. Returns whether anything
+/// was removed.
+pub fn revoke_fingerprint(
+    repo_root: &Path,
+    env: &str,
+    fingerprint: &str,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let Some(mut store) = load_existing_trust_store(config_dir)? else {
+        return Ok(false);
+    };
+    let Some(record) = store
+        .repos
+        .get_mut(&repo_key)
+        .and_then(|envs| envs.get_mut(env))
+    else {
+        return Ok(false);
+    };
+
+    let recipients_before = record.recipients.len();
+    record.recipients.retain(|_, fp| fp != fingerprint);
+    let mut changed = record.recipients.len() != recipients_before;
+    changed |= record.legacy_fingerprints.remove(fingerprint);
+    changed |= remove_allowed_signer(record, fingerprint);
+
+    if changed {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(changed)
+}
+
 /// Record the full approved `(alias, fingerprint)` snapshot and normalized
 /// `(file, encrypted)` paths for `(canonical_repo_key(repo_root), env)`.
 ///
 /// Replaces old alias bindings on approved rotations, prunes approved removals,
-/// clears migrated `legacy_fingerprints`, and preserves `allowed_signers` and
-/// `require_signature`.
+/// clears migrated `legacy_fingerprints`, and revokes signing rights of keys that
+/// were rotated out or removed. Signing rights are never granted here.
 pub fn record_trusted_env(
     repo_root: &Path,
     env: &str,
@@ -603,14 +852,17 @@ pub fn record_trusted_env(
         .entry(env.to_string())
         .or_default();
 
-    record.recipients.clear();
+    let mut previous = std::mem::take(&mut record.legacy_fingerprints);
+    previous.extend(std::mem::take(&mut record.recipients).into_values());
     for (alias, fingerprint) in recipients {
         let fp = fingerprint.trim();
         if !fp.is_empty() {
             record.recipients.insert(alias.clone(), fp.to_string());
         }
     }
-    record.legacy_fingerprints.clear();
+    for old_fp in &previous {
+        drop_signer_unless_recipient(record, old_fp);
+    }
     record.pinned_file = Some(normalize_rel_path(paths.0));
     record.pinned_encrypted = Some(normalize_rel_path(paths.1));
 
@@ -649,8 +901,11 @@ pub fn upsert_trusted_env(
         .or_default();
 
     for (alias, fp) in cleaned {
-        record.recipients.insert(alias.to_string(), fp.to_string());
+        let replaced = record.recipients.insert(alias.to_string(), fp.to_string());
         record.legacy_fingerprints.remove(fp);
+        if let Some(old_fp) = replaced {
+            drop_signer_unless_recipient(record, &old_fp);
+        }
     }
     if record.pinned_file.is_none() {
         record.pinned_file = Some(normalize_rel_path(paths.0));
@@ -704,11 +959,11 @@ pub fn revoke_trusted_recipient_with_fingerprint(
         if let Some(removed_fp) = record.recipients.remove(alias) {
             changed = true;
             record.legacy_fingerprints.remove(&removed_fp);
+            remove_allowed_signer(record, &removed_fp);
         }
         if let Some(fp) = fp_clean {
-            if record.legacy_fingerprints.remove(fp) {
-                changed = true;
-            }
+            changed |= record.legacy_fingerprints.remove(fp);
+            changed |= remove_allowed_signer(record, fp);
         }
     };
 
@@ -1467,6 +1722,7 @@ mod tests {
             .and_then(|m| m.get_mut("prod"))
             .expect("prod record");
         rec.allowed_signers.insert(FP_ALICE.to_string());
+        rec.allowed_signers.insert("SHA256:ci-signer".to_string());
         rec.require_signature = true;
         save_trust_store(&store, Some(cfg_dir.path())).expect("save signer metadata");
 
@@ -1507,7 +1763,8 @@ mod tests {
             ]
         );
 
-        // 4. Approved record_trusted_env replaces rotated key, prunes bob, and preserves signer policy.
+        // 4. Approved record_trusted_env replaces rotated key, prunes bob, and preserves the signer
+        //    policy while withdrawing signing rights from the rotated-out key (`FEAT-16`).
         record_trusted_env(repo.path(), "prod", &mutated, paths, Some(cfg_dir.path()))
             .expect("record approved state");
         let after = load_trust_store(Some(cfg_dir.path())).expect("reload");
@@ -1521,7 +1778,10 @@ mod tests {
             Some(FP_LEAD_INJECTED)
         );
         assert!(!after_rec.recipients.contains_key("bob"));
-        assert!(after_rec.allowed_signers.contains(FP_ALICE));
+        assert_eq!(
+            after_rec.allowed_signers,
+            BTreeSet::from(["SHA256:ci-signer".to_string()])
+        );
         assert!(after_rec.require_signature);
     }
 

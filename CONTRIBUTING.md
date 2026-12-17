@@ -4,7 +4,7 @@ Thanks for helping improve `envlock`. This guide covers local setup, the branch 
 
 ## Local Development Setup
 
-1. Install Rust `1.80+` via [rustup](https://rustup.rs/) with `rustfmt` and `clippy`:
+1. Install Rust `1.89+` via [rustup](https://rustup.rs/) with `rustfmt` and `clippy`:
 
    ```bash
    rustup toolchain install stable --component rustfmt clippy

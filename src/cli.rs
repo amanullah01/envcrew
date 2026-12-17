@@ -88,6 +88,15 @@ pub enum Commands {
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
+        /// Write a detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (also enabled by `sign = true` in `.envlock.toml`)
+        #[arg(long)]
+        sign: bool,
+        /// `ssh-ed25519` private key used for signing (default: ENVLOCK_IDENTITY, then ~/.ssh/id_ed25519)
+        #[arg(short, long)]
+        identity: Option<PathBuf>,
+        /// Plaintext path `.envlock.toml` must use (needed to sign a non-default path that is not pinned locally)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
     },
     /// Inspect, approve, or revoke out-of-repo local recipient and path trust
     Trust {
@@ -98,8 +107,19 @@ pub enum Commands {
         #[arg(long)]
         status: bool,
         /// Revoke a recipient alias from local `trusted.toml` for `--env`
+        ///
+        /// Also accepts a `SHA256:...` fingerprint to revoke an allowed signer.
         #[arg(long, value_name = "ALIAS")]
         revoke: Option<String>,
+        /// Make `unlock` on this machine require a valid `<encrypted>.sig` for `--env`
+        #[arg(long)]
+        require_signature: bool,
+        /// Allow ciphertext signed by this recipient alias or `SHA256:...` fingerprint (repeatable)
+        #[arg(long = "allow-signer", value_name = "ALIAS_OR_FP")]
+        allow_signers: Vec<String>,
+        /// Stop requiring signatures for `--env` on this machine
+        #[arg(long)]
+        allow_unsigned: bool,
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
         #[arg(short, long)]
         yes: bool,
@@ -115,6 +135,12 @@ pub enum Commands {
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
+        /// Require `<encrypted>.sig` from one of these signers (repeatable; overrides the comma-separated ENVLOCK_ALLOWED_SIGNERS)
+        #[arg(long = "verify-signer", value_name = "SHA256:...")]
+        verify_signers: Vec<String>,
+        /// Plaintext path `.envlock.toml` must use (needed with explicit signers when it is not the default `.env` / `.env.<ENV>`)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -259,11 +285,15 @@ mod tests {
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                sign,
+                identity,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!yes);
                 assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
+                assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -278,17 +308,25 @@ mod tests {
             "--trust-fingerprint",
             "SHA256:def",
             "--keep-inline-comments",
+            "--sign",
+            "-i",
+            "/tmp/key",
         ]) {
             Commands::Lock {
                 env,
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                sign,
+                identity,
+                file,
             } => {
                 assert_eq!(env, "prod");
                 assert!(yes);
                 assert_eq!(trust_fingerprints, vec!["SHA256:abc", "SHA256:def"]);
                 assert!(keep_inline_comments);
+                assert!(sign && file.is_none());
+                assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -298,11 +336,15 @@ mod tests {
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                sign,
+                identity,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert!(yes);
                 assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
+                assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -322,27 +364,48 @@ mod tests {
                 env,
                 status,
                 revoke,
+                require_signature,
+                allow_signers,
+                allow_unsigned,
                 yes,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!status);
                 assert!(revoke.is_none());
+                assert!(!require_signature && allow_signers.is_empty() && !allow_unsigned);
                 assert!(!yes);
             }
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock", "trust", "-e", "prod", "--status", "--revoke", "alice", "-y",
+            "envlock",
+            "trust",
+            "-e",
+            "prod",
+            "--status",
+            "--revoke",
+            "alice",
+            "-y",
+            "--require-signature",
+            "--allow-signer",
+            "aman",
+            "--allow-signer",
+            "bob",
         ]) {
             Commands::Trust {
                 env,
                 status,
                 revoke,
+                require_signature,
+                allow_signers,
+                allow_unsigned,
                 yes,
             } => {
                 assert_eq!(env, "prod");
                 assert!(status);
                 assert_eq!(revoke.as_deref(), Some("alice"));
+                assert!(require_signature && !allow_unsigned);
+                assert_eq!(allow_signers, vec!["aman", "bob"]);
                 assert!(yes);
             }
             other => panic!("unexpected {other:?}"),
@@ -351,15 +414,27 @@ mod tests {
 
     #[test]
     fn unlock_parses_identity_and_force() {
-        match parse(&["envlock", "unlock", "-i", "/tmp/key", "--force"]) {
+        match parse(&[
+            "envlock",
+            "unlock",
+            "-i",
+            "/tmp/key",
+            "--force",
+            "--verify-signer",
+            "SHA256:a",
+        ]) {
             Commands::Unlock {
                 env,
                 identity,
                 force,
+                verify_signers,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
                 assert!(force);
+                assert_eq!(verify_signers, vec!["SHA256:a"]);
+                assert!(file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }

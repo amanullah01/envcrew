@@ -20,10 +20,10 @@
 
 | Layer | Crate | Features / Configuration | Architectural Rationale |
 | :--- | :--- | :--- | :--- |
-| **Language / Toolchain** | Rust | Edition 2021 (or 2024), MSRV `1.80+` | Memory safety, zero-cost abstractions, single static binary distribution. |
+| **Language / Toolchain** | Rust | Edition 2021 (or 2024), MSRV `1.89+` | Memory safety, zero-cost abstractions, single static binary distribution. |
 | **CLI Interface** | `clap` | `features = ["derive", "env"]` | Type-safe subcommand parsing, help generation, and `ENVLOCK_IDENTITY` env support. |
 | **Cryptography (Encryption)** | `age` | `features = ["ssh", "armor"]` | Audited `age` v1 format, native `ssh-ed25519` / `ssh-rsa` / `age1` recipient & identity support, ASCII armor. |
-| **Cryptography (Signing — Wave 8)** | `ssh-key` | `features = ["ed25519", "encryption", "std"]` | Audited RustCrypto OpenSSH `SSHSIG` detached ciphertext signing & verification (`envlock-v1:<env>`) with zero OpenSSL or shelling out (`FEAT-16`). |
+| **Cryptography (Signing — Wave 8)** | `ssh-key` | `0.7`, `features = ["ed25519", "encryption", "std"]` | Audited RustCrypto OpenSSH `SSHSIG` detached ciphertext signing & verification (`envlock-v1:<env>`) with zero OpenSSL or shelling out (`FEAT-16`). |
 | **Gitignore Semantics (Wave 7)** | `ignore` (`0.4`) | Standard (`gitignore`) | Pure-Rust hierarchical `.gitignore` / `.git/info/exclude` evaluation matching Git semantics (`!**/.env`, nested `.gitignore`) (`FEAT-14`). |
 | **Config Serialization** | `serde`, `toml` | `serde` `features = ["derive"]` | Type-safe parsing and deterministic serialization of `.envlock.toml`. |
 | **HTTP Client** | `reqwest` | `default-features = false, features = ["blocking", "rustls-tls"]` | Pure-Rust TLS for `GET https://github.com/<user>.keys`; eliminates OpenSSL cross-compile failures on Windows/Linux. |
