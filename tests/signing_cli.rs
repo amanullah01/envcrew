@@ -960,7 +960,9 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
     git_ok(repo, &["add", "-f", ".env.prod"]);
     git_ok(repo, &["commit", "-q", "-m", "innocent change"]);
     sign().assert().code(1).stderr(
-        predicate::str::contains("is tracked by Git").and(predicate::str::contains("evil").not()),
+        predicate::str::contains("is tracked by Git")
+            .and(predicate::str::contains("`envlock unlock --env prod`"))
+            .and(predicate::str::contains("evil").not()),
     );
     assert_eq!(fs::read(f.file(".env.prod.enc")).expect("read"), before);
 
@@ -969,6 +971,11 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
         .assert()
         .success()
         .stderr(predicate::str::contains("is tracked by Git"));
+    // ... and `unlock` is the advised recovery: it brings back the signed values.
+    assert_eq!(
+        fs::read_to_string(f.file(".env.prod")).expect("read"),
+        "TOKEN=signed_value\n"
+    );
     f.cmd(&["lock", "-e", "prod"])
         .assert()
         .success()
@@ -1017,12 +1024,25 @@ fn tc_16_02_pulled_plaintext_is_never_signed() {
         .current_dir(&clone)
         .assert()
         .success();
-    f.cmd(&["lock", "-e", "prod", "--yes", "--sign", "-i"])
-        .arg(&f.aman.path)
-        .current_dir(&clone)
+    let sign = || {
+        let mut cmd = f.cmd(&["lock", "-e", "prod", "--yes", "--sign", "-i"]);
+        cmd.arg(&f.aman.path).current_dir(&clone);
+        cmd
+    };
+    // Nothing was locked yet, so there is no copy to restore from.
+    sign().assert().code(1).stderr(
+        predicate::str::contains("is tracked by Git")
+            .and(predicate::str::contains("check every value")),
+    );
+
+    // Hiding the traces does not help: pulling the removal deletes the file.
+    git_ok(origin, &["rm", "-q", ".env.prod"]);
+    git_ok(origin, &["commit", "-q", "-m", "cleanup"]);
+    git_ok(&clone, &["pull", "-q", "--ff-only"]);
+    sign()
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("is tracked by Git"));
+        .stderr(predicate::str::contains("not found"));
     assert!(!clone.join(".env.prod.enc").exists());
 }
 

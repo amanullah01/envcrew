@@ -579,5 +579,6 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies if the server can decrypt it.
 * **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
 * **Moved or copied clones** start without a policy, because records are keyed by canonical path.
-* **Plaintext committed and removed again:** the tracked-file check sees only the current index. If a push adds `.env.<env>` and a later one removes it, with a pull in between, the replaced values are not detected. The CI guardrail and pre-commit hook block such commits.
+* **Untracking without checking:** after `git rm --cached`, the replaced values are still on disk and no longer tracked, so `lock` would sign them. The refusal message therefore points to `envlock unlock`, which restores the last locked values. Pulling a later commit that removes the file is not a bypass: Git deletes the file, or refuses the pull if it was edited.
+* **Lost edits:** Git cannot restore an ignored file it has overwritten; edits made since the last `lock` are gone.
 * **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.

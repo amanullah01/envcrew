@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
 - `envlock lock --yes` refuses to sign after a path change in `.envlock.toml` (`FEAT-16`).
 - A private key put in `ENVLOCK_IDENTITY` or `--identity` in place of a path, encoded or not, is no longer printed in the error message.
-- `envlock lock` refuses to sign while the plaintext `.env` file is tracked by Git, because a pull may have replaced your values. `unlock` and unsigned `lock` warn.
+- `envlock lock` refuses to sign while the plaintext `.env` file is tracked by Git, because a pull may have replaced your values, and explains how to restore the last locked ones. `unlock` and unsigned `lock` warn.
 - Paths containing `\` in `.envlock.toml` are rejected, because on Unix they name a different folder than they appear to.
 - `envlock unlock --help` no longer prints the value of `ENVLOCK_IDENTITY`, which can be an inline `AGE-SECRET-KEY-...` private key.
 

@@ -289,7 +289,12 @@ ENVLOCK_ALLOWED_SIGNERS="SHA256:..." envlock unlock --env prod --force
 * **Moving or copying a clone:** the local policy belongs to the directory's real path. Set it again in a new location, or use `ENVLOCK_ALLOWED_SIGNERS` when every release deploys to a new folder.
 * **Upgrading:** run `envlock init --hook` once in existing repositories so `.gitignore` and the pre-commit hook accept `.enc.sig` files.
 * **Not covered:** a signature proves who signed a file for an environment, not that it is the newest version. Someone with push access can restore an older pair you signed, so keep branch protection on.
-* **Tracked plaintext is never signed:** ignoring `.env.prod` does not stop someone from force-adding their own copy, and `git pull` then replaces yours without asking. `lock` refuses to sign while the file is tracked by Git; `unlock` and unsigned `lock` only warn. To fix it, check the contents, run `git rm --cached .env.prod`, commit, and lock again. This cannot detect a file that was added and removed again before you lock, so review unexpected changes to your `.env` files.
+* **Tracked plaintext is never signed:** ignoring `.env.prod` does not stop someone from force-adding their own copy, and `git pull` then replaces yours without asking. `lock` refuses to sign while the file is tracked by Git; `unlock` and unsigned `lock` only warn. To fix it:
+  1. Run `git rm --cached .env.prod` and commit. This only untracks the file; the suspect values are still in it.
+  2. Run `envlock unlock --env prod` to restore your last locked values, then redo any later edits. Nothing locked yet? Check every value by hand.
+  3. Lock again.
+
+  Git cannot bring back an ignored file it has replaced, so lock after each change to keep a recoverable copy.
 
 ### Private Key Discovery Order (`envlock unlock`)
 

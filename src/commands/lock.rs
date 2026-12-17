@@ -239,8 +239,15 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         let tracked = git_index::is_tracked(&paths.file)
             .with_context(|| format!("cannot sign `{env}`: failed to read the Git index"))?;
         if tracked {
+            // Untracking alone keeps the suspect values on disk, so point to the
+            // last locked copy instead of suggesting to lock again right away.
+            let recovery = if paths.encrypted.is_file() {
+                format!("run `envlock unlock --env {env}` to restore the last locked values, redo your edits")
+            } else {
+                "check every value in it".to_string()
+            };
             bail!(
-                "refusing to sign `{env}`: plaintext `{0}` is tracked by Git, so a pull may have replaced your values; check its contents, run `git rm --cached {0}`, commit, and lock again",
+                "refusing to sign `{env}`: plaintext `{0}` is tracked by Git, so a pull may have replaced your values with someone else's; run `git rm --cached {0}` and commit, then {recovery}, and only then lock again",
                 profile.file.display()
             );
         }
