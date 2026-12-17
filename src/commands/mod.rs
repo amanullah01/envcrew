@@ -5,4 +5,5 @@ pub mod check;
 pub mod init;
 pub mod lock;
 pub mod remove;
+pub mod trust;
 pub mod unlock;

@@ -1,13 +1,14 @@
-//! Local out-of-repo recipient fingerprint trust store (`FEAT-11` / `TASK-11-01`).
+//! Local out-of-repo recipient, path & signer trust store (`FEAT-11`, `FEAT-15`).
 //!
-//! Remediates silent recipient injection in `.envlock.toml` by persisting
-//! user-approved `SHA256:...` recipient fingerprints outside Git control at
-//! `<config_dir>/envlock/trusted.toml`, keyed by canonical repository root path
-//! and environment name.
+//! Remediates silent recipient injection, key-swap attacks, and path tampering
+//! in `.envlock.toml` by persisting user-approved `alias -> SHA256:...`
+//! recipient bindings, pinned `(file, encrypted)` relative paths, and signer
+//! policies outside Git control at `<config_dir>/envlock/trusted.toml`, keyed
+//! by canonical repository root path and environment name.
 //!
 //! Security invariants enforced in this module:
-//! - `INV-SEC-03`: Zero network I/O; validates pinned recipient fingerprints
-//!   against out-of-repo local TOFU state before `envlock lock` encrypts secrets.
+//! - `INV-SEC-03`: Zero network I/O; validates pinned alias-bound recipient
+//!   fingerprints against out-of-repo local TOFU state before `envlock lock`.
 //! - `INV-SEC-04`: Zero shelling out to external binaries.
 //! - `INV-SEC-05`: Creates `<config_dir>/envlock` with `0o700` and writes
 //!   `trusted.toml` atomically via a `create_new(true)` sibling temp file with
@@ -17,9 +18,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,7 @@ use thiserror::Error;
 pub const ENVLOCK_CONFIG_DIR_VAR: &str = "ENVLOCK_CONFIG_DIR";
 
 /// Current schema version for `trusted.toml`.
-pub const CURRENT_TRUST_STORE_VERSION: u32 = 1;
+pub const CURRENT_TRUST_STORE_VERSION: u32 = 2;
 
 /// Subdirectory inside the user config directory owned by `envlock`.
 const ENVLOCK_APP_DIR_NAME: &str = "envlock";
@@ -83,15 +85,110 @@ fn default_version() -> u32 {
     CURRENT_TRUST_STORE_VERSION
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Per-`(repo, env)` trust record in `version = 2` `trusted.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct EnvTrustRecord {
+    /// Approved `alias -> "SHA256:..."` map (`FEAT-15` / `N3`).
+    #[serde(default)]
+    pub recipients: BTreeMap<String, String>,
+    /// Legacy v1 unmapped fingerprints migrated transparently until bound by alias.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub legacy_fingerprints: BTreeSet<String>,
+    /// Approved relative plaintext & ciphertext paths (`FEAT-15` / `N1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_encrypted: Option<PathBuf>,
+    /// Out-of-repo allowed `SSHSIG` signer `SHA256:...` fingerprints (`FEAT-16` / `N2`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub allowed_signers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_signature: bool,
+}
+
+/// Classification of a recipient entry in `.envlock.toml` vs local `trusted.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecipientTrustDiff {
+    Unchanged {
+        alias: String,
+        fingerprint: String,
+    },
+    New {
+        alias: String,
+        fingerprint: String,
+    },
+    KeyChanged {
+        alias: String,
+        old_fingerprint: String,
+        new_fingerprint: String,
+    },
+    Removed {
+        alias: String,
+        old_fingerprint: String,
+    },
+}
+
+/// Difference between a pinned path in `trusted.toml` and `.envlock.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathChange {
+    pub field: &'static str,
+    pub pinned: PathBuf,
+    pub current: PathBuf,
+}
+
+impl fmt::Display for PathChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: was `{}`, now `{}`",
+            self.field,
+            self.pinned.display(),
+            self.current.display()
+        )
+    }
+}
+
+/// Audit summary comparing `.envlock.toml` recipients and paths against local
+/// `trusted.toml` state for one `(repo, env)`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrustAuditReport {
+    pub diffs: Vec<RecipientTrustDiff>,
+    pub path_changes: Vec<PathChange>,
+    pub has_legacy_fingerprints: bool,
+    pub had_prior_record: bool,
+    pub pinned_file: Option<PathBuf>,
+    pub pinned_encrypted: Option<PathBuf>,
+    pub allowed_signers: BTreeSet<String>,
+    pub require_signature: bool,
+}
+
+impl TrustAuditReport {
+    /// Returns `true` if any recipient is `New`, `KeyChanged`, or `Removed`.
+    pub fn has_recipient_changes(&self) -> bool {
+        self.diffs
+            .iter()
+            .any(|diff| !matches!(diff, RecipientTrustDiff::Unchanged { .. }))
+    }
+
+    /// Returns `true` if there are any unapproved recipient or path changes.
+    pub fn has_unapproved_changes(&self) -> bool {
+        self.has_recipient_changes() || !self.path_changes.is_empty()
+    }
+}
+
 /// Deterministic schema for `<config_dir>/envlock/trusted.toml`.
 ///
-/// Maps `canonical_repo_key -> env_name -> sorted set of approved "SHA256:..." fingerprints`.
+/// Maps `canonical_repo_key -> env_name -> EnvTrustRecord`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TrustStore {
     #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
-    pub repos: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    pub repos: BTreeMap<String, BTreeMap<String, EnvTrustRecord>>,
 }
 
 impl Default for TrustStore {
@@ -103,6 +200,16 @@ impl Default for TrustStore {
     }
 }
 
+/// Legacy `version = 1` schema (`canonical_repo_key -> env_name -> BTreeSet<fingerprint>`).
+#[derive(Deserialize)]
+struct LegacyTrustStoreV1 {
+    #[serde(default)]
+    #[allow(dead_code)]
+    version: u32,
+    #[serde(default)]
+    repos: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+}
+
 /// Minimal probe parsed first so future schema versions report
 /// [`TrustError::UnsupportedVersion`] instead of a generic field error.
 #[derive(Deserialize)]
@@ -112,18 +219,54 @@ struct VersionProbe {
 }
 
 impl TrustStore {
-    /// Parse and validate `trusted.toml` content (accepting LF or CRLF).
+    /// Parse and validate `trusted.toml` content (accepting LF or CRLF),
+    /// losslessly migrating `version = 1` stores to `version = 2` in memory.
     pub fn from_toml_str(text: &str) -> Result<Self, TrustError> {
         let normalized = normalize_lf(text);
         let probe: VersionProbe =
             toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))?;
-        if probe.version != CURRENT_TRUST_STORE_VERSION {
-            return Err(TrustError::UnsupportedVersion {
-                found: probe.version,
+
+        match probe.version {
+            1 => {
+                let legacy: LegacyTrustStoreV1 =
+                    toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))?;
+                let repos = legacy
+                    .repos
+                    .into_iter()
+                    .map(|(repo_key, envs)| {
+                        let converted_envs = envs
+                            .into_iter()
+                            .map(|(env_name, fps)| {
+                                let legacy_fingerprints = fps
+                                    .into_iter()
+                                    .map(|fp| fp.trim().to_string())
+                                    .filter(|fp| !fp.is_empty())
+                                    .collect();
+                                (
+                                    env_name,
+                                    EnvTrustRecord {
+                                        legacy_fingerprints,
+                                        ..EnvTrustRecord::default()
+                                    },
+                                )
+                            })
+                            .collect();
+                        (repo_key, converted_envs)
+                    })
+                    .collect();
+                Ok(Self {
+                    version: CURRENT_TRUST_STORE_VERSION,
+                    repos,
+                })
+            }
+            CURRENT_TRUST_STORE_VERSION => {
+                toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))
+            }
+            found => Err(TrustError::UnsupportedVersion {
+                found,
                 expected: CURRENT_TRUST_STORE_VERSION,
-            });
+            }),
         }
-        toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))
     }
 
     /// Serialize deterministically with LF (`\n`) line endings and a trailing
@@ -220,11 +363,27 @@ fn normalize_canonical_key(raw: &str) -> String {
     }
 }
 
-/// Load `<config_dir>/envlock/trusted.toml`, returning an empty version-1
-/// [`TrustStore`] when the file does not exist yet.
-///
-/// Refuses symlinks on both `<config_dir>/envlock` and `trusted.toml`.
-pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError> {
+/// Normalize a relative repository path for cross-platform comparison and
+/// storage by replacing backslashes, stripping `Component::CurDir` (`.`), and
+/// joining normal segments with `/`.
+pub fn normalize_rel_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let slash_normalized = raw.replace('\\', "/");
+    let segments: Vec<&str> = Path::new(&slash_normalized)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(seg) => seg.to_str(),
+            Component::CurDir => None,
+            Component::ParentDir => Some(".."),
+            Component::RootDir | Component::Prefix(_) => None,
+        })
+        .collect();
+    PathBuf::from(segments.join("/"))
+}
+
+/// Load `<config_dir>/envlock/trusted.toml`, returning `None` when the file does
+/// not exist yet while refusing symlinks on `<config_dir>/envlock` and `trusted.toml`.
+fn load_existing_trust_store(config_dir: Option<&Path>) -> Result<Option<TrustStore>, TrustError> {
     let base_dir = resolve_config_dir(config_dir)?;
     let app_dir = base_dir.join(ENVLOCK_APP_DIR_NAME);
     let store_path = app_dir.join(TRUST_STORE_FILE_NAME);
@@ -235,12 +394,20 @@ pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustEr
     let text = match fs::read_to_string(&store_path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(TrustStore::default());
+            return Ok(None);
         }
         Err(err) => return Err(TrustError::Io(err)),
     };
 
-    TrustStore::from_toml_str(&text)
+    TrustStore::from_toml_str(&text).map(Some)
+}
+
+/// Load `<config_dir>/envlock/trusted.toml`, returning an empty version-2
+/// [`TrustStore`] when the file does not exist yet.
+///
+/// Refuses symlinks on both `<config_dir>/envlock` and `trusted.toml`.
+pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError> {
+    Ok(load_existing_trust_store(config_dir)?.unwrap_or_default())
 }
 
 /// Atomically write `store` to `<config_dir>/envlock/trusted.toml` with LF
@@ -277,13 +444,298 @@ pub fn save_trust_store(
     Ok(store_path)
 }
 
+fn diff_pinned_paths(record: &EnvTrustRecord, current_paths: (&Path, &Path)) -> Vec<PathChange> {
+    let mut changes = Vec::new();
+    let cur_file = normalize_rel_path(current_paths.0);
+    let cur_enc = normalize_rel_path(current_paths.1);
+
+    if let Some(ref pinned_file) = record.pinned_file {
+        let norm_pinned = normalize_rel_path(pinned_file);
+        if norm_pinned != cur_file {
+            changes.push(PathChange {
+                field: "file",
+                pinned: norm_pinned,
+                current: cur_file,
+            });
+        }
+    }
+
+    if let Some(ref pinned_encrypted) = record.pinned_encrypted {
+        let norm_pinned = normalize_rel_path(pinned_encrypted);
+        if norm_pinned != cur_enc {
+            changes.push(PathChange {
+                field: "encrypted",
+                pinned: norm_pinned,
+                current: cur_enc,
+            });
+        }
+    }
+
+    changes
+}
+
+/// Audit `.envlock.toml` `current_recipients` and `current_paths` `(file, encrypted)`
+/// against `<config_dir>/envlock/trusted.toml` for `(canonical_repo_key(repo_root), env)`.
+///
+/// Classifies recipients (preserving `current_recipients` order, followed by
+/// alphabetically sorted `Removed` aliases) into [`RecipientTrustDiff`], detects
+/// any diverging [`PathChange`] entries, and flags migrated `v1` records via
+/// `has_legacy_fingerprints`.
+pub fn audit_env_trust(
+    repo_root: &Path,
+    env: &str,
+    current_recipients: &[(String, String)],
+    current_paths: (&Path, &Path),
+    config_dir: Option<&Path>,
+) -> Result<TrustAuditReport, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    let Some(record) = store.repos.get(&repo_key).and_then(|envs| envs.get(env)) else {
+        let diffs = current_recipients
+            .iter()
+            .map(|(alias, fingerprint)| RecipientTrustDiff::New {
+                alias: alias.clone(),
+                fingerprint: fingerprint.clone(),
+            })
+            .collect();
+        return Ok(TrustAuditReport {
+            diffs,
+            path_changes: Vec::new(),
+            has_legacy_fingerprints: false,
+            had_prior_record: false,
+            pinned_file: None,
+            pinned_encrypted: None,
+            allowed_signers: BTreeSet::new(),
+            require_signature: false,
+        });
+    };
+
+    let mut diffs = Vec::with_capacity(current_recipients.len());
+    let mut current_aliases = BTreeSet::new();
+
+    for (alias, fingerprint) in current_recipients {
+        current_aliases.insert(alias.as_str());
+        if let Some(pinned_fp) = record.recipients.get(alias) {
+            if pinned_fp == fingerprint {
+                diffs.push(RecipientTrustDiff::Unchanged {
+                    alias: alias.clone(),
+                    fingerprint: fingerprint.clone(),
+                });
+            } else {
+                diffs.push(RecipientTrustDiff::KeyChanged {
+                    alias: alias.clone(),
+                    old_fingerprint: pinned_fp.clone(),
+                    new_fingerprint: fingerprint.clone(),
+                });
+            }
+        } else if record.legacy_fingerprints.contains(fingerprint.as_str()) {
+            diffs.push(RecipientTrustDiff::Unchanged {
+                alias: alias.clone(),
+                fingerprint: fingerprint.clone(),
+            });
+        } else {
+            diffs.push(RecipientTrustDiff::New {
+                alias: alias.clone(),
+                fingerprint: fingerprint.clone(),
+            });
+        }
+    }
+
+    for (pinned_alias, pinned_fp) in &record.recipients {
+        if !current_aliases.contains(pinned_alias.as_str()) {
+            diffs.push(RecipientTrustDiff::Removed {
+                alias: pinned_alias.clone(),
+                old_fingerprint: pinned_fp.clone(),
+            });
+        }
+    }
+
+    let path_changes = diff_pinned_paths(record, current_paths);
+
+    Ok(TrustAuditReport {
+        diffs,
+        path_changes,
+        has_legacy_fingerprints: !record.legacy_fingerprints.is_empty(),
+        had_prior_record: true,
+        pinned_file: record.pinned_file.as_deref().map(normalize_rel_path),
+        pinned_encrypted: record.pinned_encrypted.as_deref().map(normalize_rel_path),
+        allowed_signers: record.allowed_signers.clone(),
+        require_signature: record.require_signature,
+    })
+}
+
+/// Check whether `current_paths` `(file, encrypted)` differ from previously pinned
+/// paths for `(canonical_repo_key(repo_root), env)`. Returns an empty `Vec`
+/// when `(repo, env)` has no prior pinned paths.
+pub fn check_pinned_paths(
+    repo_root: &Path,
+    env: &str,
+    current_paths: (&Path, &Path),
+    config_dir: Option<&Path>,
+) -> Result<Vec<PathChange>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    let Some(record) = store.repos.get(&repo_key).and_then(|envs| envs.get(env)) else {
+        return Ok(Vec::new());
+    };
+    Ok(diff_pinned_paths(record, current_paths))
+}
+
+/// Record the full approved `(alias, fingerprint)` snapshot and normalized
+/// `(file, encrypted)` paths for `(canonical_repo_key(repo_root), env)`.
+///
+/// Replaces old alias bindings on approved rotations, prunes approved removals,
+/// clears migrated `legacy_fingerprints`, and preserves `allowed_signers` and
+/// `require_signature`.
+pub fn record_trusted_env(
+    repo_root: &Path,
+    env: &str,
+    recipients: &[(String, String)],
+    paths: (&Path, &Path),
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let record = store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+
+    record.recipients.clear();
+    for (alias, fingerprint) in recipients {
+        let fp = fingerprint.trim();
+        if !fp.is_empty() {
+            record.recipients.insert(alias.clone(), fp.to_string());
+        }
+    }
+    record.legacy_fingerprints.clear();
+    record.pinned_file = Some(normalize_rel_path(paths.0));
+    record.pinned_encrypted = Some(normalize_rel_path(paths.1));
+
+    save_trust_store(&store, config_dir)
+}
+
+/// Incrementally insert/update `recipients` `(alias, fingerprint)` for
+/// `(canonical_repo_key(repo_root), env)` without pruning existing trusted
+/// recipients and while preserving any already-pinned diverging `pinned_file`
+/// or `pinned_encrypted` values.
+pub fn upsert_trusted_env(
+    repo_root: &Path,
+    env: &str,
+    recipients: &[(String, String)],
+    paths: (&Path, &Path),
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let cleaned: Vec<(&str, &str)> = recipients
+        .iter()
+        .map(|(alias, fp)| (alias.as_str(), fp.trim()))
+        .filter(|(_, fp)| !fp.is_empty())
+        .collect();
+
+    if cleaned.is_empty() {
+        let _ = load_trust_store(config_dir)?;
+        return trust_store_path(config_dir);
+    }
+
+    let mut store = load_trust_store(config_dir)?;
+    let record = store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+
+    for (alias, fp) in cleaned {
+        record.recipients.insert(alias.to_string(), fp.to_string());
+        record.legacy_fingerprints.remove(fp);
+    }
+    if record.pinned_file.is_none() {
+        record.pinned_file = Some(normalize_rel_path(paths.0));
+    }
+    if record.pinned_encrypted.is_none() {
+        record.pinned_encrypted = Some(normalize_rel_path(paths.1));
+    }
+
+    save_trust_store(&store, config_dir)
+}
+
+/// Remove `alias` from local trust for `env_opt` (`Some(env)`) or all
+/// environments (`None`) of `repo_root`.
+///
+/// Returns `Ok(true)` if any entry was removed and persisted, or `Ok(false)`
+/// when `trusted.toml` does not exist or did not contain `alias`.
+pub fn revoke_trusted_recipient(
+    repo_root: &Path,
+    alias: &str,
+    env_opt: Option<&str>,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    revoke_trusted_recipient_with_fingerprint(repo_root, alias, None, env_opt, config_dir)
+}
+
+/// Remove `alias` (and optionally an unmigrated `v1` `fingerprint` from
+/// `legacy_fingerprints`) from local trust for `env_opt` (`Some(env)`) or
+/// all environments (`None`) of `repo_root`.
+///
+/// Returns `Ok(true)` if any entry was removed and persisted, or `Ok(false)`
+/// when `trusted.toml` does not exist or contained no matching entry.
+pub fn revoke_trusted_recipient_with_fingerprint(
+    repo_root: &Path,
+    alias: &str,
+    fingerprint: Option<&str>,
+    env_opt: Option<&str>,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let Some(mut store) = load_existing_trust_store(config_dir)? else {
+        return Ok(false);
+    };
+    let Some(envs) = store.repos.get_mut(&repo_key) else {
+        return Ok(false);
+    };
+
+    let fp_clean = fingerprint.map(str::trim).filter(|fp| !fp.is_empty());
+    let mut changed = false;
+
+    let mut revoke_in_record = |record: &mut EnvTrustRecord| {
+        if let Some(removed_fp) = record.recipients.remove(alias) {
+            changed = true;
+            record.legacy_fingerprints.remove(&removed_fp);
+        }
+        if let Some(fp) = fp_clean {
+            if record.legacy_fingerprints.remove(fp) {
+                changed = true;
+            }
+        }
+    };
+
+    match env_opt {
+        Some(env) => {
+            if let Some(record) = envs.get_mut(env) {
+                revoke_in_record(record);
+            }
+        }
+        None => {
+            for record in envs.values_mut() {
+                revoke_in_record(record);
+            }
+        }
+    }
+
+    if changed {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(changed)
+}
+
 /// Return all `(alias, fingerprint)` pairs in `recipients` (preserving input
 /// order) whose `fingerprint` is not yet approved in `trusted.toml` for
 /// `(canonical_repo_key(repo_root), env)`.
 ///
-/// Because approval is tracked by `SHA256:...` fingerprint per `(repo, env)`,
-/// both newly added recipient aliases and key swaps under an existing alias
-/// are returned as untrusted.
+/// Backward-compatible wrapper over v2/legacy trust records.
 pub fn find_untrusted_recipients(
     repo_root: &Path,
     env: &str,
@@ -292,11 +744,17 @@ pub fn find_untrusted_recipients(
 ) -> Result<Vec<UntrustedRecipient>, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
     let store = load_trust_store(config_dir)?;
-    let approved = store.repos.get(&repo_key).and_then(|envs| envs.get(env));
+    let record = store.repos.get(&repo_key).and_then(|envs| envs.get(env));
 
     let mut untrusted = Vec::new();
     for (alias, fingerprint) in recipients {
-        let is_trusted = approved.is_some_and(|set| set.contains(fingerprint.as_str()));
+        let is_trusted = record.is_some_and(|rec| {
+            if let Some(pinned_fp) = rec.recipients.get(alias) {
+                pinned_fp == fingerprint
+            } else {
+                rec.legacy_fingerprints.contains(fingerprint.as_str())
+            }
+        });
         if !is_trusted {
             untrusted.push(UntrustedRecipient {
                 alias: alias.clone(),
@@ -311,9 +769,8 @@ pub fn find_untrusted_recipients(
 /// Record `fingerprints` (`SHA256:...`) as locally trusted for
 /// `(canonical_repo_key(repo_root), env)` in `<config_dir>/envlock/trusted.toml`.
 ///
-/// Returns the resolved `trusted.toml` path. When `fingerprints` contains no
-/// non-empty entries, validates `repo_root` and `config_dir` (including symlink
-/// refusal if `trusted.toml` exists) without performing unnecessary writes.
+/// Backward-compatible helper recording unaliased fingerprints into
+/// `legacy_fingerprints` when alias bindings are not supplied.
 pub fn record_trusted_recipients(
     repo_root: &Path,
     env: &str,
@@ -333,7 +790,7 @@ pub fn record_trusted_recipients(
     }
 
     let mut store = load_trust_store(config_dir)?;
-    let env_set = store
+    let record = store
         .repos
         .entry(repo_key)
         .or_default()
@@ -341,7 +798,7 @@ pub fn record_trusted_recipients(
         .or_default();
 
     for fp in cleaned {
-        env_set.insert(fp.to_string());
+        record.legacy_fingerprints.insert(fp.to_string());
     }
 
     save_trust_store(&store, config_dir)
@@ -492,7 +949,7 @@ mod tests {
         let repo_a = TempDir::new().expect("temp repo A");
         let repo_b = TempDir::new().expect("temp repo B");
 
-        // 1. Nonexistent store loads empty version-1 state and marks all recipients untrusted.
+        // 1. Nonexistent store loads empty version-2 state and marks all recipients untrusted.
         let empty = load_trust_store(Some(cfg_dir.path())).expect("load nonexistent store");
         assert_eq!(empty.version, CURRENT_TRUST_STORE_VERSION);
         assert!(empty.repos.is_empty());
@@ -747,20 +1204,55 @@ mod tests {
     }
 
     #[test]
-    fn toml_parsing_handles_crlf_rejects_bad_version_and_redacts_parse_values() {
-        let crlf = "version = 1\r\n\r\n[repos.\"/repo\"]\r\ndev = [\"SHA256:abc\"]\r\n";
-        let parsed = TrustStore::from_toml_str(crlf).expect("parse CRLF");
-        assert!(parsed.repos["/repo"]["dev"].contains("SHA256:abc"));
+    fn toml_parsing_handles_crlf_and_rejects_unsupported_version() {
+        let crlf_v1 = "version = 1\r\n\r\n[repos.\"/repo\"]\r\ndev = [\"SHA256:abc\"]\r\n";
+        let migrated = TrustStore::from_toml_str(crlf_v1).expect("migrate v1 CRLF");
+        assert_eq!(migrated.version, CURRENT_TRUST_STORE_VERSION);
+        assert!(migrated.repos["/repo"]["dev"]
+            .legacy_fingerprints
+            .contains("SHA256:abc"));
 
-        let out = parsed.to_toml_string().expect("serialize LF");
+        let out = migrated.to_toml_string().expect("serialize LF");
         assert!(!out.contains('\r'));
+        assert!(out.contains("version = 2"));
+
+        let crlf_v2 = "version = 2\r\n\r\n[repos.\"/repo\".dev]\r\npinned_file = \".env\"\r\npinned_encrypted = \".env.enc\"\r\n\r\n[repos.\"/repo\".dev.recipients]\r\nalice = \"SHA256:abc\"\r\n";
+        let parsed_v2 = TrustStore::from_toml_str(crlf_v2).expect("parse v2 CRLF");
+        assert_eq!(parsed_v2.version, 2);
+        assert_eq!(
+            parsed_v2.repos["/repo"]["dev"]
+                .recipients
+                .get("alice")
+                .map(String::as_str),
+            Some("SHA256:abc")
+        );
+
+        let win_key = r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpRepo";
+        let win_v1 = format!("version = 1\r\n\r\n[repos.{win_key:?}]\r\ndev = [{FP_ALICE:?}]\r\n");
+        let win_migrated = TrustStore::from_toml_str(&win_v1).expect("migrate Windows key v1");
+        assert!(win_migrated.repos[win_key]["dev"]
+            .legacy_fingerprints
+            .contains(FP_ALICE));
+        let win_roundtrip =
+            TrustStore::from_toml_str(&win_migrated.to_toml_string().expect("serialize win v2"))
+                .expect("reparse win v2");
+        assert_eq!(win_roundtrip, win_migrated);
 
         let future = TrustStore::from_toml_str("version = 99\n").expect_err("reject v99");
         assert!(matches!(
             future,
             TrustError::UnsupportedVersion {
                 found: 99,
-                expected: 1
+                expected: 2
+            }
+        ));
+
+        let v0 = TrustStore::from_toml_str("version = 0\n").expect_err("reject v0");
+        assert!(matches!(
+            v0,
+            TrustError::UnsupportedVersion {
+                found: 0,
+                expected: 2
             }
         ));
 
@@ -836,5 +1328,491 @@ mod tests {
             save_trust_store(&TrustStore::default(), Some(cfg_dir_2.path())),
             Err(TrustError::SymlinkDetected(_))
         ));
+    }
+
+    #[test]
+    fn tc_15_01_v1_migration_and_atomic_upgrade_to_v2() {
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo = TempDir::new().expect("temp repo");
+        let repo_key = canonical_repo_key(repo.path()).expect("repo key");
+
+        let app_dir = cfg_dir.path().join("envlock");
+        fs::create_dir_all(&app_dir).expect("mkdir envlock");
+        let store_path = app_dir.join("trusted.toml");
+        let v1_toml =
+            format!("version = 1\n\n[repos.{repo_key:?}]\ndev = [{FP_ALICE:?}, {FP_BOB:?}]\n");
+        fs::write(&store_path, v1_toml).expect("write v1 trusted.toml");
+
+        let loaded = load_trust_store(Some(cfg_dir.path())).expect("load v1 store");
+        assert_eq!(loaded.version, 2);
+        let rec = &loaded.repos[&repo_key]["dev"];
+        assert!(rec.recipients.is_empty());
+        assert!(rec.legacy_fingerprints.contains(FP_ALICE));
+        assert!(rec.legacy_fingerprints.contains(FP_BOB));
+
+        let current_paths = (Path::new(".env"), Path::new(".env.enc"));
+        let report = audit_env_trust(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            current_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit v1 store");
+        assert!(report.has_legacy_fingerprints);
+        assert!(!report.has_recipient_changes());
+        assert!(!report.has_unapproved_changes());
+        assert_eq!(
+            report.diffs,
+            vec![
+                RecipientTrustDiff::Unchanged {
+                    alias: "alice".to_string(),
+                    fingerprint: FP_ALICE.to_string(),
+                },
+                RecipientTrustDiff::Unchanged {
+                    alias: "bob".to_string(),
+                    fingerprint: FP_BOB.to_string(),
+                },
+            ]
+        );
+
+        // Saving promotes legacy fingerprints into alias-bound v2 entries.
+        record_trusted_env(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            current_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("upgrade v1 to v2");
+
+        let raw_upgraded = fs::read_to_string(&store_path).expect("read upgraded trusted.toml");
+        assert!(raw_upgraded.contains("version = 2"));
+        assert!(!raw_upgraded.contains("legacy_fingerprints"));
+        assert!(!raw_upgraded.contains('\r'));
+
+        let post_report = audit_env_trust(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            current_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit upgraded v2 store");
+        assert!(!post_report.has_legacy_fingerprints);
+        assert!(!post_report.has_unapproved_changes());
+        assert!(post_report.had_prior_record);
+        assert_eq!(post_report.pinned_file, Some(PathBuf::from(".env")));
+        assert_eq!(
+            post_report.pinned_encrypted,
+            Some(PathBuf::from(".env.enc"))
+        );
+        assert!(post_report.allowed_signers.is_empty());
+        assert!(!post_report.require_signature);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&store_path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "upgraded trusted.toml must remain 0o600");
+        }
+    }
+
+    #[test]
+    fn tc_15_01_audit_classifies_unchanged_new_key_changed_and_removed() {
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo = TempDir::new().expect("temp repo");
+        let paths = (Path::new(".env.prod"), Path::new(".env.prod.enc"));
+
+        // 1. Fresh repo/env classifies all recipients as New with no path changes.
+        let initial = vec![pair("alice", FP_ALICE), pair("bob", FP_BOB)];
+        let fresh_report =
+            audit_env_trust(repo.path(), "prod", &initial, paths, Some(cfg_dir.path()))
+                .expect("audit fresh");
+        assert!(fresh_report.has_recipient_changes());
+        assert!(fresh_report.has_unapproved_changes());
+        assert!(!fresh_report.has_legacy_fingerprints);
+        assert!(!fresh_report.had_prior_record);
+        assert_eq!(fresh_report.pinned_file, None);
+        assert_eq!(fresh_report.pinned_encrypted, None);
+        assert!(fresh_report.allowed_signers.is_empty());
+        assert!(!fresh_report.require_signature);
+        assert!(fresh_report.path_changes.is_empty());
+        assert_eq!(
+            fresh_report.diffs,
+            vec![
+                RecipientTrustDiff::New {
+                    alias: "alice".to_string(),
+                    fingerprint: FP_ALICE.to_string(),
+                },
+                RecipientTrustDiff::New {
+                    alias: "bob".to_string(),
+                    fingerprint: FP_BOB.to_string(),
+                },
+            ]
+        );
+
+        // 2. Record initial trust + signer metadata to verify signer policy preservation.
+        record_trusted_env(repo.path(), "prod", &initial, paths, Some(cfg_dir.path()))
+            .expect("record initial");
+        let repo_key = canonical_repo_key(repo.path()).expect("repo key");
+        let mut store = load_trust_store(Some(cfg_dir.path())).expect("load");
+        let rec = store
+            .repos
+            .get_mut(&repo_key)
+            .and_then(|m| m.get_mut("prod"))
+            .expect("prod record");
+        rec.allowed_signers.insert(FP_ALICE.to_string());
+        rec.require_signature = true;
+        save_trust_store(&store, Some(cfg_dir.path())).expect("save signer metadata");
+
+        // 3. Audit mixed diff: alice=KeyChanged, carol=New, bob=Removed.
+        let mutated = vec![
+            pair("alice", FP_ATTACKER_SWAP),
+            pair("carol", FP_LEAD_INJECTED),
+        ];
+        let diff_report =
+            audit_env_trust(repo.path(), "prod", &mutated, paths, Some(cfg_dir.path()))
+                .expect("audit mixed diff");
+        assert!(diff_report.has_recipient_changes());
+        assert!(diff_report.has_unapproved_changes());
+        assert!(diff_report.had_prior_record);
+        assert_eq!(diff_report.pinned_file, Some(PathBuf::from(".env.prod")));
+        assert_eq!(
+            diff_report.pinned_encrypted,
+            Some(PathBuf::from(".env.prod.enc"))
+        );
+        assert!(diff_report.allowed_signers.contains(FP_ALICE));
+        assert!(diff_report.require_signature);
+        assert_eq!(
+            diff_report.diffs,
+            vec![
+                RecipientTrustDiff::KeyChanged {
+                    alias: "alice".to_string(),
+                    old_fingerprint: FP_ALICE.to_string(),
+                    new_fingerprint: FP_ATTACKER_SWAP.to_string(),
+                },
+                RecipientTrustDiff::New {
+                    alias: "carol".to_string(),
+                    fingerprint: FP_LEAD_INJECTED.to_string(),
+                },
+                RecipientTrustDiff::Removed {
+                    alias: "bob".to_string(),
+                    old_fingerprint: FP_BOB.to_string(),
+                },
+            ]
+        );
+
+        // 4. Approved record_trusted_env replaces rotated key, prunes bob, and preserves signer policy.
+        record_trusted_env(repo.path(), "prod", &mutated, paths, Some(cfg_dir.path()))
+            .expect("record approved state");
+        let after = load_trust_store(Some(cfg_dir.path())).expect("reload");
+        let after_rec = &after.repos[&repo_key]["prod"];
+        assert_eq!(
+            after_rec.recipients.get("alice").map(String::as_str),
+            Some(FP_ATTACKER_SWAP)
+        );
+        assert_eq!(
+            after_rec.recipients.get("carol").map(String::as_str),
+            Some(FP_LEAD_INJECTED)
+        );
+        assert!(!after_rec.recipients.contains_key("bob"));
+        assert!(after_rec.allowed_signers.contains(FP_ALICE));
+        assert!(after_rec.require_signature);
+    }
+
+    #[test]
+    fn tc_15_01_path_change_detection_and_normalize_rel_path() {
+        assert_eq!(
+            normalize_rel_path(Path::new("./.env")),
+            PathBuf::from(".env")
+        );
+        assert_eq!(
+            normalize_rel_path(Path::new(r".\.env")),
+            PathBuf::from(".env")
+        );
+        assert_eq!(
+            normalize_rel_path(Path::new(r"apps\api\.env.staging")),
+            PathBuf::from("apps/api/.env.staging")
+        );
+        assert_eq!(
+            normalize_rel_path(Path::new("./apps/./api/.env.staging")),
+            PathBuf::from("apps/api/.env.staging")
+        );
+
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo = TempDir::new().expect("temp repo");
+
+        // Unpinned repo/env returns empty path changes (zero-friction CI).
+        let unpinned = check_pinned_paths(
+            repo.path(),
+            "dev",
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("check unpinned");
+        assert!(unpinned.is_empty());
+
+        record_trusted_env(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE)],
+            (
+                Path::new("./apps/api/.env"),
+                Path::new(r"apps\api\.env.enc"),
+            ),
+            Some(cfg_dir.path()),
+        )
+        .expect("record normalized paths");
+
+        // Equivalent normalized paths (`./` vs none, `\` vs `/`) report zero changes.
+        let equivalent = check_pinned_paths(
+            repo.path(),
+            "dev",
+            (
+                Path::new(r"apps\api\.env"),
+                Path::new("./apps/api/.env.enc"),
+            ),
+            Some(cfg_dir.path()),
+        )
+        .expect("equivalent paths");
+        assert!(equivalent.is_empty());
+
+        // Mutated file or encrypted path triggers PathChange.
+        let changed_report = audit_env_trust(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE)],
+            (
+                Path::new("apps/web/.env"),
+                Path::new("apps/api/.env.other.enc"),
+            ),
+            Some(cfg_dir.path()),
+        )
+        .expect("audit path changes");
+        assert!(!changed_report.has_recipient_changes());
+        assert!(changed_report.has_unapproved_changes());
+        assert_eq!(
+            changed_report.path_changes,
+            vec![
+                PathChange {
+                    field: "file",
+                    pinned: PathBuf::from("apps/api/.env"),
+                    current: PathBuf::from("apps/web/.env"),
+                },
+                PathChange {
+                    field: "encrypted",
+                    pinned: PathBuf::from("apps/api/.env.enc"),
+                    current: PathBuf::from("apps/api/.env.other.enc"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tc_15_01_revoke_trusted_recipient_scopes_and_missing_store() {
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo_a = TempDir::new().expect("temp repo A");
+        let repo_b = TempDir::new().expect("temp repo B");
+
+        // 1. Missing trusted.toml returns Ok(false) and does not create the file.
+        let revoked_missing =
+            revoke_trusted_recipient(repo_a.path(), "bob", Some("dev"), Some(cfg_dir.path()))
+                .expect("revoke on missing store");
+        assert!(!revoked_missing);
+        assert!(!trust_store_path(Some(cfg_dir.path()))
+            .expect("path")
+            .exists());
+
+        // 2. Seed (repo_a, dev), (repo_a, prod), and (repo_b, dev).
+        let dev_paths = (Path::new(".env"), Path::new(".env.enc"));
+        let prod_paths = (Path::new(".env.prod"), Path::new(".env.prod.enc"));
+        record_trusted_env(
+            repo_a.path(),
+            "dev",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            dev_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("seed repo_a dev");
+        record_trusted_env(
+            repo_a.path(),
+            "prod",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            prod_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("seed repo_a prod");
+        record_trusted_env(
+            repo_b.path(),
+            "dev",
+            &[pair("bob", FP_BOB)],
+            dev_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("seed repo_b dev");
+
+        // 3. Revoke bob in (repo_a, dev) only -> prod and repo_b untouched; pinned paths preserved.
+        assert!(
+            revoke_trusted_recipient(repo_a.path(), "bob", Some("dev"), Some(cfg_dir.path()))
+                .expect("revoke dev")
+        );
+        assert!(
+            !revoke_trusted_recipient(repo_a.path(), "bob", Some("dev"), Some(cfg_dir.path()))
+                .expect("second revoke is no-op")
+        );
+
+        let dev_audit = audit_env_trust(
+            repo_a.path(),
+            "dev",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            dev_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit repo_a dev");
+        assert_eq!(
+            dev_audit.diffs,
+            vec![
+                RecipientTrustDiff::Unchanged {
+                    alias: "alice".to_string(),
+                    fingerprint: FP_ALICE.to_string(),
+                },
+                RecipientTrustDiff::New {
+                    alias: "bob".to_string(),
+                    fingerprint: FP_BOB.to_string(),
+                },
+            ]
+        );
+        assert!(
+            check_pinned_paths(repo_a.path(), "dev", dev_paths, Some(cfg_dir.path()))
+                .expect("pinned paths still present")
+                .is_empty()
+        );
+
+        let prod_audit = audit_env_trust(
+            repo_a.path(),
+            "prod",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            prod_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit repo_a prod");
+        assert!(!prod_audit.has_unapproved_changes());
+
+        // 4. Revoke alice with `--all` (env_opt = None) across repo_a; repo_b untouched.
+        assert!(
+            revoke_trusted_recipient(repo_a.path(), "alice", None, Some(cfg_dir.path()))
+                .expect("revoke all")
+        );
+        let prod_after_all = audit_env_trust(
+            repo_a.path(),
+            "prod",
+            &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+            prod_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit repo_a prod after --all");
+        assert_eq!(
+            prod_after_all.diffs,
+            vec![
+                RecipientTrustDiff::New {
+                    alias: "alice".to_string(),
+                    fingerprint: FP_ALICE.to_string(),
+                },
+                RecipientTrustDiff::Unchanged {
+                    alias: "bob".to_string(),
+                    fingerprint: FP_BOB.to_string(),
+                },
+            ]
+        );
+        let repo_b_audit = audit_env_trust(
+            repo_b.path(),
+            "dev",
+            &[pair("bob", FP_BOB)],
+            dev_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit repo_b");
+        assert!(!repo_b_audit.has_unapproved_changes());
+
+        // 5. Revoke legacy v1 fingerprint via revoke_trusted_recipient_with_fingerprint.
+        let repo_c = TempDir::new().expect("temp repo C");
+        let repo_c_key = canonical_repo_key(repo_c.path()).expect("repo_c key");
+        let store_path = trust_store_path(Some(cfg_dir.path())).expect("store path");
+        let v1 = format!("version = 1\n\n[repos.{repo_c_key:?}]\ndev = [{FP_BOB:?}]\n");
+        fs::write(&store_path, v1).expect("write v1 store");
+
+        assert!(revoke_trusted_recipient_with_fingerprint(
+            repo_c.path(),
+            "bob",
+            Some(FP_BOB),
+            Some("dev"),
+            Some(cfg_dir.path()),
+        )
+        .expect("revoke v1 legacy fingerprint"));
+        let after_v1_revoke = audit_env_trust(
+            repo_c.path(),
+            "dev",
+            &[pair("bob", FP_BOB)],
+            dev_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("audit repo_c");
+        assert_eq!(
+            after_v1_revoke.diffs,
+            vec![RecipientTrustDiff::New {
+                alias: "bob".to_string(),
+                fingerprint: FP_BOB.to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn tc_15_01_upsert_trusted_env_preserves_existing_diverging_pinned_paths() {
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo = TempDir::new().expect("temp repo");
+        let safe_paths = (Path::new(".env"), Path::new(".env.enc"));
+        let diverging_paths = (Path::new("evil/.env"), Path::new("evil/.env.enc"));
+
+        // First upsert pins initial recipient and paths.
+        upsert_trusted_env(
+            repo.path(),
+            "dev",
+            &[pair("alice", FP_ALICE)],
+            safe_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("initial upsert");
+
+        // Second upsert adds bob but MUST preserve already-pinned `.env` / `.env.enc`.
+        upsert_trusted_env(
+            repo.path(),
+            "dev",
+            &[pair("bob", FP_BOB)],
+            diverging_paths,
+            Some(cfg_dir.path()),
+        )
+        .expect("second upsert");
+
+        let repo_key = canonical_repo_key(repo.path()).expect("repo key");
+        let store = load_trust_store(Some(cfg_dir.path())).expect("load");
+        let rec = &store.repos[&repo_key]["dev"];
+        assert_eq!(
+            rec.recipients.get("alice").map(String::as_str),
+            Some(FP_ALICE)
+        );
+        assert_eq!(rec.recipients.get("bob").map(String::as_str), Some(FP_BOB));
+        assert_eq!(rec.pinned_file, Some(PathBuf::from(".env")));
+        assert_eq!(rec.pinned_encrypted, Some(PathBuf::from(".env.enc")));
+
+        // Diverging paths in `.envlock.toml` are still flagged by check_pinned_paths.
+        let path_changes =
+            check_pinned_paths(repo.path(), "dev", diverging_paths, Some(cfg_dir.path()))
+                .expect("check diverging paths");
+        assert_eq!(path_changes.len(), 2);
     }
 }

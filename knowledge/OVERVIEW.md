@@ -10,14 +10,14 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `FEAT-14 completed (PR #34 open) — Next: FEAT-15` |
-| **Features Completed** | `14 / 17` (`82.4%`) — *`FEAT-01`..`FEAT-13` merged (`v0.2.0`); `FEAT-14` completed (PR #34 open); `FEAT-15`..`FEAT-17` planned* |
-| **Tasks Completed** | `48 / 59` (`81.4%`) — *`TASK-01-01`..`TASK-14-03` completed; `TASK-15-01`..`TASK-17-04` planned* |
-| **Test Cases Passed** | `51 / 62` (`82.3%`) — `TC-01-01`..`TC-14-03` `PASSED`, `TC-15-01`..`TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) — Alias-Bound Trust Store v2, `envlock trust` & Key-Swap/Lockout Guards |
+| **Current Phase** | `FEAT-15 completed (PR #35 open) — Next: FEAT-16` |
+| **Features Completed** | `15 / 17` (`88.2%`) — *`FEAT-01`..`FEAT-14` merged (`v0.2.0` + PR #34); `FEAT-15` completed (PR #35 open); `FEAT-16`..`FEAT-17` planned* |
+| **Tasks Completed** | `52 / 59` (`88.1%`) — *`TASK-01-01`..`TASK-15-04` completed; `TASK-16-01`..`TASK-17-04` planned* |
+| **Test Cases Passed** | `55 / 62` (`88.7%`) — `TC-01-01`..`TC-15-04` `PASSED`, `TC-16-01`..`TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) — OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification |
 | **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
-| **Current / Next Task to Resume** | [TASK-15-01](./tasks/TASK-15-01-alias-bound-trust-store-v2.md) (`NOT_STARTED`) |
-| **Required Feature Branch** | `feat/FEAT-15-alias-trust-v2-lock-guards` *(branch from `main` after `FEAT-14` PR merges)* |
+| **Current / Next Task to Resume** | [TASK-16-01](./tasks/TASK-16-01-sshsig-signing-verification-engine.md) (`NOT_STARTED`) |
+| **Required Feature Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` *(branch from `main` after `FEAT-15` PR merges)* |
 | **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) and `v0.2.0` (`FEAT-10`..`13`) released on `main`; Wave 7 (`FEAT-14`..`15` -> `v0.2.1`) and Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
 | **Last Updated** | `2026-12-17` |
 
@@ -68,7 +68,7 @@
 | **5** | [FEAT-12](./features/FEAT-12-comment-scrubbing-hook-hardening.md) | `.env.example` Comment Scrubbing & Hook Hardening | `High-Reasoning` | `feat/FEAT-12-comment-scrubbing-hook-hardening` | `FEAT-10` | `FEAT-13` | 3 | `TC-12-01..03` (3) | `COMPLETED` | [#19](https://github.com/amanullah01/envlock/pull/19) |
 | **6** | [FEAT-13](./features/FEAT-13-key-selection-atomic-io-supply-chain.md) | Selective Key Pinning, Atomic/Zeroize I/O & Supply Chain | `High-Reasoning` | `feat/FEAT-13-key-selection-atomic-io-supply-chain` | `FEAT-11`, `FEAT-12` | `FEAT-14` (`v0.2`) | 4 | `TC-13-01..04` (4) | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
 | **7** | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Strict Web-Root/Suffix Path Validation & `.gitignore` Engine | `Balanced Coding` | `feat/FEAT-14-strict-path-roles-gitignore-engine` | `FEAT-13` | `FEAT-15..17` | 3 | `TC-14-01..03` (3) | `COMPLETED` | [#34](https://github.com/amanullah01/envlock/pull/34) |
-| **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `NOT_STARTED` | `Pending` |
+| **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `COMPLETED` | [#35](https://github.com/amanullah01/envlock/pull/35) |
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `NOT_STARTED` | `Pending` |
 | **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `NOT_STARTED` | `Pending` |
 
@@ -128,10 +128,10 @@
 | [TASK-14-01](./tasks/TASK-14-01-strict-role-suffixes-webroot-guard.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Tighten `.env.<suffix>` role tokens & block web-root directories (`config.rs`) | `TASK-13-04` | `TASK-14-02`, `TASK-14-03` | `COMPLETED` | Done on `feat/FEAT-14-strict-path-roles-gitignore-engine` (`TC-14-01`) |
 | [TASK-14-02](./tasks/TASK-14-02-hierarchical-gitignore-engine.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Implement hierarchical `ignore` crate `.gitignore` matcher (`git.rs`, `lock`, `unlock`) | `TASK-14-01` | `TASK-14-03` | `COMPLETED` | Done on `feat/FEAT-14-strict-path-roles-gitignore-engine` (`TC-14-02`) |
 | [TASK-14-03](./tasks/TASK-14-03-test-docsync-pr.md) | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Security regression tests (`TC-14-01..03`), doc sync & Git PR (`FEAT-14`) | `TASK-14-01`, `TASK-14-02` | `FEAT-15` | `COMPLETED` | Done on `feat/FEAT-14-strict-path-roles-gitignore-engine` (PR #34 opened) |
-| [TASK-15-01](./tasks/TASK-15-01-alias-bound-trust-store-v2.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Upgrade `src/trust.rs` to alias-bound schema v2 with v1 migration, diffing & revocation | `TASK-14-03` | `TASK-15-02..04` | `NOT_STARTED` | Planned (`N1`, `N3`, `N5`) |
-| [TASK-15-02](./tasks/TASK-15-02-lock-unlock-remove-trust-guards.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Harden `lock` (`--trust-fingerprint`, `KEY CHANGED`, removals), `unlock` path check, `remove` & `ssh-rsa` | `TASK-15-01` | `TASK-15-03`, `TASK-15-04` | `NOT_STARTED` | Planned (`N1`, `N3`, `N4`, `N5`, `N10`) |
-| [TASK-15-03](./tasks/TASK-15-03-trust-cli-subcommand.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Implement offline `envlock trust` subcommand (`cli.rs`, `commands/trust.rs`) | `TASK-15-01`, `TASK-15-02` | `TASK-15-04` | `NOT_STARTED` | Planned (`N9`) |
-| [TASK-15-04](./tasks/TASK-15-04-test-docsync-pr.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Attack-reproduction tests (`TC-15-01..04`), `CODEOWNERS` doc sync & PR (`FEAT-15`) | `TASK-15-02`, `TASK-15-03` | `FEAT-16`, `FEAT-17` | `NOT_STARTED` | Planned (`v0.2.1` milestone) |
+| [TASK-15-01](./tasks/TASK-15-01-alias-bound-trust-store-v2.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Upgrade `src/trust.rs` to alias-bound schema v2 with v1 migration, diffing & revocation | `TASK-14-03` | `TASK-15-02..04` | `COMPLETED` | Done on `feat/FEAT-15-alias-trust-v2-lock-guards` (`TC-15-01`) |
+| [TASK-15-02](./tasks/TASK-15-02-lock-unlock-remove-trust-guards.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Harden `lock` (`--trust-fingerprint`, `KEY CHANGED`, removals), `unlock` path check, `remove` & `ssh-rsa` | `TASK-15-01` | `TASK-15-03`, `TASK-15-04` | `COMPLETED` | Done on `feat/FEAT-15-alias-trust-v2-lock-guards` (`TC-15-02`) |
+| [TASK-15-03](./tasks/TASK-15-03-trust-cli-subcommand.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Implement offline `envlock trust` subcommand (`cli.rs`, `commands/trust.rs`) | `TASK-15-01`, `TASK-15-02` | `TASK-15-04` | `COMPLETED` | Done on `feat/FEAT-15-alias-trust-v2-lock-guards` (`TC-15-03`) |
+| [TASK-15-04](./tasks/TASK-15-04-test-docsync-pr.md) | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Attack-reproduction tests (`TC-15-01..04`), `CODEOWNERS` doc sync & PR (`FEAT-15`) | `TASK-15-02`, `TASK-15-03` | `FEAT-16`, `FEAT-17` | `COMPLETED` | Done on `feat/FEAT-15-alias-trust-v2-lock-guards` (PR #35 opened) |
 | [TASK-16-01](./tasks/TASK-16-01-sshsig-signing-verification-engine.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Implement pure-Rust `SSHSIG` (`envlock-v1:<env>`) detached signing & verification (`signing.rs`) | `TASK-15-04` | `TASK-16-02`, `TASK-16-03` | `NOT_STARTED` | Planned (`N2`) |
 | [TASK-16-02](./tasks/TASK-16-02-wire-signed-lock-unlock-guardrails.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Wire opt-in signing in `config`/`lock`/`git`/`ci.yml` & sender verification in `unlock`/`trust` | `TASK-16-01` | `TASK-16-03` | `NOT_STARTED` | Planned (`N2`) |
 | [TASK-16-03](./tasks/TASK-16-03-test-docsync-pr.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Forged-ciphertext & cross-env replay tests (`TC-16-01..03`), doc sync & PR (`FEAT-16`) | `TASK-16-01`, `TASK-16-02` | `FEAT-17` | `NOT_STARTED` | Planned |

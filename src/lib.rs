@@ -36,8 +36,20 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Lock {
             env,
             yes,
+            trust_fingerprints,
             keep_inline_comments,
-        } => commands::lock::run_with_options(&env, yes, keep_inline_comments),
+        } => commands::lock::run_with_trust_options(
+            &env,
+            yes,
+            &trust_fingerprints,
+            keep_inline_comments,
+        ),
+        Commands::Trust {
+            env,
+            status,
+            revoke,
+            yes,
+        } => commands::trust::run(&env, status, revoke.as_deref(), yes),
         Commands::Unlock {
             env,
             identity,

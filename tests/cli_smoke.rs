@@ -13,7 +13,8 @@ fn help_lists_all_subcommands() {
             .and(predicate::str::contains("remove"))
             .and(predicate::str::contains("lock"))
             .and(predicate::str::contains("unlock"))
-            .and(predicate::str::contains("check")),
+            .and(predicate::str::contains("check"))
+            .and(predicate::str::contains("trust")),
     );
 }
 

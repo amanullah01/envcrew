@@ -139,10 +139,11 @@
   3. **Offline Guarantee:** Never performs any network call.
   4. Reads plaintext env file (e.g., `.env` or `.env.prod`) into `Zeroizing<Vec<u8>>`. Fails cleanly if plaintext file does not exist.
   5. **Always-On Recipient Fingerprint Audit (`FEAT-11`):** Parses each recipient public key, computes its `SHA256:...` fingerprint, and prints every `(alias, fingerprint)` being encrypted to on `stdout`.
-  6. **Alias-Bound Out-of-Repo Trust & Lockout Gate (`FEAT-11`, `FEAT-15`):** Audits current `(alias, fingerprint)` pairs against `<CONFIG_DIR>/envlock/trusted.toml` v2:
-     * **Key Swap (`KeyChanged { alias, old_fp, new_fp }`):** Always prints a red `KEY CHANGED` block on `stderr` comparing `was` vs `now`. Unless `--trust-fingerprint <new_fp>` was explicitly passed, requires the user to interactively type `<alias>` verbatim (`--yes` **never** approves `KeyChanged`); otherwise aborts (`exit 1`) before writing anything.
-     * **New Recipient (`New { alias, fp }`):** Prints a `stderr` warning listing each new alias + `SHA256:...`. Unless covered by explicit `--trust-fingerprint <fp>`, prompts `[y/N]` interactively (`--yes` **never** approves `New` recipients, failing cleanly in non-interactive runs with guidance to pass `--trust-fingerprint` or run `envlock trust`).
-     * **External Recipient Removal (`Removed { alias, old_fp }`):** When a previously trusted alias was deleted from `.envlock.toml` outside `envlock remove`, warns prominently on `stderr` (preventing silent self-lockout) and prompts `[y/N]` (acknowledged by `--yes`; aborts on non-TTY EOF).
+  6. **Alias-Bound Out-of-Repo Trust & Lockout Gate (`FEAT-11`, `FEAT-15`):** Audits current `(alias, fingerprint)` pairs and `(file, encrypted)` paths against `<CONFIG_DIR>/envlock/trusted.toml` v2:
+     * **Key Swap (`KeyChanged { alias, old_fingerprint, new_fingerprint }`):** Always prints a red `KEY CHANGED` block on `stderr` comparing `was` vs `now`. Unless `--trust-fingerprint <new_fp>` was explicitly passed, requires the user to interactively type `<alias>` verbatim (`--yes` **never** approves `KeyChanged`); otherwise aborts (`exit 1`) before writing anything.
+     * **New Recipient (`New { alias, fingerprint }`):** Prints a `stderr` warning listing each new alias + `SHA256:...`. Unless covered by explicit `--trust-fingerprint <fp>`, prompts `[y/N]` interactively (`--yes` **never** approves `New` recipients, failing cleanly in non-interactive runs with guidance to pass `--trust-fingerprint` or run `envlock trust`).
+     * **External Recipient Removal (`Removed { alias, old_fingerprint }`):** When a previously trusted alias was deleted from `.envlock.toml` outside `envlock remove`, warns prominently on `stderr` (preventing silent self-lockout) and prompts `[y/N]` (acknowledged by `--yes`; aborts on non-TTY EOF).
+     * **Pinned Path Change (`PathChange`):** When `(file, encrypted)` paths in `.envlock.toml` differ from previously pinned paths in `trusted.toml` v2, warns on `stderr` and prompts `[y/N]` (acknowledged by `--yes`; aborts on non-TTY EOF).
   7. **`local_keys` Exclusion (`FEAT-17`):** When `[env.<ENV>].local_keys` is non-empty (rejected on `prod` profiles), strips those variable assignments (including multiline quoted values) inside a `Zeroizing` buffer before encrypting `.env.enc` while keeping empty `KEY=` placeholders in `.env.example`.
   8. Encrypts the shared payload using `age` with ASCII armor (`-----BEGIN AGE ENCRYPTED FILE-----`) normalized to LF (`\n`), writing atomically to `.env.enc` (or configured `encrypted` path).
   9. **Optional Detached `SSHSIG` Signing (`FEAT-16`):** When `--sign` is passed or `sign = true` is set on `[env.<ENV>]`, resolves the locker's `ssh-ed25519` private key (`--identity` / `ENVLOCK_IDENTITY` / `~/.ssh/id_ed25519`), verifies its `SHA256:...` fingerprint belongs to `[env.<ENV>]` recipients, signs the armored ciphertext bytes under namespace `envlock-v1:<ENV>`, and writes `<encrypted>.sig` atomically (LF-normalized). Default unsigned `lock` never touches private keys.
@@ -150,7 +151,7 @@
       * Scrubs commented-out assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) while preserving prose comments (unless `--strip-comments` or `strict_example = true` is active, which omits prose comments and retains only `# ---` / `## ` section headers).
       * Strips trailing inline `# comments` on variable assignments by default; preserves them only when `--keep-inline-comments` is passed.
       * Scans kept full-line comments for expanded credential prefixes (`sk_live_`, `sk-proj-`, `sk-ant-`, `ghp_`, `github_pat_`, `AKIA`, `ASIA`, `AIza`, `SG.`, `npm_`, `pypi-`, `-----BEGIN `, etc.), structured JWTs (`eyJ...`), and `scheme://user:pass@` URIs (`FEAT-12`, `FEAT-17`), emitting line-number-only warnings on `stderr` (`INV-SEC-08`).
-  11. Persists approved `alias -> SHA256:...` mappings and `(file, encrypted)` paths in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix) after encryption succeeds.
+  11. Persists the approved `alias -> SHA256:...` snapshot and normalized `(file, encrypted)` paths in `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` atomic write on Unix, promoting any legacy `v1` entries and pruning approved removals while preserving signer policy) after encryption succeeds.
 
 ---
 
@@ -159,7 +160,7 @@
 * **Synopsis:** `envlock unlock [--env <ENV>] [--identity <PATH>] [--force] [--verify-signer <SHA256:...>]...`
 * **Functional Behavior:**
   1. Loads `.envlock.toml` (enforcing strict `.env.<suffix>` & web-root refusal per `FEAT-14`) and verifies hierarchical `.gitignore` protection when inside a Git repo (`FEAT-14`).
-  2. **Pinned-Path Check (`FEAT-15` / `N1`):** If `<CONFIG_DIR>/envlock/trusted.toml` already has pinned `(file, encrypted)` paths for `(canonical_repo_root, <ENV>)` and `.envlock.toml` diverges, refuses under `--force` / non-TTY (or warns and prompts interactively). Stateless CI runners with no prior `trusted.toml` entry proceed without friction.
+  2. **Pinned-Path Check (`FEAT-15` / `N1`):** Before reading ciphertext or touching `paths.file`, checks `<CONFIG_DIR>/envlock/trusted.toml` for previously pinned `(file, encrypted)` paths for `(canonical_repo_root, <ENV>)`. If `.envlock.toml` diverges, prints a `stderr` warning and refuses under `--force` or non-TTY EOF (instructing the user to inspect `.envlock.toml` and run `envlock trust --env <ENV>`), or prompts `Accept changed paths in .envlock.toml for environment '<ENV>' and continue unlock? [y/N]: ` interactively. Stateless CI runners and fresh clones with no prior `trusted.toml` entry proceed without friction.
   3. **Detached `SSHSIG` Sender Verification (`FEAT-16` / `N2`):** Determines effective signer policy from `--verify-signer` CLI flags, `ENVLOCK_ALLOWED_SIGNERS` env var, `trusted.toml` (`require_signature` / `allowed_signers`), `profile.sign`, or the presence of `<encrypted>.sig`. When active, verifies `<encrypted>.sig` against the ciphertext under namespace `envlock-v1:<ENV>` **before** decrypting or touching `paths.file`, refusing missing, invalid, cross-env replayed, or unauthorized signatures.
   4. Discovers private identity key in strict 5-step priority order (`--identity` -> `ENVLOCK_IDENTITY` -> `~/.ssh/id_ed25519` -> `~/.ssh/id_rsa` -> `<CONFIG_DIR>/envlock/key.txt`), prompting securely via `rpassword` into `Zeroizing<String>` if passphrase-protected.
   5. Decrypts `.env.enc` into `Zeroizing<Vec<u8>>` in memory.
@@ -189,9 +190,12 @@
 
 ### 3.7 `envlock trust` (`FEAT-15`, `FEAT-16`)
 
-* **Synopsis:** `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--require-signature] [--allow-signer <ALIAS_OR_FP>]... [--yes]`
+* **Synopsis:**
+  * Implemented (`FEAT-15`): `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--yes]`
+  * Planned extension (`FEAT-16`): `[--require-signature] [--allow-signer <ALIAS_OR_FP>]...`
 * **Functional Behavior (100% Offline — `INV-SEC-03`):**
-  1. Loads `.envlock.toml` and `<CONFIG_DIR>/envlock/trusted.toml` v2 for `(canonical_repo_root, <ENV>)`.
-  2. When `--status` is passed: displays every recipient's trust state (`TRUSTED`, `NEW`, `KEY CHANGED`, `REMOVED`), pinned `(file, encrypted)` paths, and signature policy (`require_signature`, `allowed_signers`), exiting `0` if fully trusted with zero unapproved changes and `1` otherwise.
-  3. When `--revoke <ALIAS>` is passed: removes `<ALIAS>` from `trusted.toml` for `(canonical_repo_root, <ENV>)`.
-  4. Default approval mode: prints all recipients + `SHA256:...` fingerprints and `(file, encrypted)` paths, prompts once to seed/update local trust (requiring typed `<alias>` confirmation if any `KeyChanged` exists, even when `--yes` is passed), optionally records `--require-signature` and `--allow-signer` fingerprints (`FEAT-16`), and saves `trusted.toml` atomically (`0o600` on Unix).
+  1. Validates `--env` and rejects combining `--status` with `--revoke`.
+  2. When `--revoke <ALIAS>` is passed: removes `<ALIAS>` (and any matching `legacy_fingerprints` entry) from `<CONFIG_DIR>/envlock/trusted.toml` for `(canonical_repo_root, <ENV>)`, failing cleanly if `<ALIAS>` is not currently trusted for `<ENV>`.
+  3. Loads `.envlock.toml` and audits against `<CONFIG_DIR>/envlock/trusted.toml` v2 for `(canonical_repo_root, <ENV>)`.
+  4. When `--status` is passed: displays `(file, encrypted)`, any `PATH CHANGED` diffs, and every recipient's trust state (`[TRUSTED]`, `[NEW]`, `[KEY CHANGED]`, `[REMOVED]`), exiting `0` if fully trusted with zero unapproved changes and `1` otherwise. *(In `FEAT-16`, also displays `require_signature` / `allowed_signers`.)*
+  5. Default approval mode: prints `file`, `encrypted`, and all recipients + `SHA256:...` fingerprints; exits `0` immediately if the trust record is already up to date with pinned paths and no legacy fingerprints. Otherwise warns on `New`, `Removed`, and `PathChange`, requires typing `<alias>` verbatim for every `KeyChanged` (even when `--yes` is passed!), prompts `Trust these recipients and paths for environment '<ENV>'? [y/N]: ` for remaining non-`KeyChanged` changes unless `--yes` is passed, and persists `trusted.toml` v2 atomically (`0o600` on Unix). *(In `FEAT-16`, also records `--require-signature` and `--allow-signer` fingerprints.)*

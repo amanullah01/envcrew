@@ -289,6 +289,7 @@ fn tc_10_03_arbitrary_repo_file_overwrite_and_unprotected_gitignore_are_refused(
 
         // Write valid ciphertext; `unlock` also refuses before writing plaintext `.env`
         fs::remove_file(repo.path().join(".env")).expect("remove .env");
+        let alice_fp = crypto::compute_fingerprint(&pub_key).expect("alice fp");
         let ct =
             crypto::encrypt_armored(b"API_KEY=secret_value\n", &[pub_key]).expect("encrypt ct");
         fs::write(repo.path().join(".env.enc"), ct).expect("write .env.enc");
@@ -318,10 +319,15 @@ fn tc_10_03_arbitrary_repo_file_overwrite_and_unprotected_gitignore_are_refused(
             .assert()
             .success();
         assert!(repo.path().join(".env").exists());
-        // `init` on an existing config never auto-trusts its recipients, so
-        // the first `lock` on this machine needs explicit approval.
+        // `init` on an existing config never auto-trusts its recipients, and
+        // `lock --yes` never auto-approves unknown fingerprints (`FEAT-15` / `N4`).
         envlock_cmd(repo.path())
             .args(["lock", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(alice_fp.as_str()));
+        envlock_cmd(repo.path())
+            .args(["lock", "--trust-fingerprint", &alice_fp])
             .assert()
             .success();
     }
@@ -334,7 +340,7 @@ fn tc_11_03_injected_recipient_blocks_lock_until_explicitly_approved() {
     let attacker_fp = crypto::compute_fingerprint(&attacker).expect("attacker fp");
 
     // `lead-laptop` is a newly injected alias; `alice` is a key swap under a
-    // trusted alias. Each must be caught.
+    // trusted alias. Each must be caught, and `--yes` must NEVER auto-approve.
     for alias in ["lead-laptop", "alice"] {
         for approval in ["interactive", "flag"] {
             let repo = TempDir::new().expect("repo");
@@ -370,17 +376,52 @@ fn tc_11_03_injected_recipient_blocks_lock_until_explicitly_approved() {
                 assert_eq!(fs::read(&enc_path).expect("read .env.enc"), before);
             }
 
+            // `--yes` must refuse both `New` and `KeyChanged` (`FEAT-15` / `N4`).
+            envlock_cmd(repo.path())
+                .args(["lock", "--yes"])
+                .assert()
+                .code(1)
+                .stderr(
+                    predicate::str::contains(alias)
+                        .and(predicate::str::contains(attacker_fp.as_str()))
+                        .and(predicate::str::contains("secret_value").not()),
+                );
+            assert_eq!(fs::read(&enc_path).expect("read .env.enc"), before);
+
             let mut approve = envlock_cmd(repo.path());
             if approval == "flag" {
-                approve.args(["lock", "--yes"]);
+                approve.args(["lock", "--trust-fingerprint", &attacker_fp]);
+            } else if alias == "alice" {
+                // `KeyChanged` must reject `"y\n"` and require typing `<alias>`.
+                envlock_cmd(repo.path())
+                    .arg("lock")
+                    .write_stdin("y\n")
+                    .assert()
+                    .code(1)
+                    .stderr(
+                        predicate::str::contains("KEY CHANGED")
+                            .and(predicate::str::contains(attacker_fp.as_str())),
+                    );
+                assert_eq!(fs::read(&enc_path).expect("read .env.enc"), before);
+                approve.arg("lock").write_stdin("alice\n");
             } else {
                 approve.arg("lock").write_stdin("y\n");
             }
-            // The warning is still shown when approval comes from `--yes`.
-            approve
-                .assert()
-                .success()
-                .stderr(predicate::str::contains(attacker_fp.as_str()));
+            if alias == "alice" || approval == "interactive" {
+                // `KeyChanged` (even with `--trust-fingerprint`) and interactive `New`
+                // print the fingerprint warning on stderr.
+                approve
+                    .assert()
+                    .success()
+                    .stderr(predicate::str::contains(attacker_fp.as_str()));
+            } else {
+                // `New` pre-approved via `--trust-fingerprint` still prints the recipient
+                // fingerprint in the `Encrypting` summary on stdout.
+                approve
+                    .assert()
+                    .success()
+                    .stdout(predicate::str::contains(attacker_fp.as_str()));
+            }
             assert_ne!(fs::read(&enc_path).expect("read .env.enc"), before);
         }
     }
@@ -995,5 +1036,214 @@ fn tc_14_03_hierarchical_gitignore_bypasses_are_refused() {
             "{} must not be written when .gitignore bypass is active",
             case.rel_file
         );
+    }
+}
+
+#[test]
+fn tc_15_04_e2e_attack_reproductions_n1_n3_n4_n5() {
+    // 1. N3: Alias key swap on `prod-server` (`KEY CHANGED` + typed-alias confirmation)
+    {
+        let repo = TempDir::new().expect("repo");
+        let alice = age::x25519::Identity::generate().to_public().to_string();
+        let prod_real = age::x25519::Identity::generate().to_public().to_string();
+        let prod_real_fp = crypto::compute_fingerprint(&prod_real).expect("prod real fp");
+        let attacker_id = age::x25519::Identity::generate();
+        let attacker_pub = attacker_id.to_public().to_string();
+        let attacker_fp = crypto::compute_fingerprint(&attacker_pub).expect("attacker fp");
+
+        envlock_cmd(repo.path())
+            .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+            .assert()
+            .success();
+        envlock_cmd(repo.path())
+            .args(["add", &prod_real, "--name", "prod-server", "--yes"])
+            .assert()
+            .success();
+        fs::write(repo.path().join(".env"), "PROD_SECRET=n3_secret\n").expect("write .env");
+        envlock_cmd(repo.path()).arg("lock").assert().success();
+        let enc_before = fs::read(repo.path().join(".env.enc")).expect("read .env.enc");
+
+        // Attacker swaps `prod-server` public key in `.envlock.toml`.
+        let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        cfg.upsert_recipient("dev", "prod-server", &attacker_pub)
+            .expect("swap key");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("KEY CHANGED")
+                    .and(predicate::str::contains("prod-server"))
+                    .and(predicate::str::contains(&prod_real_fp))
+                    .and(predicate::str::contains(&attacker_fp))
+                    .and(predicate::str::contains("n3_secret").not()),
+            );
+        assert_eq!(
+            fs::read(repo.path().join(".env.enc")).expect("read"),
+            enc_before
+        );
+        assert!(crypto::decrypt_bytes(&enc_before, &attacker_id).is_err());
+
+        // Interactive `"y\n"` is rejected; typing `"prod-server\n"` confirms.
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .write_stdin("y\n")
+            .assert()
+            .code(1);
+        assert_eq!(
+            fs::read(repo.path().join(".env.enc")).expect("read"),
+            enc_before
+        );
+
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .write_stdin("prod-server\n")
+            .assert()
+            .success();
+    }
+
+    // 2. N4: Scripted `lock --yes` with injected recipient vs `--trust-fingerprint`
+    {
+        let repo = TempDir::new().expect("repo");
+        let alice = age::x25519::Identity::generate().to_public().to_string();
+        let ci_backup = age::x25519::Identity::generate().to_public().to_string();
+        let ci_backup_fp = crypto::compute_fingerprint(&ci_backup).expect("ci fp");
+
+        envlock_cmd(repo.path())
+            .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+            .assert()
+            .success();
+        fs::write(repo.path().join(".env"), "API_KEY=n4_secret\n").expect("write .env");
+        envlock_cmd(repo.path()).arg("lock").assert().success();
+        let enc_before = fs::read(repo.path().join(".env.enc")).expect("read .env.enc");
+
+        let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        cfg.upsert_recipient("dev", "ci-backup", &ci_backup)
+            .expect("inject ci-backup");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("ci-backup")
+                    .and(predicate::str::contains(&ci_backup_fp))
+                    .and(predicate::str::contains("n4_secret").not()),
+            );
+        assert_eq!(
+            fs::read(repo.path().join(".env.enc")).expect("read"),
+            enc_before
+        );
+
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes", "--trust-fingerprint", &ci_backup_fp])
+            .assert()
+            .success();
+        assert_ne!(
+            fs::read(repo.path().join(".env.enc")).expect("read"),
+            enc_before
+        );
+    }
+
+    // 3. N5: External lead removal lockout & ex-teammate key re-injection after `remove`
+    {
+        let repo = TempDir::new().expect("repo");
+        let alice = age::x25519::Identity::generate().to_public().to_string();
+        let lead = age::x25519::Identity::generate().to_public().to_string();
+        let lead_fp = crypto::compute_fingerprint(&lead).expect("lead fp");
+        let ex_dev = age::x25519::Identity::generate().to_public().to_string();
+
+        envlock_cmd(repo.path())
+            .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+            .assert()
+            .success();
+        envlock_cmd(repo.path())
+            .args(["add", &lead, "--name", "lead", "--yes"])
+            .assert()
+            .success();
+        envlock_cmd(repo.path())
+            .args(["add", &ex_dev, "--name", "ex-dev", "--yes"])
+            .assert()
+            .success();
+        fs::write(repo.path().join(".env"), "DB_PASS=n5_secret\n").expect("write .env");
+        envlock_cmd(repo.path()).arg("lock").assert().success();
+
+        // Part A: external removal of `lead` triggers lockout guard on `lock`.
+        let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        cfg.remove_recipient("lead", "dev", false)
+            .expect("external remove lead");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .write_stdin("")
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("lead")
+                    .and(predicate::str::contains(&lead_fp))
+                    .and(predicate::str::contains("self-lockout")),
+            );
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes"])
+            .assert()
+            .success();
+
+        // Part B: `envlock remove ex-dev` revokes trust; re-injecting `ex-dev` fails `lock --yes`.
+        envlock_cmd(repo.path())
+            .args(["remove", "ex-dev"])
+            .assert()
+            .success();
+        let mut cfg2 = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        cfg2.upsert_recipient("dev", "ex-dev", &ex_dev)
+            .expect("re-inject ex-dev");
+        cfg2.save_to_dir(repo.path()).expect("save");
+
+        envlock_cmd(repo.path())
+            .args(["lock", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("ex-dev"));
+    }
+
+    // 4. N1: Server `unlock --force` path-pinning attack
+    {
+        let repo = TempDir::new().expect("repo");
+        let prod_id = age::x25519::Identity::generate();
+        let prod_pub = prod_id.to_public().to_string();
+        let prod_secret = prod_id.to_string().expose_secret().to_string();
+
+        envlock_cmd(repo.path())
+            .args([
+                "init", "--env", "prod", "--key", &prod_pub, "--name", "server", "--yes",
+            ])
+            .assert()
+            .success();
+        fs::write(repo.path().join(".env.prod"), "SECRET=n1_prod_secret\n")
+            .expect("write .env.prod");
+        envlock_cmd(repo.path())
+            .args(["lock", "--env", "prod"])
+            .assert()
+            .success();
+        fs::remove_file(repo.path().join(".env.prod")).expect("remove .env.prod");
+
+        // Attacker mutates `profile.file` in `.envlock.toml` to `.env.hijacked`.
+        let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        cfg.env.get_mut("prod").expect("prod").file = PathBuf::from(".env.hijacked");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        envlock_cmd(repo.path())
+            .env(crypto::ENVLOCK_IDENTITY_VAR, &prod_secret)
+            .args(["unlock", "--env", "prod", "--force"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains(".env.hijacked")
+                    .and(predicate::str::contains("envlock trust")),
+            );
+        assert!(!repo.path().join(".env.hijacked").exists());
     }
 }

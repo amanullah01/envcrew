@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
+use crate::{crypto, trust};
 
 /// Entrypoint called by CLI dispatch (`src/lib.rs`).
 pub fn run(alias: String, env: String, all: bool) -> Result<()> {
@@ -36,9 +37,35 @@ pub fn run_in_with_io<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
+    run_in_with_config_and_io(repo_root, None, alias, env, all, stdout, stderr)
+}
+
+/// Deterministic, testable implementation of `envlock remove` accepting an explicit
+/// trust-store `config_dir` and injected output writers.
+pub fn run_in_with_config_and_io<W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    alias: &str,
+    env: &str,
+    all: bool,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
     let mut config = EnvlockConfig::load_from_dir(repo_root)?;
+    let removed_fp = config
+        .recipients
+        .get(alias)
+        .and_then(|key| crypto::compute_fingerprint(key).ok());
     config.remove_recipient(alias, env, all)?;
     config.save_to_dir(repo_root)?;
+    trust::revoke_trusted_recipient_with_fingerprint(
+        repo_root,
+        alias,
+        removed_fp.as_deref(),
+        if all { None } else { Some(env) },
+        config_dir,
+    )
+    .context("failed to revoke recipient in local trust store")?;
 
     if all {
         writeln!(
@@ -130,5 +157,75 @@ mod tests {
         assert!(!after_all.env["prod"]
             .recipients
             .contains(&"bob".to_string()));
+    }
+
+    #[test]
+    fn remove_revokes_local_trust_for_single_env_and_all() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg_dir = TempDir::new().expect("cfg_dir");
+        let alice = age::x25519::Identity::generate().to_public().to_string();
+        let bob = age::x25519::Identity::generate().to_public().to_string();
+        let alice_fp = crypto::compute_fingerprint(&alice).expect("fp");
+        let bob_fp = crypto::compute_fingerprint(&bob).expect("fp");
+
+        let mut cfg = EnvlockConfig::default();
+        cfg.upsert_recipient("dev", "alice", &alice)
+            .expect("upsert");
+        cfg.upsert_recipient("dev", "bob", &bob).expect("upsert");
+        cfg.upsert_recipient("prod", "bob", &bob).expect("upsert");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        trust::record_trusted_env(
+            dir.path(),
+            "dev",
+            &[
+                ("alice".to_string(), alice_fp.clone()),
+                ("bob".to_string(), bob_fp.clone()),
+            ],
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("seed dev");
+        trust::record_trusted_env(
+            dir.path(),
+            "prod",
+            &[("bob".to_string(), bob_fp.clone())],
+            (Path::new(".env.prod"), Path::new(".env.prod.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("seed prod");
+
+        run_in_with_config_and_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "bob",
+            "dev",
+            false,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("remove bob from dev");
+
+        let store = trust::load_trust_store(Some(cfg_dir.path())).expect("load trust");
+        let key = trust::canonical_repo_key(dir.path()).expect("repo key");
+        assert!(!store.repos[&key]["dev"].recipients.contains_key("bob"));
+        assert!(store.repos[&key]["dev"].recipients.contains_key("alice"));
+        assert!(store.repos[&key]["prod"].recipients.contains_key("bob"));
+
+        run_in_with_config_and_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "bob",
+            "dev",
+            true,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("remove bob --all");
+
+        let store_after = trust::load_trust_store(Some(cfg_dir.path())).expect("load trust");
+        assert!(!store_after.repos[&key]["prod"]
+            .recipients
+            .contains_key("bob"));
     }
 }

@@ -766,3 +766,54 @@ fn challenger_init_missing_pub_file_and_spaced_pub_filename() {
         Some(pub_key.as_str())
     );
 }
+
+#[test]
+fn tc_15_03_init_ssh_rsa_emits_non_fatal_warning() {
+    let repo = init_temp_git_repo();
+    let key_dir = TempDir::new().expect("key dir");
+    let priv_path = key_dir.path().join("id_rsa");
+    let out = StdCommand::new("ssh-keygen")
+        .args([
+            "-q", "-t", "rsa", "-b", "2048", "-N", "", "-C", "rsa@test", "-f",
+        ])
+        .arg(&priv_path)
+        .output()
+        .expect("ssh-keygen");
+    assert!(
+        out.status.success(),
+        "ssh-keygen rsa failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rsa_pub_path = key_dir.path().join("id_rsa.pub");
+    let rsa_pub = fs::read_to_string(&rsa_pub_path)
+        .expect("read id_rsa.pub")
+        .trim()
+        .to_string();
+
+    envlock()
+        .current_dir(repo.path())
+        .env("NO_COLOR", "1")
+        .args([
+            "init",
+            "--key",
+            rsa_pub_path.to_str().expect("utf8 path"),
+            "--name",
+            "rsa-user",
+            "--yes",
+        ])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("ssh-rsa")
+                .and(predicate::str::contains("RUSTSEC-2023-0071"))
+                .and(predicate::str::contains("ssh-ed25519"))
+                .and(predicate::str::contains("age1..."))
+                .and(predicate::str::contains("v1.0")),
+        );
+
+    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    assert_eq!(
+        cfg.recipients.get("rsa-user").map(String::as_str),
+        Some(rsa_pub.as_str())
+    );
+}
