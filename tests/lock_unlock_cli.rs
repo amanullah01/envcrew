@@ -1711,3 +1711,84 @@ API_KEY=value_1 # was hunter2\n";
         assert_eq!(repo.decrypted(), input, "only the example file changes");
     }
 }
+
+// TC-17-01: a push that drops a key from `local_keys` must not make the next
+// `lock` encrypt the developer's own value unnoticed.
+#[test]
+fn tc_17_01_removed_local_key_needs_confirmation_before_lock() {
+    let repo = DevRepo::with_local_keys();
+    let set_local_keys = |keys: &[&str]| {
+        let mut cfg = EnvlockConfig::load_from_dir(repo.root.path()).expect("load");
+        cfg.env.get_mut("dev").expect("dev").local_keys =
+            keys.iter().map(|key| key.to_string()).collect();
+        cfg.save_to_dir(repo.root.path()).expect("save");
+    };
+    let trust = |args: &[&str]| {
+        envlock_cmd(repo.root.path())
+            .arg("trust")
+            .args(args)
+            .assert()
+    };
+
+    // This developer only ever ran `unlock`; that is enough to remember the list.
+    repo.push_shared("API_KEY=shared\n");
+    let mine = "API_KEY=shared\n# DB_PASSWORD=bob_old_pw\nMULTI_LOCAL=bob_pw\n";
+    repo.write(".env", mine);
+    repo.unlock(&["--force"]).success();
+    let before = repo.read(".env.enc");
+    let env_before = repo.read(".env");
+
+    set_local_keys(&[]);
+    for (args, answer) in [(&[][..], ""), (&[][..], "n\n"), (&["--yes"][..], "y\n")] {
+        let out = envlock_cmd(repo.root.path())
+            .arg("lock")
+            .args(args)
+            .write_stdin(answer)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("DB_PASSWORD, MULTI_LOCAL"));
+        let out = out.get_output();
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("bob_"));
+        }
+        assert_eq!(repo.read(".env.enc"), before);
+        assert_eq!(repo.read(".env"), env_before);
+    }
+    trust(&["--status"])
+        .code(1)
+        .stdout(predicate::str::contains("LOCAL KEY REMOVED"));
+
+    // Keeping one key and confirming the other shares only the confirmed one.
+    set_local_keys(&["DB_PASSWORD"]);
+    envlock_cmd(repo.root.path())
+        .arg("lock")
+        .write_stdin("y\n")
+        .assert()
+        .success();
+    assert_eq!(repo.decrypted(), "API_KEY=shared\nMULTI_LOCAL=bob_pw\n");
+    repo.lock(&["--yes"]).success();
+
+    // `envlock trust` approves the removal for scripts.
+    set_local_keys(&[]);
+    repo.lock(&["--yes"]).failure();
+    trust(&["--yes"]).success();
+    trust(&["--status"]).success();
+    repo.lock(&["--yes"]).success();
+}
+
+// A removed key with no local value exposes nothing, so `lock` does not ask,
+// but still remembers it in case a value is added later.
+#[test]
+fn tc_17_01_removed_local_key_without_value_is_still_remembered() {
+    let repo = DevRepo::with_local_keys();
+    repo.write(".env", "API_KEY=1\n");
+    repo.lock(&[]).success();
+    let mut cfg = EnvlockConfig::load_from_dir(repo.root.path()).expect("load");
+    cfg.env.get_mut("dev").expect("dev").local_keys.clear();
+    cfg.save_to_dir(repo.root.path()).expect("save");
+    repo.lock(&["--yes"]).success();
+    repo.write(".env", "API_KEY=1\nDB_PASSWORD=mine\n");
+    repo.lock(&["--yes"])
+        .failure()
+        .stderr(predicate::str::contains("DB_PASSWORD"));
+}

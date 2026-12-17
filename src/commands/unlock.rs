@@ -390,6 +390,13 @@ fn run_in_with_env(
                 "`{}` is already up to date ({env})",
                 paths.file.display()
             )?;
+            remember_local_keys(
+                repo_root,
+                env,
+                &profile.local_keys,
+                trust_config_dir,
+                stderr,
+            )?;
             return Ok(());
         }
 
@@ -436,6 +443,32 @@ fn run_in_with_env(
             "note: set your own values in `{}` for: {}",
             profile.file.display(),
             missing_local_keys.join(", ")
+        )?;
+    }
+    remember_local_keys(
+        repo_root,
+        env,
+        &profile.local_keys,
+        trust_config_dir,
+        stderr,
+    )
+}
+
+/// Remember `local_keys` so a later `lock` notices when a push drops one. The
+/// secrets are already written, so a read-only config directory only warns.
+fn remember_local_keys(
+    repo_root: &Path,
+    env: &str,
+    local_keys: &[String],
+    trust_config_dir: Option<&Path>,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    if let Err(err) = trust::remember_local_keys(repo_root, env, local_keys, &[], trust_config_dir)
+    {
+        writeln!(
+            stderr,
+            "{} could not record `local_keys` in the local trust store: {err}",
+            "warning:".yellow().bold()
         )?;
     }
     Ok(())

@@ -427,6 +427,18 @@ pub fn strip_local_keys_for_encryption(
     Ok(render_segments(&shared))
 }
 
+/// Returns the `keys` assigned in `input`, including commented-out assignments.
+pub fn assigned_keys<'k>(input: &str, keys: &[&'k str]) -> Result<Vec<&'k str>, EnvParseError> {
+    let normalized = normalize_input(input);
+    let segments = split_segments(&normalized)?;
+    let assigned: BTreeSet<&str> = segments.iter().filter_map(|s| s.key.as_deref()).collect();
+    Ok(keys
+        .iter()
+        .filter(|key| assigned.contains(**key))
+        .copied()
+        .collect())
+}
+
 /// Error from [`merge_decrypted_with_local_keys`], naming the input that failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MergeError {

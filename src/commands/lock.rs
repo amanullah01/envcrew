@@ -552,6 +552,42 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    // Gate 5: a key left `local_keys`, so the developer's own value would be shared (`FEAT-17`)
+    let removed_local_keys = report.removed_local_keys(&profile.local_keys);
+    let exposed_local_keys = std::str::from_utf8(&plaintext)
+        .ok()
+        .and_then(|text| env_parser::assigned_keys(text, &removed_local_keys).ok())
+        // Unparseable content cannot be checked, so assume every key is in it.
+        .unwrap_or(removed_local_keys);
+    if !exposed_local_keys.is_empty() {
+        let names = exposed_local_keys.join(", ");
+        writeln!(
+            stderr,
+            "{} no longer in `local_keys` for `{env}`: {names}\n  this lock would encrypt your own values from `{}` for {recipient_count} {noun}",
+            "warning:".yellow().bold(),
+            profile.file.display()
+        )?;
+        if yes {
+            bail!(
+                "aborted — `--yes` never shares values that were local; check `git log -p .envlock.toml`, then run `envlock trust --env {env}` to approve"
+            );
+        }
+        write!(stdout, "Share these values with every recipient? [y/N]: ")?;
+        stdout.flush()?;
+
+        let mut answer = String::new();
+        let bytes_read = reader
+            .read_line(&mut answer)
+            .context("failed to read confirmation from stdin")?;
+        let approved =
+            bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        if !approved {
+            bail!(
+                "aborted — nothing was encrypted; restore {names} in `local_keys`, or replace your own values before locking"
+            );
+        }
+    }
+
     if signing_options.expected_file.is_some() || (should_sign && report.pinned_file.is_none()) {
         super::ensure_expected_file("lock", env, &profile.file, signing_options.expected_file)?;
     }
@@ -647,6 +683,14 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         )
         .context("failed to persist approved recipient(s) in local trust store")?;
     }
+    trust::remember_local_keys(
+        repo_root,
+        env,
+        &profile.local_keys,
+        &exposed_local_keys,
+        config_dir,
+    )
+    .context("failed to record `local_keys` in local trust store")?;
     // Remember that this environment is signed, so a push that strips the
     // signature is refused here instead of being silently accepted.
     if signer.is_some() && !signature_required {
