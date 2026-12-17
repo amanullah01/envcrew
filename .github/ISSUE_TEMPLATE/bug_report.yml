@@ -13,7 +13,7 @@ body:
     attributes:
       label: envlock version
       description: Output of `envlock --version`
-      placeholder: envlock 0.2.1
+      placeholder: envlock 0.3.0
     validations:
       required: true
   - type: dropdown
