@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-16-01` |
 | **Parent Feature ID** | [FEAT-16](../features/FEAT-16-sshsig-ciphertext-signing.md) |
 | **Git Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-15](../features/FEAT-15-alias-trust-v2-lock-guards.md) |
 | **Depends On (Tasks)** | [TASK-15-04](./TASK-15-04-test-docsync-pr.md) |
 | **Blocks** | [TASK-16-02](./TASK-16-02-wire-signed-lock-unlock-guardrails.md), [TASK-16-03](./TASK-16-03-test-docsync-pr.md) |
@@ -30,7 +30,7 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `TESTING`
+* **Status:** `COMPLETED`
 * **Completed Items:** Added `src/signing.rs`, `tests/signing_ssh.rs` and the `ssh-key` `0.7` dependency (`0.6` fails `cargo audit`, `RUSTSEC-2026-0387`); raised MSRV to `1.89`.
-* **Next Exact Resume Step:** Confirm multi-OS CI is green, then mark `COMPLETED`.
+* **Next Exact Resume Step:** Merge PR [#37](https://github.com/amanullah01/envlock/pull/37) after the manual reviewer checks, then start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`

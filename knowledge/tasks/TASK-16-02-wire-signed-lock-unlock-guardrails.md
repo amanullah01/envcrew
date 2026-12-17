@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-16-02` |
 | **Parent Feature ID** | [FEAT-16](../features/FEAT-16-sshsig-ciphertext-signing.md) |
 | **Git Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Depends On (Features)** | [FEAT-15](../features/FEAT-15-alias-trust-v2-lock-guards.md) |
 | **Depends On (Tasks)** | [TASK-16-01](./TASK-16-01-sshsig-signing-verification-engine.md) |
 | **Blocks** | [TASK-16-03](./TASK-16-03-test-docsync-pr.md) |
@@ -29,7 +29,7 @@ Wire detached `<encrypted>.sig` creation and verification across `config.rs`, `l
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `TESTING`
+* **Status:** `COMPLETED`
 * **Completed Items:** Wired signing and verification through `config`, `cli`, `lock`, `unlock`, `trust`, `git` and `ci.yml`; added `tests/signing_cli.rs`.
-* **Next Exact Resume Step:** Confirm multi-OS CI is green, then mark `COMPLETED`.
+* **Next Exact Resume Step:** Merge PR [#37](https://github.com/amanullah01/envlock/pull/37) after the manual reviewer checks, then start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`

@@ -3,10 +3,10 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-16` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` |
-| **PR Status** | `NOT_OPENED` |
+| **PR Status** | `OPEN` ([#37](https://github.com/amanullah01/envlock/pull/37)) |
 | **Required Test Cases** | `TC-16-01` .. `TC-16-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-15](./FEAT-15-alias-trust-v2-lock-guards.md) |
 | **Blocks (Features)** | [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -32,9 +32,9 @@ Remediate **Finding N2 (High)** from the `v0.2.0` security review (`Wave 8` / `v
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-16-01` | Implement pure-Rust `SSHSIG` detached signing & verification engine (`Cargo.toml`, `src/signing.rs`) | `TASK-15-04` (`FEAT-15`) | `TASK-16-02`, `TASK-16-03` | `TESTING` | [TASK-16-01-sshsig-signing-verification-engine.md](../tasks/TASK-16-01-sshsig-signing-verification-engine.md) |
-| `TASK-16-02` | Wire opt-in signing in `config`/`lock`/`git`/`ci.yml` and sender verification in `unlock`/`trust` | `TASK-16-01` | `TASK-16-03` | `TESTING` | [TASK-16-02-wire-signed-lock-unlock-guardrails.md](../tasks/TASK-16-02-wire-signed-lock-unlock-guardrails.md) |
-| `TASK-16-03` | Forged-ciphertext & cross-env replay tests (`TC-16-01..03`), doc sync & Git PR (`FEAT-16`) | `TASK-16-01`, `TASK-16-02` | `FEAT-17` | `TESTING` | [TASK-16-03-test-docsync-pr.md](../tasks/TASK-16-03-test-docsync-pr.md) |
+| `TASK-16-01` | Implement pure-Rust `SSHSIG` detached signing & verification engine (`Cargo.toml`, `src/signing.rs`) | `TASK-15-04` (`FEAT-15`) | `TASK-16-02`, `TASK-16-03` | `COMPLETED` | [TASK-16-01-sshsig-signing-verification-engine.md](../tasks/TASK-16-01-sshsig-signing-verification-engine.md) |
+| `TASK-16-02` | Wire opt-in signing in `config`/`lock`/`git`/`ci.yml` and sender verification in `unlock`/`trust` | `TASK-16-01` | `TASK-16-03` | `COMPLETED` | [TASK-16-02-wire-signed-lock-unlock-guardrails.md](../tasks/TASK-16-02-wire-signed-lock-unlock-guardrails.md) |
+| `TASK-16-03` | Forged-ciphertext & cross-env replay tests (`TC-16-01..03`), doc sync & Git PR (`FEAT-16`) | `TASK-16-01`, `TASK-16-02` | `FEAT-17` | `COMPLETED` | [TASK-16-03-test-docsync-pr.md](../tasks/TASK-16-03-test-docsync-pr.md) |
 
 ---
 
@@ -49,5 +49,5 @@ Remediate **Finding N2 (High)** from the `v0.2.0` security review (`Wave 8` / `v
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Implemented and passing locally (`2026-12-17`); awaiting multi-OS CI.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** Implemented and passing locally (`2026-12-17`); multi-OS CI green; awaiting merge.
+* **PR Link:** [#37](https://github.com/amanullah01/envlock/pull/37)
