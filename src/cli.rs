@@ -88,6 +88,9 @@ pub enum Commands {
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
+        /// Drop prose comments from `.env.example`, keeping only `# ---` / `## ` section headers (also enabled by `strict_example = true` in `.envlock.toml`)
+        #[arg(long)]
+        strip_comments: bool,
         /// Write a detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (also enabled by `sign = true` in `.envlock.toml`)
         #[arg(long)]
         sign: bool,
@@ -285,6 +288,7 @@ mod tests {
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                strip_comments,
                 sign,
                 identity,
                 file,
@@ -292,7 +296,7 @@ mod tests {
                 assert_eq!(env, "dev");
                 assert!(!yes);
                 assert!(trust_fingerprints.is_empty());
-                assert!(!keep_inline_comments);
+                assert!(!keep_inline_comments && !strip_comments);
                 assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),
@@ -308,6 +312,7 @@ mod tests {
             "--trust-fingerprint",
             "SHA256:def",
             "--keep-inline-comments",
+            "--strip-comments",
             "--sign",
             "-i",
             "/tmp/key",
@@ -317,6 +322,7 @@ mod tests {
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                strip_comments,
                 sign,
                 identity,
                 file,
@@ -324,7 +330,7 @@ mod tests {
                 assert_eq!(env, "prod");
                 assert!(yes);
                 assert_eq!(trust_fingerprints, vec!["SHA256:abc", "SHA256:def"]);
-                assert!(keep_inline_comments);
+                assert!(keep_inline_comments && strip_comments);
                 assert!(sign && file.is_none());
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
             }
@@ -336,6 +342,7 @@ mod tests {
                 yes,
                 trust_fingerprints,
                 keep_inline_comments,
+                strip_comments,
                 sign,
                 identity,
                 file,
@@ -343,7 +350,7 @@ mod tests {
                 assert_eq!(env, "dev");
                 assert!(yes);
                 assert!(trust_fingerprints.is_empty());
-                assert!(!keep_inline_comments);
+                assert!(!keep_inline_comments && !strip_comments);
                 assert!(!sign && identity.is_none() && file.is_none());
             }
             other => panic!("unexpected {other:?}"),

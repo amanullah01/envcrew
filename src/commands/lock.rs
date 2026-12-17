@@ -16,6 +16,24 @@ use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, git_index, trust};
 
+/// Comment handling for the generated example file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExampleOptions {
+    /// `--keep-inline-comments`: retain `# comments` after assignments.
+    pub keep_inline_comments: bool,
+    /// `--strip-comments`; also enabled by `strict_example = true` on the environment.
+    pub strip_comments: bool,
+}
+
+impl ExampleOptions {
+    fn keeping_inline(keep_inline_comments: bool) -> Self {
+        Self {
+            keep_inline_comments,
+            strip_comments: false,
+        }
+    }
+}
+
 /// Detached `SSHSIG` signing options for `envlock lock` (`FEAT-16`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SigningOptions<'a> {
@@ -49,7 +67,7 @@ pub fn run_with_trust_options(
         env,
         yes,
         trust_fingerprints,
-        keep_inline_comments,
+        ExampleOptions::keeping_inline(keep_inline_comments),
         SigningOptions::default(),
     )
 }
@@ -60,7 +78,7 @@ pub fn run_with_signing_options(
     env: &str,
     yes: bool,
     trust_fingerprints: &[String],
-    keep_inline_comments: bool,
+    example_options: ExampleOptions,
     signing_options: SigningOptions<'_>,
 ) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
@@ -74,7 +92,7 @@ pub fn run_with_signing_options(
         env,
         yes,
         trust_fingerprints,
-        keep_inline_comments,
+        example_options,
         signing_options,
         &mut reader,
         &mut stdout,
@@ -176,7 +194,7 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
         env,
         yes,
         trust_fingerprints,
-        keep_inline_comments,
+        ExampleOptions::keeping_inline(keep_inline_comments),
         SigningOptions::default(),
         reader,
         stdout,
@@ -193,7 +211,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     env: &str,
     yes: bool,
     trust_fingerprints: &[String],
-    keep_inline_comments: bool,
+    example_options: ExampleOptions,
     signing_options: SigningOptions<'_>,
     reader: &mut R,
     stdout: &mut W,
@@ -273,7 +291,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
     };
 
-    // Generate `.env.example` before prompting or writing `.env.enc` so syntax errors abort cleanly.
+    // Remove per-developer values and generate `.env.example` before prompting or
+    // writing `.env.enc` so syntax errors abort cleanly.
+    let shared = strip_local_keys(&plaintext, &profile.local_keys, &profile.file)?;
+    let strip_comments = example_options.strip_comments || profile.strict_example;
     let example_text = if let Some(ref example_path) = paths.example {
         let utf8 = std::str::from_utf8(&plaintext).map_err(|_| {
             anyhow!(
@@ -287,7 +308,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 paths.file.display()
             )
         })?;
-        let suspicious_lines = parsed.scan_suspicious_comment_lines();
+        let suspicious_lines = parsed.scan_suspicious_comment_lines_with_mode(strip_comments);
         if !suspicious_lines.is_empty() {
             let line_list = suspicious_lines
                 .iter()
@@ -304,7 +325,32 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 "warning:".yellow().bold()
             )?;
         }
-        Some(parsed.to_example_string_with_options(keep_inline_comments))
+        let mut example = parsed
+            .to_example_string_with_mode(example_options.keep_inline_comments, strip_comments);
+        // `unlock` creates every local key, so list even those unset here.
+        let keys = parsed.keys();
+        let unset: Vec<&str> = profile
+            .local_keys
+            .iter()
+            .filter(|key| !keys.contains(key))
+            .map(String::as_str)
+            .collect();
+        if !unset.is_empty() {
+            if !example.is_empty() && !example.ends_with('\n') {
+                example.push('\n');
+            }
+            for key in &unset {
+                example.push_str(key);
+                example.push_str("=\n");
+            }
+            writeln!(
+                stderr,
+                "note: `local_keys` not set in `{}`, listed as empty in the example file: {}",
+                profile.file.display(),
+                unset.join(", ")
+            )?;
+        }
+        Some(example)
     } else {
         None
     };
@@ -318,6 +364,13 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     writeln!(stdout, "Encrypting `{env}` for {recipient_count} {noun}:")?;
     for (alias, fingerprint) in &alias_fingerprints {
         writeln!(stdout, "  - {alias} ({fingerprint})")?;
+    }
+    if !profile.local_keys.is_empty() {
+        writeln!(
+            stdout,
+            "Excluding local-only keys (`local_keys`): {}",
+            profile.local_keys.join(", ")
+        )?;
     }
 
     let report = trust::audit_env_trust(
@@ -521,8 +574,12 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         None
     };
 
-    let armored = crypto::encrypt_armored(&plaintext, &recipient_keys)
+    let payload = shared
+        .as_ref()
+        .map_or(plaintext.as_slice(), |text| text.as_bytes());
+    let armored = crypto::encrypt_armored(payload, &recipient_keys)
         .context("failed to encrypt environment secrets")?;
+    drop(shared);
     drop(plaintext);
     if armored.as_bytes().contains(&b'\r') {
         return Err(anyhow!(
@@ -637,6 +694,28 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     }
 
     Ok(())
+}
+
+/// Shared content to encrypt without the `local_keys` assignments, or `None`
+/// when the environment has no `local_keys` and the file is encrypted as is.
+fn strip_local_keys(
+    plaintext: &[u8],
+    local_keys: &[String],
+    file: &Path,
+) -> Result<Option<Zeroizing<String>>> {
+    if local_keys.is_empty() {
+        return Ok(None);
+    }
+    let text = std::str::from_utf8(plaintext).map_err(|_| {
+        anyhow!(
+            "plaintext file `{}` is not valid UTF-8 (required by `local_keys`)",
+            file.display()
+        )
+    })?;
+    let keys = local_keys.iter().map(String::as_str).collect();
+    env_parser::strip_local_keys_for_encryption(text, &keys)
+        .map(Some)
+        .with_context(|| format!("failed to exclude `local_keys` from `{}`", file.display()))
 }
 
 /// Delete a `<encrypted>.sig` left by an earlier signed lock: it no longer

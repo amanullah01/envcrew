@@ -11,6 +11,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
+use crate::env_parser::{self, MergeError};
 use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
 
@@ -349,25 +350,24 @@ fn run_in_with_env(
         crypto::decrypt_bytes_with_identities(&ciphertext, identities.iter().map(|i| i.as_ref()))
             .context("failed to decrypt environment secrets")?;
 
-    if let Ok(meta) = fs::symlink_metadata(&paths.file) {
-        if meta.file_type().is_symlink() {
-            return Err(crypto::CryptoError::SymlinkNotAllowed(paths.file).into());
-        }
-        if meta.is_dir() {
-            return Err(anyhow!(
-                "target path `{}` is a directory, not a file",
-                paths.file.display()
-            ));
-        }
-        let existing = Zeroizing::new(fs::read(&paths.file).with_context(|| {
-            format!(
-                "failed to read existing plaintext file `{}`",
-                paths.file.display()
-            )
-        })?);
-        if existing.as_slice() == decrypted.as_slice() {
+    let existing = read_existing_file(&paths.file)?;
+    let (output, missing_local_keys) = if profile.local_keys.is_empty() {
+        (decrypted, Vec::new())
+    } else {
+        merge_local_keys(
+            &decrypted,
+            existing.as_ref().map(|bytes| bytes.as_slice()),
+            &profile.local_keys,
+            &profile.file,
+        )?
+    };
+
+    if let Some(existing) = existing {
+        let up_to_date = existing.as_slice() == output.as_slice()
+            || (!profile.local_keys.is_empty() && is_same_document(&existing, &output));
+        if up_to_date {
             // Re-apply restrictive permissions (`0o600` on Unix) even when content matches.
-            crypto::write_secret_file(&paths.file, &decrypted).with_context(|| {
+            crypto::write_secret_file(&paths.file, &existing).with_context(|| {
                 format!(
                     "failed to tighten permissions on `{}`",
                     paths.file.display()
@@ -382,9 +382,14 @@ fn run_in_with_env(
         }
 
         if !force {
+            let kept = if profile.local_keys.is_empty() {
+                ""
+            } else {
+                " (your `local_keys` values are kept)"
+            };
             writeln!(
                 stderr,
-                "warning: local `{}` has differing contents and will be overwritten",
+                "warning: local `{}` has differing contents and will be overwritten{kept}",
                 paths.file.display()
             )?;
             write!(writer, "Overwrite {}? [y/N]: ", paths.file.display())?;
@@ -402,7 +407,7 @@ fn run_in_with_env(
         }
     }
 
-    crypto::write_secret_file(&paths.file, &decrypted).with_context(|| {
+    crypto::write_secret_file(&paths.file, &output).with_context(|| {
         format!(
             "failed to write decrypted secrets to `{}`",
             paths.file.display()
@@ -410,7 +415,79 @@ fn run_in_with_env(
     })?;
 
     writeln!(writer, "Unlocked `{env}` -> `{}`", paths.file.display())?;
+    if !missing_local_keys.is_empty() {
+        writeln!(
+            stderr,
+            "note: set your own values in `{}` for: {}",
+            profile.file.display(),
+            missing_local_keys.join(", ")
+        )?;
+    }
     Ok(())
+}
+
+/// Read the current plaintext file, refusing symlinks and directories. Returns
+/// `None` when it does not exist.
+fn read_existing_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        return Err(crypto::CryptoError::SymlinkNotAllowed(path.to_path_buf()).into());
+    }
+    if meta.is_dir() {
+        return Err(anyhow!(
+            "target path `{}` is a directory, not a file",
+            path.display()
+        ));
+    }
+    let bytes = fs::read(path).with_context(|| {
+        format!(
+            "failed to read existing plaintext file `{}`",
+            path.display()
+        )
+    })?;
+    Ok(Some(Zeroizing::new(bytes)))
+}
+
+/// Combine decrypted shared values with the developer's own `local_keys` from
+/// the existing plaintext file, returning the content to write and the names of
+/// keys that have no local assignment yet.
+///
+/// An unreadable existing file is an error even with `--force`: overwriting it
+/// would destroy local values that exist nowhere else.
+fn merge_local_keys(
+    decrypted: &[u8],
+    existing: Option<&[u8]>,
+    local_keys: &[String],
+    file: &Path,
+) -> Result<(Zeroizing<Vec<u8>>, Vec<String>)> {
+    let decrypted = std::str::from_utf8(decrypted)
+        .map_err(|_| anyhow!("decrypted content is not valid UTF-8 (required by `local_keys`)"))?;
+    let existing = existing.map(std::str::from_utf8).transpose().map_err(|_| {
+        anyhow!(
+            "cannot keep your `local_keys` values: `{0}` is not valid UTF-8; fix or move `{0}` and retry",
+            file.display()
+        )
+    })?;
+    let (merged, missing) = env_parser::merge_decrypted_with_local_keys(
+        decrypted, existing, local_keys,
+    )
+    .map_err(|err| match err {
+        MergeError::Decrypted(_) => anyhow!(err),
+        MergeError::ExistingLocal(_) => anyhow!(err).context(format!(
+            "cannot keep your `local_keys` values; fix or move `{}` and retry",
+            file.display()
+        )),
+    })?;
+    Ok((Zeroizing::new(merged.as_bytes().to_vec()), missing))
+}
+
+/// Whether `existing` equals the merged output apart from line endings, a BOM,
+/// or a missing final newline.
+fn is_same_document(existing: &[u8], merged: &[u8]) -> bool {
+    std::str::from_utf8(existing)
+        .is_ok_and(|text| env_parser::canonicalize(text).as_bytes() == merged)
 }
 
 /// Parse `--verify-signer` flags, else the comma-separated
