@@ -155,6 +155,16 @@ fn tc_09_04_cargo_manifest_pins_audited_crypto_and_rustls() {
         "INV-SEC-01: {age}"
     );
 
+    let ssh_key = dep_line("ssh-key");
+    for needed in [
+        "default-features = false",
+        "\"ed25519\"",
+        "\"encryption\"",
+        "\"std\"",
+    ] {
+        assert!(ssh_key.contains(needed), "INV-SEC-01: {ssh_key}");
+    }
+
     let reqwest = dep_line("reqwest");
     assert!(reqwest.contains("default-features = false"), "{reqwest}");
     assert!(reqwest.contains("rustls-tls"), "{reqwest}");
@@ -799,6 +809,10 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
         "ci.yml `.env` scan must use case-insensitive `grep -iE`"
     );
     assert!(
+        ci_yml.contains(r"'\.(enc|enc\.sig|example)$'"),
+        "ci.yml `.env` scan must allow detached `.enc.sig` signatures"
+    );
+    assert!(
         ci_yml.contains("cargo audit"),
         "ci.yml must run `cargo audit`"
     );
@@ -1246,4 +1260,140 @@ fn tc_15_04_e2e_attack_reproductions_n1_n3_n4_n5() {
             );
         assert!(!repo.path().join(".env.hijacked").exists());
     }
+}
+
+/// Finding `N2`: `sarah` can push to the repository and knows `prod`'s public
+/// keys, but is not an allowed `prod` signer.
+#[test]
+fn tc_16_03_forged_prod_ciphertext_is_refused_before_touching_env_prod() {
+    use std::process::Command as StdCommand;
+
+    let keys = TempDir::new().expect("keys");
+    let keygen = |name: &str| -> (PathBuf, String) {
+        let path = keys.path().join(name);
+        let status = StdCommand::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
+            .arg(&path)
+            .status()
+            .expect("ssh-keygen on PATH");
+        assert!(status.success());
+        let public =
+            fs::read_to_string(keys.path().join(format!("{name}.pub"))).expect("read .pub");
+        (path, public.trim().to_string())
+    };
+    let (aman_key, aman_pub) = keygen("aman");
+    let (sarah_key, sarah_pub) = keygen("sarah");
+    let (server_key, server_pub) = keygen("prod-server");
+    let aman_fp = crypto::compute_fingerprint(&aman_pub).expect("aman fp");
+
+    let repo = TempDir::new().expect("repo");
+    let file = |name: &str| repo.path().join(name);
+    let mut cfg = EnvlockConfig::default();
+    for env in ["staging", "prod"] {
+        cfg.upsert_recipient(env, "aman", &aman_pub).expect("aman");
+        cfg.upsert_recipient(env, "prod-server", &server_pub)
+            .expect("server");
+        cfg.env.get_mut(env).expect("env").sign = true;
+    }
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    const GOOD: &str = "DB=good\n";
+    for (env, content) in [("staging", "DB=staging\n"), ("prod", GOOD)] {
+        fs::write(file(&format!(".env.{env}")), content).expect("write env");
+        envlock_cmd(repo.path())
+            .args(["trust", "-y", "-e", env])
+            .assert()
+            .success();
+        envlock_cmd(repo.path())
+            .args(["lock", "-e", env, "-i"])
+            .arg(&aman_key)
+            .assert()
+            .success();
+    }
+
+    // `prod-server` pins the only allowed signer outside the repository.
+    envlock_cmd(repo.path())
+        .args(["trust", "-e", "prod", "--require-signature"])
+        .args(["--allow-signer", "aman"])
+        .assert()
+        .success();
+    let stateless_cfg = TempDir::new().expect("stateless config dir");
+    let unlock = |stateless: bool| {
+        let mut cmd = envlock_cmd(repo.path());
+        cmd.args(["unlock", "-e", "prod", "--force", "-i"])
+            .arg(&server_key);
+        if stateless {
+            cmd.env(trust::ENVLOCK_CONFIG_DIR_VAR, stateless_cfg.path())
+                .args(["--verify-signer", &aman_fp]);
+        }
+        cmd.assert()
+    };
+    unlock(false).success();
+    unlock(true).success();
+
+    let original: Vec<(PathBuf, Vec<u8>)> = [".envlock.toml", ".env.prod.enc", ".env.prod.enc.sig"]
+        .iter()
+        .map(|name| (file(name), fs::read(file(name)).expect("read original")))
+        .collect();
+    let restore = || {
+        for (path, bytes) in &original {
+            fs::write(path, bytes).expect("restore");
+        }
+    };
+    let assert_refused = |attack: &str, reason: &str| {
+        for stateless in [false, true] {
+            unlock(stateless)
+                .code(1)
+                .stderr(predicate::str::contains(reason));
+            assert_eq!(
+                fs::read_to_string(file(".env.prod")).expect("read .env.prod"),
+                GOOD,
+                "attack `{attack}` modified .env.prod"
+            );
+        }
+        restore();
+        unlock(false).success();
+    };
+
+    let forged = crypto::encrypt_armored(b"DB=evil\n", &[server_pub.clone(), aman_pub.clone()])
+        .expect("anyone can encrypt to public keys");
+    let sarah_fp = crypto::compute_fingerprint(&sarah_pub).expect("sarah fp");
+    let sarah_signature = envlock::signing::CiphertextSigner::load(
+        &sarah_key,
+        &[sarah_fp].into_iter().collect(),
+        |_| unreachable!("unencrypted key"),
+    )
+    .expect("load sarah key")
+    .sign("prod", forged.as_bytes())
+    .expect("sarah signs");
+
+    // (a) Unsigned forgery, with the signature deleted or left over.
+    fs::write(file(".env.prod.enc"), &forged).expect("forge");
+    fs::remove_file(file(".env.prod.enc.sig")).expect("rm sig");
+    assert_refused("a: no signature", "signature is required");
+    fs::write(file(".env.prod.enc"), &forged).expect("forge");
+    assert_refused("a: leftover signature", "does not match the ciphertext");
+
+    // (b) Forgery signed by `sarah`, who also adds herself as a recipient.
+    fs::write(file(".env.prod.enc"), &forged).expect("forge");
+    fs::write(file(".env.prod.enc.sig"), &sarah_signature).expect("forge sig");
+    let mut hostile = cfg.clone();
+    hostile
+        .upsert_recipient("prod", "sarah", &sarah_pub)
+        .expect("self-add");
+    hostile.save_to_dir(repo.path()).expect("save");
+    assert_refused("b: signed by sarah", "not an allowed signer");
+
+    // (c) `sign = true` stripped from the config and the signature deleted.
+    fs::write(file(".env.prod.enc"), &forged).expect("forge");
+    fs::remove_file(file(".env.prod.enc.sig")).expect("rm sig");
+    let mut stripped = cfg.clone();
+    stripped.env.get_mut("prod").expect("prod").sign = false;
+    stripped.save_to_dir(repo.path()).expect("save");
+    assert_refused("c: stripped policy", "signature is required");
+
+    // (d) `aman`'s genuine staging ciphertext and signature replayed as prod.
+    fs::copy(file(".env.staging.enc"), file(".env.prod.enc")).expect("replay enc");
+    fs::copy(file(".env.staging.enc.sig"), file(".env.prod.enc.sig")).expect("replay sig");
+    assert_refused("d: staging replay", "possible replay");
 }
