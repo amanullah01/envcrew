@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+Wave 7 security hardening release (`FEAT-14`–`FEAT-15`).
+
+### Added
+
+- Offline `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--yes]` subcommand (`FEAT-15`) to inspect, seed/approve, and revoke local alias-bound recipient and path trust in `<CONFIG_DIR>/envlock/trusted.toml` without touching `.envlock.toml` or Git remotes.
+- `envlock lock --trust-fingerprint <SHA256:...>` (`FEAT-15`) repeatable flag for explicit non-interactive approval of new or rotated recipient fingerprints in CI/scripts.
+
+### Security
+
+- Strict single-token `.env.<suffix>` role validation and HTTP web-root refusal (`FEAT-14`): `file`, `encrypted`, and `example` suffixes are restricted to `1..=32` ASCII `[A-Za-z0-9_-]` characters (zero dots; blocking multi-extension names like `.env.php.prod` and executable/web/config suffixes such as `php*`, `phtml`, `js`, `html`, `sh`, `conf`, etc.), and `file` refuses HTTP document-root directories (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) while keeping monorepo app folders (`apps/web/.env`) allowed.
+- Hierarchical `gitignore(5)` matching engine (`FEAT-14`): `envlock lock` and `envlock unlock` evaluate `.git/info/exclude`, root `.gitignore`, and nested ancestor `.gitignore` files via the pure-Rust `ignore` crate (refusing symlinked `.gitignore`s), blocking `!**/.env`, anchored misses (`/.env.*`), and nested `!.env` negations.
+- Alias-bound trust store `version = 2` with seamless `v1` migration (`FEAT-15`): `<CONFIG_DIR>/envlock/trusted.toml` (`0o600` on Unix, atomic symlink-safe writes) now binds `alias -> SHA256:...` fingerprints and pins `(file, encrypted)` relative paths per `(canonical_repo_path, env)` while migrating `v0.2.0` `version = 1` files cleanly on load.
+- Key-swap, lockout, and pinned-path guards (`FEAT-15`): `envlock lock --yes` refuses `New` and `KeyChanged` recipients unless `--trust-fingerprint` matches; a swapped key under an existing alias prints `KEY CHANGED` (`was` vs `now`) and requires typing `<alias>` verbatim; external alias removal from `.envlock.toml` triggers a self-lockout warning; `envlock remove` revokes local trust; and `envlock unlock` verifies pinned `(file, encrypted)` paths before decryption (refusing `--force` on divergence while staying zero-friction in stateless CI).
+- Non-fatal `ssh-rsa` deprecation warning (`FEAT-15`): `envlock init` and `envlock add` emit a `stderr` warning when pinning an `ssh-rsa` key (`RUSTSEC-2023-0071`), recommending `ssh-ed25519` or `age1...` keys.
+
+### Changed
+
+- Updated `README.md` (`FEAT-15`, `v0.2.1`) with `envlock trust` CLI reference, `--trust-fingerprint` usage, `.github/CODEOWNERS` guidance for `.envlock.toml` / `.env*.enc` / `.gitignore`, and `--tag v0.2.1 --locked` source install instructions.
+
 ## [0.2.0] - 2026-12-15
 
 Wave 5–6 security hardening release (`FEAT-10`–`FEAT-13`) and dependency upgrades.
@@ -61,6 +82,7 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/amanullah01/envlock/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/amanullah01/envlock/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amanullah01/envlock/releases/tag/v0.1.0

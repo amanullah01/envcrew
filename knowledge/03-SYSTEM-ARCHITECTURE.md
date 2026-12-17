@@ -51,7 +51,7 @@ envlock/
 │   └── GUIDE.md                 # End-user setup, SSH/multi-key guide, team workflow & troubleshooting
 ├── knowledge/                   # Living specification, architecture, workflows, features, tasks & rules
 ├── AGENTS.md                    # Root AI agent & contributor rules and release workflow
-├── Cargo.toml                   # Package manifest (v0.2.0, MIT OR Apache-2.0)
+├── Cargo.toml                   # Package manifest (v0.2.1, MIT OR Apache-2.0)
 ├── README.md                    # Product pitch, demo, install, usage & security model
 ├── CHANGELOG.md                 # Keep a Changelog release history
 ├── SECURITY.md                  # Private vulnerability disclosure policy

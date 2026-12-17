@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `FEAT-15 completed (PR #35 open) — Next: FEAT-16` |
-| **Features Completed** | `15 / 17` (`88.2%`) — *`FEAT-01`..`FEAT-14` merged (`v0.2.0` + PR #34); `FEAT-15` completed (PR #35 open); `FEAT-16`..`FEAT-17` planned* |
+| **Current Phase** | `v0.2.1 Prepared — Wave 7 Security Hardening v2 (FEAT-14..15) merged to main; Next: FEAT-16` |
+| **Features Completed** | `15 / 17` (`88.2%`) — *`FEAT-01`..`FEAT-15` merged (`v0.2.0` + `v0.2.1`); `FEAT-16`..`FEAT-17` planned* |
 | **Tasks Completed** | `52 / 59` (`88.1%`) — *`TASK-01-01`..`TASK-15-04` completed; `TASK-16-01`..`TASK-17-04` planned* |
 | **Test Cases Passed** | `55 / 62` (`88.7%`) — `TC-01-01`..`TC-15-04` `PASSED`, `TC-16-01`..`TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) — OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification |
 | **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Current / Next Task to Resume** | [TASK-16-01](./tasks/TASK-16-01-sshsig-signing-verification-engine.md) (`NOT_STARTED`) |
-| **Required Feature Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` *(branch from `main` after `FEAT-15` PR merges)* |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`) and `v0.2.0` (`FEAT-10`..`13`) released on `main`; Wave 7 (`FEAT-14`..`15` -> `v0.2.1`) and Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
+| **Required Feature Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` *(branch from `main` after `v0.2.1` release)* |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), and `v0.2.1` (`FEAT-14`..`15`) on `main`; Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
 | **Last Updated** | `2026-12-17` |
 
 ---
