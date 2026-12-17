@@ -42,3 +42,21 @@ fn lock_without_config_exits_1() {
         .code(1)
         .stderr(predicate::str::contains("error:"));
 }
+
+/// `INV-SEC-08`: `ENVLOCK_IDENTITY` may hold an inline private key, so help
+/// output must name the variable without printing its value.
+#[test]
+fn unlock_help_never_prints_envlock_identity_value() {
+    for flag in ["--help", "-h"] {
+        Command::cargo_bin("envlock")
+            .expect("envlock binary built")
+            .args(["unlock", flag])
+            .env("ENVLOCK_IDENTITY", "AGE-SECRET-KEY-1CANARY")
+            .assert()
+            .success()
+            .stdout(
+                predicates::str::contains("ENVLOCK_IDENTITY")
+                    .and(predicates::str::contains("AGE-SECRET-KEY").not()),
+            );
+    }
+}

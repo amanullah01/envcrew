@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
+- `envlock unlock --help` no longer prints the value of `ENVLOCK_IDENTITY`, which can be an inline `AGE-SECRET-KEY-...` private key.
 
 ## [0.2.1] - 2026-12-17
 
