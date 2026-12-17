@@ -12,8 +12,18 @@ use owo_colors::OwoColorize;
 use zeroize::Zeroizing;
 
 use crate::config::EnvlockConfig;
+use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, trust};
+
+/// Detached `SSHSIG` signing options for `envlock lock` (`FEAT-16`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SigningOptions<'a> {
+    /// `--sign`; signing is also enabled by `sign = true` on the environment.
+    pub sign: bool,
+    /// `--identity`: explicit `ssh-ed25519` private signing key.
+    pub identity: Option<&'a Path>,
+}
 
 /// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
 pub fn run(env: &str, yes: bool) -> Result<()> {
@@ -33,18 +43,37 @@ pub fn run_with_trust_options(
     trust_fingerprints: &[String],
     keep_inline_comments: bool,
 ) -> Result<()> {
+    run_with_signing_options(
+        env,
+        yes,
+        trust_fingerprints,
+        keep_inline_comments,
+        SigningOptions::default(),
+    )
+}
+
+/// Execute `envlock lock` with all options, including `--sign` / `--identity`,
+/// in the current working directory.
+pub fn run_with_signing_options(
+    env: &str,
+    yes: bool,
+    trust_fingerprints: &[String],
+    keep_inline_comments: bool,
+    signing_options: SigningOptions<'_>,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    run_in_with_io_and_trust_options(
+    run_in_with_io_and_signing_options(
         &cwd,
         None,
         env,
         yes,
         trust_fingerprints,
         keep_inline_comments,
+        signing_options,
         &mut reader,
         &mut stdout,
         &mut stderr,
@@ -139,10 +168,46 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
+    run_in_with_io_and_signing_options(
+        repo_root,
+        config_dir,
+        env,
+        yes,
+        trust_fingerprints,
+        keep_inline_comments,
+        SigningOptions::default(),
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock lock` accepting every
+/// option, including detached `SSHSIG` signing (`FEAT-16`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    yes: bool,
+    trust_fingerprints: &[String],
+    keep_inline_comments: bool,
+    signing_options: SigningOptions<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
     let config = EnvlockConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
+    let signature_path = signing::signature_path(&paths.encrypted);
+    let should_sign = signing_options.sign || profile.sign;
+    if signing_options.identity.is_some() && !should_sign {
+        bail!(
+            "`--identity` selects the signing key; pass `--sign` (or set `sign = true` on `[env.{env}]`) to sign"
+        );
+    }
 
     let mut recipient_keys = Vec::with_capacity(recipient_pairs.len());
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
@@ -160,6 +225,7 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
     // Refuse symlinks and paths escaping the repository boundary.
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
     crypto::ensure_path_within_repo(repo_root, &paths.encrypted)?;
+    crypto::ensure_path_within_repo(repo_root, &signature_path)?;
     if let Some(ref example_path) = paths.example {
         crypto::ensure_path_within_repo(repo_root, example_path)?;
     }
@@ -402,6 +468,25 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    // Only a signed lock ever touches a private key. Load it after every trust
+    // gate and before any write, so failures leave the repository unchanged.
+    let signer = if should_sign {
+        let recipients: BTreeSet<String> = alias_fingerprints
+            .iter()
+            .map(|(_, fp)| fp.clone())
+            .collect();
+        let key_path = signing::resolve_signing_key_path(
+            signing_options.identity,
+            std::env::var_os(crypto::ENVLOCK_IDENTITY_VAR).as_deref(),
+            dirs::home_dir().as_deref(),
+        )?;
+        let signer = CiphertextSigner::load(&key_path, &recipients, crypto::prompt_passphrase_tty)
+            .with_context(|| format!("cannot sign `{env}` with key `{}`", key_path.display()))?;
+        Some(signer)
+    } else {
+        None
+    };
+
     let armored = crypto::encrypt_armored(&plaintext, &recipient_keys)
         .context("failed to encrypt environment secrets")?;
     drop(plaintext);
@@ -412,12 +497,35 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
         ));
     }
 
+    let signature = signer
+        .as_ref()
+        .map(|signer| signer.sign(env, armored.as_bytes()))
+        .transpose()?;
+
     write_lf_atomic(&paths.encrypted, armored.as_bytes()).with_context(|| {
         format!(
             "failed to write encrypted file `{}`",
             paths.encrypted.display()
         )
     })?;
+
+    if let Some(ref signature) = signature {
+        write_lf_atomic(&signature_path, signature.as_bytes()).with_context(|| {
+            format!(
+                "failed to write signature file `{}`",
+                signature_path.display()
+            )
+        })?;
+    } else {
+        remove_stale_signature(&signature_path, stderr)?;
+        if report.require_signature || !report.allowed_signers.is_empty() {
+            writeln!(
+                stderr,
+                "{} `{env}` was locked without a signature, but your local trust policy requires one; `envlock unlock` will refuse it (re-run with `--sign`)",
+                "warning:".yellow().bold()
+            )?;
+        }
+    }
 
     if let (Some(ref example_path), Some(ref example)) = (&paths.example, &example_text) {
         if example.as_bytes().contains(&b'\r') {
@@ -452,11 +560,55 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
         "Locked `{env}` -> `{}` ({recipient_count} {noun})",
         paths.encrypted.display()
     )?;
+    if let Some(ref signer) = signer {
+        let fingerprint = signer.fingerprint();
+        let alias = alias_fingerprints
+            .iter()
+            .find(|(_, fp)| fp == fingerprint)
+            .map_or("unknown", |(alias, _)| alias.as_str());
+        writeln!(
+            stdout,
+            "Signed `{env}` -> `{}` by {alias} ({fingerprint})",
+            signature_path.display()
+        )?;
+        let rel_signature = signing::signature_path(&profile.encrypted);
+        if git::root_gitignore_ignores(repo_root, &rel_signature)? {
+            writeln!(
+                stderr,
+                "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envlock init --env {env}`",
+                "warning:".yellow().bold(),
+                rel_signature.display()
+            )?;
+        }
+    }
     if let Some(ref example_path) = paths.example {
         writeln!(stdout, "Synced example -> `{}`", example_path.display())?;
     }
 
     Ok(())
+}
+
+/// Delete a `<encrypted>.sig` left by an earlier signed lock: it no longer
+/// matches the new ciphertext, so `unlock` would reject the pair.
+fn remove_stale_signature<E: Write>(signature_path: &Path, stderr: &mut E) -> Result<()> {
+    match fs::remove_file(signature_path) {
+        Ok(()) => {
+            writeln!(
+                stderr,
+                "{} removed outdated signature `{}` (this lock is unsigned; pass `--sign` to sign)",
+                "warning:".yellow().bold(),
+                signature_path.display()
+            )?;
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| {
+            format!(
+                "failed to remove outdated signature `{}`",
+                signature_path.display()
+            )
+        }),
+    }
 }
 
 /// Atomically write `contents` to `target` via a sibling `.tmp` file + `sync_all` + `rename`,

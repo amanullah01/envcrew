@@ -1,6 +1,8 @@
 //! `envlock unlock` — offline decryption via the 5-step private identity chain,
 //! overwrite guard, and restrictive `0o600` secret file output (`FEAT-07` / `TASK-07-02`).
 
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -9,19 +11,42 @@ use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
-use crate::{crypto, git, trust};
+use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
 
 /// Execute `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
 /// current working directory.
 pub fn run(env: &str, identity: Option<&Path>, force: bool) -> Result<()> {
+    run_with_signers(env, identity, force, &[])
+}
+
+/// Execute `envlock unlock` with repeatable `--verify-signer <SHA256:...>`
+/// fingerprints in the current working directory (`FEAT-16`).
+pub fn run_with_signers(
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    verify_signers: &[String],
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in(&cwd, env, identity, force)
+    run_in_with_signers(&cwd, env, identity, force, verify_signers)
 }
 
 /// Execute `envlock unlock` relative to `repo_root` using the OS home and config
 /// directories and `ENVLOCK_IDENTITY` for fallback identity discovery.
 pub fn run_in(repo_root: &Path, env: &str, identity: Option<&Path>, force: bool) -> Result<()> {
+    run_in_with_signers(repo_root, env, identity, force, &[])
+}
+
+/// Execute `envlock unlock` relative to `repo_root`, enforcing the signers from
+/// `verify_signers`, else `ENVLOCK_ALLOWED_SIGNERS`, else the local trust store.
+pub fn run_in_with_signers(
+    repo_root: &Path,
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    verify_signers: &[String],
+) -> Result<()> {
     let home_dir = dirs::home_dir();
     let config_dir = dirs::config_dir();
 
@@ -36,12 +61,16 @@ pub fn run_in(repo_root: &Path, env: &str, identity: Option<&Path>, force: bool)
         other => other,
     };
 
+    let env_signers = std::env::var_os(signing::ENVLOCK_ALLOWED_SIGNERS_VAR);
+
     let stdin = io::stdin();
     let stdout = io::stdout();
     let stderr = io::stderr();
     let mut stdin_lock = stdin.lock();
     let mut stdout_lock = stdout.lock();
     let mut stderr_lock = stderr.lock();
+    let explicit_signers =
+        parse_explicit_signers(verify_signers, env_signers.as_deref(), &mut stderr_lock)?;
     run_in_with_env(
         repo_root,
         home_dir.as_deref(),
@@ -51,6 +80,7 @@ pub fn run_in(repo_root: &Path, env: &str, identity: Option<&Path>, force: bool)
         env,
         cli_identity,
         force,
+        explicit_signers.as_ref(),
         &mut stdin_lock,
         &mut stdout_lock,
         &mut stderr_lock,
@@ -83,6 +113,7 @@ pub fn run_in_with_home(
         env,
         identity,
         force,
+        None,
         &mut stdin_lock,
         &mut stdout_lock,
         &mut stderr_lock,
@@ -105,8 +136,8 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     stderr: &mut E,
 ) -> Result<()> {
     run_in_with_env(
-        repo_root, home_dir, config_dir, config_dir, None, env, identity, force, reader, stdout,
-        stderr,
+        repo_root, home_dir, config_dir, config_dir, None, env, identity, force, None, reader,
+        stdout, stderr,
     )
 }
 
@@ -132,6 +163,7 @@ fn run_in_with_io(
         env,
         identity,
         force,
+        None,
         reader,
         writer,
         &mut stderr,
@@ -148,6 +180,7 @@ fn run_in_with_env(
     env: &str,
     cli_identity: Option<&Path>,
     force: bool,
+    explicit_signers: Option<&BTreeSet<String>>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -157,7 +190,9 @@ fn run_in_with_env(
     let paths = config.resolve_env_profile(repo_root, env)?;
 
     // Refuse symlinks and paths escaping the repository boundary.
+    let signature_path = signing::signature_path(&paths.encrypted);
     crypto::ensure_path_within_repo(repo_root, &paths.encrypted)?;
+    crypto::ensure_path_within_repo(repo_root, &signature_path)?;
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
     // Refuse writing decrypted plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
     git::verify_gitignore_protects_file(repo_root, &profile.file)?;
@@ -216,6 +251,43 @@ fn run_in_with_env(
                 )
             });
         }
+    };
+
+    // Authenticate the sender BEFORE loading a private key or decrypting (`FEAT-16` / `N2`).
+    let ciphertext = match effective_signers(
+        repo_root,
+        &config,
+        env,
+        &signature_path,
+        explicit_signers,
+        trust_config_dir,
+        stderr,
+    )? {
+        Some(allowed) => {
+            let signature = match fs::read(&signature_path) {
+                Ok(bytes) => bytes,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(
+                    "refusing to unlock `{env}`: a signature is required but `{}` is missing (ask an allowed signer to run `envlock lock --env {env} --sign`)",
+                    signature_path.display()
+                ),
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("failed to read signature `{}`", signature_path.display())
+                    });
+                }
+            };
+            let ciphertext = signing::canonical_ciphertext(&ciphertext);
+            let signer = signing::verify_detached(&signature, &ciphertext, env, &allowed)
+                .with_context(|| {
+                    format!(
+                        "refusing to unlock `{env}`: signature verification failed for `{}`",
+                        paths.encrypted.display()
+                    )
+                })?;
+            writeln!(writer, "Verified signature for `{env}` by {signer}")?;
+            ciphertext
+        }
+        None => ciphertext,
     };
 
     let source =
@@ -289,6 +361,104 @@ fn run_in_with_env(
 
     writeln!(writer, "Unlocked `{env}` -> `{}`", paths.file.display())?;
     Ok(())
+}
+
+/// Parse `--verify-signer` flags, else the comma-separated
+/// `ENVLOCK_ALLOWED_SIGNERS` value, into an explicit allowlist. Any malformed
+/// entry is an error so a typo can never weaken verification.
+fn parse_explicit_signers(
+    cli_signers: &[String],
+    env_signers: Option<&OsStr>,
+    stderr: &mut dyn Write,
+) -> Result<Option<BTreeSet<String>>> {
+    if !cli_signers.is_empty() {
+        return cli_signers
+            .iter()
+            .map(|raw| signing::parse_fingerprint(raw))
+            .collect::<Result<_, _>>()
+            .map(Some)
+            .context("invalid `--verify-signer` value");
+    }
+
+    let Some(raw) = env_signers else {
+        return Ok(None);
+    };
+    let var = signing::ENVLOCK_ALLOWED_SIGNERS_VAR;
+    let text = raw
+        .to_str()
+        .ok_or_else(|| anyhow!("`{var}` is not valid UTF-8"))?;
+    if text.trim().is_empty() {
+        writeln!(
+            stderr,
+            "{} `{var}` is set but empty, so it enforces no signer",
+            "warning:".yellow().bold()
+        )?;
+        return Ok(None);
+    }
+    let signers = text
+        .split(',')
+        .filter(|entry| !entry.trim().is_empty())
+        .map(signing::parse_fingerprint)
+        .collect::<Result<BTreeSet<_>, _>>()
+        .with_context(|| format!("invalid `{var}` value"))?;
+    if signers.is_empty() {
+        bail!("`{var}` contains no signer fingerprints");
+    }
+    Ok(Some(signers))
+}
+
+/// Decide whether a signature is required and by whom (`None` = not required).
+///
+/// Out-of-repo sources always win. Keys from `.envlock.toml` are consulted only
+/// when nothing outside the repository demands a signature, because an attacker
+/// with push access controls that file.
+fn effective_signers(
+    repo_root: &Path,
+    config: &EnvlockConfig,
+    env: &str,
+    signature_path: &Path,
+    explicit_signers: Option<&BTreeSet<String>>,
+    trust_config_dir: Option<&Path>,
+    stderr: &mut dyn Write,
+) -> Result<Option<BTreeSet<String>>> {
+    if let Some(signers) = explicit_signers {
+        return Ok(Some(signers.clone()));
+    }
+
+    let policy = trust::load_signer_policy(repo_root, env, trust_config_dir)
+        .context("failed to load signer policy from local trust store")?;
+    if !policy.allowed_signers.is_empty() {
+        return Ok(Some(policy.allowed_signers));
+    }
+    if policy.require_signature {
+        if policy.trusted_recipients.is_empty() {
+            bail!(
+                "refusing to unlock `{env}`: a signature is required but no signer is trusted locally (run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`)"
+            );
+        }
+        return Ok(Some(policy.trusted_recipients));
+    }
+
+    let signature_present = fs::symlink_metadata(signature_path).is_ok();
+    if !config.profile(env)?.sign && !signature_present {
+        return Ok(None);
+    }
+    if !policy.trusted_recipients.is_empty() {
+        return Ok(Some(policy.trusted_recipients));
+    }
+
+    writeln!(
+        stderr,
+        "{} no local signer policy for `{env}`; checking the signature against recipients in `.envlock.toml` only (pass `--verify-signer` or run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
+        "warning:".yellow().bold()
+    )?;
+    let signers = config
+        .resolve_env_recipient_keys(env)?
+        .iter()
+        .map(|(_, key)| crypto::compute_fingerprint(key))
+        .collect::<Result<_, _>>()
+        .context("invalid recipient key in `.envlock.toml`")?;
+    Ok(Some(signers))
 }
 
 #[cfg(test)]

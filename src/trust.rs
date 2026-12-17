@@ -581,6 +581,107 @@ pub fn check_pinned_paths(
     Ok(diff_pinned_paths(record, current_paths))
 }
 
+/// Out-of-repo signature policy for one `(repo, env)` (`FEAT-16` / `N2`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SignerPolicy {
+    pub allowed_signers: BTreeSet<String>,
+    pub require_signature: bool,
+    /// Every locally trusted recipient fingerprint (alias-bound and legacy).
+    pub trusted_recipients: BTreeSet<String>,
+}
+
+/// Load the locally pinned signature policy for `(repo_root, env)`, or an
+/// empty policy when there is no trust record.
+pub fn load_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<SignerPolicy, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .get(&repo_key)
+        .and_then(|envs| envs.get(env))
+        .map(|record| SignerPolicy {
+            allowed_signers: record.allowed_signers.clone(),
+            require_signature: record.require_signature,
+            trusted_recipients: record
+                .recipients
+                .values()
+                .chain(&record.legacy_fingerprints)
+                .cloned()
+                .collect(),
+        })
+        .unwrap_or_default())
+}
+
+/// Tighten the signature policy for `(repo_root, env)`: add `allow_signers` and
+/// optionally set `require_signature`. Never removes or relaxes anything.
+pub fn tighten_signer_policy(
+    repo_root: &Path,
+    env: &str,
+    require_signature: bool,
+    allow_signers: &BTreeSet<String>,
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let record = store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default();
+    record.require_signature |= require_signature;
+    record.allowed_signers.extend(allow_signers.iter().cloned());
+    save_trust_store(&store, config_dir)
+}
+
+/// Remove `fingerprint` from `allowed_signers`. Emptying the list turns on
+/// `require_signature`, so revoking the last signer can never silently disable
+/// verification.
+fn remove_allowed_signer(record: &mut EnvTrustRecord, fingerprint: &str) -> bool {
+    let removed = record.allowed_signers.remove(fingerprint);
+    if removed && record.allowed_signers.is_empty() {
+        record.require_signature = true;
+    }
+    removed
+}
+
+/// Revoke a `SHA256:...` fingerprint for `(repo_root, env)` everywhere it is
+/// trusted: as an allowed signer and as a recipient. Returns whether anything
+/// was removed.
+pub fn revoke_fingerprint(
+    repo_root: &Path,
+    env: &str,
+    fingerprint: &str,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let Some(mut store) = load_existing_trust_store(config_dir)? else {
+        return Ok(false);
+    };
+    let Some(record) = store
+        .repos
+        .get_mut(&repo_key)
+        .and_then(|envs| envs.get_mut(env))
+    else {
+        return Ok(false);
+    };
+
+    let recipients_before = record.recipients.len();
+    record.recipients.retain(|_, fp| fp != fingerprint);
+    let mut changed = record.recipients.len() != recipients_before;
+    changed |= record.legacy_fingerprints.remove(fingerprint);
+    changed |= remove_allowed_signer(record, fingerprint);
+
+    if changed {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(changed)
+}
+
 /// Record the full approved `(alias, fingerprint)` snapshot and normalized
 /// `(file, encrypted)` paths for `(canonical_repo_key(repo_root), env)`.
 ///
@@ -704,11 +805,11 @@ pub fn revoke_trusted_recipient_with_fingerprint(
         if let Some(removed_fp) = record.recipients.remove(alias) {
             changed = true;
             record.legacy_fingerprints.remove(&removed_fp);
+            remove_allowed_signer(record, &removed_fp);
         }
         if let Some(fp) = fp_clean {
-            if record.legacy_fingerprints.remove(fp) {
-                changed = true;
-            }
+            changed |= record.legacy_fingerprints.remove(fp);
+            changed |= remove_allowed_signer(record, fp);
         }
     };
 

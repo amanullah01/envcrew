@@ -9,6 +9,7 @@ pub mod diff;
 pub mod env_parser;
 pub mod git;
 pub mod github;
+pub mod signing;
 pub mod trust;
 
 use anyhow::Result;
@@ -38,23 +39,41 @@ pub fn run(cli: Cli) -> Result<()> {
             yes,
             trust_fingerprints,
             keep_inline_comments,
-        } => commands::lock::run_with_trust_options(
+            sign,
+            identity,
+        } => commands::lock::run_with_signing_options(
             &env,
             yes,
             &trust_fingerprints,
             keep_inline_comments,
+            commands::lock::SigningOptions {
+                sign,
+                identity: identity.as_deref(),
+            },
         ),
         Commands::Trust {
             env,
             status,
             revoke,
+            require_signature,
+            allow_signers,
             yes,
-        } => commands::trust::run(&env, status, revoke.as_deref(), yes),
+        } => commands::trust::run_with_signer_policy(
+            &env,
+            status,
+            revoke.as_deref(),
+            yes,
+            commands::trust::SignerPolicyUpdate {
+                require_signature,
+                allow_signers: &allow_signers,
+            },
+        ),
         Commands::Unlock {
             env,
             identity,
             force,
-        } => commands::unlock::run(&env, identity.as_deref(), force),
+            verify_signers,
+        } => commands::unlock::run_with_signers(&env, identity.as_deref(), force, &verify_signers),
         Commands::Check { env, ci } => commands::check::run(env, ci),
     }
 }

@@ -611,7 +611,7 @@ fn challenger_gitignore_crlf_complete_and_partial_idempotency() {
     // Complete CRLF .gitignore must remain untouched byte-for-byte.
     let complete_repo = init_temp_git_repo();
     let complete_crlf =
-        "dist/\r\n.env\r\n.env.*\r\n!.env.example\r\n!.env.*.example\r\n!.env.enc\r\n!.env.*.enc\r\n";
+        "dist/\r\n.env\r\n.env.*\r\n!.env.example\r\n!.env.*.example\r\n!.env.enc\r\n!.env.*.enc\r\n!.env.enc.sig\r\n!.env.*.enc.sig\r\n";
     fs::write(complete_repo.path().join(".gitignore"), complete_crlf).expect("write crlf");
 
     let age_pub = generate_ephemeral_age_pubkey();

@@ -21,13 +21,15 @@ use crate::crypto::{self, CryptoError};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
 /// while keeping encrypted envelopes and example templates tracked.
-pub const REQUIRED_GITIGNORE_PATTERNS: [&str; 6] = [
+pub const REQUIRED_GITIGNORE_PATTERNS: [&str; 8] = [
     ".env",
     ".env.*",
     "!.env.example",
     "!.env.*.example",
     "!.env.enc",
     "!.env.*.enc",
+    "!.env.enc.sig",
+    "!.env.*.enc.sig",
 ];
 
 const GITIGNORE_HEADER: &str = "# envlock — protect plaintext secrets";
@@ -51,6 +53,20 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "                        first_line=$(git show \":$file\" 2>/dev/null | head -c 64 | LC_ALL=C tr '\\000' '?' | LC_ALL=C tr -d '\\r' | head -n 1)\n",
     "                        if [ \"$first_line\" != \"-----BEGIN AGE ENCRYPTED FILE-----\" ]; then\n",
     "                            printf 'error: refusing to commit unencrypted .enc file (missing age armor header): %s\\n' \"$file\" >&2\n",
+    "                            blocked=1\n",
+    "                        fi\n",
+    "                        ;;\n",
+    "                    *.enc.sig)\n",
+    "                        if ! git show \":$file\" 2>/dev/null | LC_ALL=C tr '\\000' '?' | LC_ALL=C tr -d '\\r' | LC_ALL=C awk '\n",
+    "                            NR == 1 { if ($0 != \"-----BEGIN SSH SIGNATURE-----\") bad = 1; next }\n",
+    "                            ended { bad = 1; next }\n",
+    "                            $0 == \"-----END SSH SIGNATURE-----\" { ended = 1; next }\n",
+    "                            NR == 2 && !/^U1NIU0lH/ { bad = 1 }\n",
+    "                            !/^[A-Za-z0-9+\\/]+=*$/ { bad = 1 }\n",
+    "                            { body++ }\n",
+    "                            END { if (bad || !ended || !body) exit 1 }\n",
+    "                        '; then\n",
+    "                            printf 'error: refusing to commit invalid signature file (expected SSH SIGNATURE armor): %s\\n' \"$file\" >&2\n",
     "                            blocked=1\n",
     "                        fi\n",
     "                        ;;\n",
@@ -295,6 +311,19 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
     }
 
     Ok(())
+}
+
+/// Whether the root `.gitignore` of a Git repository ignores `rel_path`, e.g. a
+/// `.enc.sig` sidecar in a repository initialized before `FEAT-16`. Advisory
+/// only: returns `false` outside Git or without a `.gitignore`.
+pub fn root_gitignore_ignores(repo_root: &Path, rel_path: &Path) -> Result<bool, GitError> {
+    let gitignore = repo_root.join(".gitignore");
+    if !repo_root.join(".git").exists() || !gitignore.is_file() {
+        return Ok(false);
+    }
+    reject_symlink(&gitignore)?;
+    let matcher = build_gitignore_from_file(repo_root, repo_root, &gitignore)?;
+    Ok(eval_match(&[&matcher], &repo_root.join(rel_path)))
 }
 
 fn load_git_info_exclude(repo_root: &Path, git_dir: &Path) -> Result<Option<Gitignore>, GitError> {
@@ -726,7 +755,14 @@ mod tests {
         assert!(partial_update.changed);
         assert_eq!(
             partial_update.added_patterns,
-            vec![".env.*", "!.env.*.example", "!.env.enc", "!.env.*.enc"]
+            vec![
+                ".env.*",
+                "!.env.*.example",
+                "!.env.enc",
+                "!.env.*.enc",
+                "!.env.enc.sig",
+                "!.env.*.enc.sig"
+            ]
         );
 
         let updated = fs::read_to_string(partial_dir.path().join(".gitignore")).expect("read");
@@ -746,7 +782,7 @@ mod tests {
 
         // Complete CRLF .gitignore is untouched (zero diff)
         let complete_dir = TempDir::new().expect("tempdir");
-        let complete_crlf = "node_modules/\r\n.env\r\n.env.*\r\n!.env.example\r\n!.env.*.example\r\n!.env.enc\r\n!.env.*.enc\r\n";
+        let complete_crlf = "node_modules/\r\n.env\r\n.env.*\r\n!.env.example\r\n!.env.*.example\r\n!.env.enc\r\n!.env.*.enc\r\n!.env.enc.sig\r\n!.env.*.enc.sig\r\n";
         fs::write(complete_dir.path().join(".gitignore"), complete_crlf).expect("write");
         let noop = ensure_gitignore_patterns(complete_dir.path()).expect("noop");
         assert!(!noop.changed);

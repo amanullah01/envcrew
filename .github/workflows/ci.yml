@@ -26,7 +26,7 @@ jobs:
 
       - name: Check for tracked plaintext .env files (INV-SEC-06)
         run: |
-          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|example)$' || true)
+          leaked=$(git ls-files | grep -iE '(^|/)\.env(\..+)?$' | grep -ivE '\.(enc|enc\.sig|example)$' || true)
           if [ -n "$leaked" ]; then
             echo "::error::Plaintext .env file(s) tracked in Git:"
             echo "$leaked"
