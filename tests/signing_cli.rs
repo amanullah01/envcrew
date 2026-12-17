@@ -1119,3 +1119,50 @@ fn tc_16_02_git_index_formats_are_understood() {
     assert!(linked.join(".git").is_file());
     check(&linked, "worktree");
 }
+
+/// A pusher who cannot sign adds a shared key to `local_keys`, so a signed
+/// rotation would be ignored while `unlock` reports success.
+#[test]
+fn tc_17_01_pushed_local_keys_cannot_hide_signed_values() {
+    let f = Fixture::new();
+    edit_config(&f, |cfg| {
+        let mut profile = cfg.env.remove("prod").expect("prod");
+        profile.file = ".env.staging".into();
+        profile.encrypted = ".env.staging.enc".into();
+        cfg.env.insert("staging".into(), profile);
+    });
+    fs::write(f.file(".env.staging"), "TOKEN=rotated\n").expect("write env");
+    f.cmd(&["trust", "-e", "staging", "-y"]).assert().success();
+    f.cmd(&["lock", "-e", "staging", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success();
+
+    edit_config(&f, |cfg| {
+        let profile = cfg.env.get_mut("staging").expect("staging");
+        profile.local_keys = vec!["TOKEN".into()];
+    });
+    fs::write(f.file(".env.staging"), "TOKEN=old\n").expect("write env");
+    f.cmd(&["unlock", "-e", "staging", "--force", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("shared values for TOKEN")
+                .and(predicate::str::contains("rotated").not()),
+        );
+    assert_eq!(
+        fs::read_to_string(f.file(".env.staging")).expect("read"),
+        "TOKEN=old\n"
+    );
+
+    // After an allowed signer locks again, the setting is accepted.
+    f.cmd(&["lock", "-e", "staging", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success();
+    f.cmd(&["unlock", "-e", "staging", "--force", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success();
+}
