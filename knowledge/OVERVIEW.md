@@ -10,13 +10,13 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 8 (v0.3.0) — FEAT-16 merged (PR #37); Next: FEAT-17` |
-| **Features Completed** | `16 / 17` (`94.1%`) — *`FEAT-01`..`FEAT-16` merged; `FEAT-17` planned* |
-| **Tasks Completed** | `55 / 59` (`93.2%`) — *`TASK-01-01`..`TASK-16-03` completed; `TASK-17-01`..`TASK-17-04` planned* |
-| **Test Cases Passed** | `58 / 62` (`93.5%`) — `TC-01-01`..`TC-16-03` `PASSED`, `TC-17-01`..`TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current Phase** | `Wave 8 (v0.3.0) — FEAT-17 implemented; multi-OS CI pending` |
+| **Features Completed** | `16 / 17` (`94.1%`) — *`FEAT-01`..`FEAT-16` merged; `FEAT-17` in testing* |
+| **Tasks Completed** | `58 / 59` (`98.3%`) — *`TASK-01-01`..`TASK-17-03` completed; `TASK-17-04` in testing* |
+| **Test Cases Passed** | `61 / 62` (`98.4%`) — `TC-01-01`..`TC-17-03` `PASSED`, `TC-17-04` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) — `.env` `local_keys` Exclusion, Deep Hook & Comment Modes |
 | **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
-| **Current / Next Task to Resume** | [TASK-17-01](./tasks/TASK-17-01-local-keys-strict-example-parser.md) (`NOT_STARTED`) |
+| **Current / Next Task to Resume** | [TASK-17-04](./tasks/TASK-17-04-test-docsync-pr.md) (`TESTING`) |
 | **Required Feature Branch** | `feat/FEAT-17-local-keys-hook-comment-hardening` *(branch from `main`)* |
 | **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), and `v0.2.1` (`FEAT-14`..`15`) on `main`; Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
 | **Last Updated** | `2026-12-17` |
@@ -70,7 +70,7 @@
 | **7** | [FEAT-14](./features/FEAT-14-strict-path-roles-gitignore-engine.md) | Strict Web-Root/Suffix Path Validation & `.gitignore` Engine | `Balanced Coding` | `feat/FEAT-14-strict-path-roles-gitignore-engine` | `FEAT-13` | `FEAT-15..17` | 3 | `TC-14-01..03` (3) | `COMPLETED` | [#34](https://github.com/amanullah01/envlock/pull/34) |
 | **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `COMPLETED` | [#35](https://github.com/amanullah01/envlock/pull/35) |
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `COMPLETED` | [#37](https://github.com/amanullah01/envlock/pull/37) |
-| **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `NOT_STARTED` | `Pending` |
+| **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `TESTING` | `Pending` |
 
 ---
 
@@ -135,10 +135,10 @@
 | [TASK-16-01](./tasks/TASK-16-01-sshsig-signing-verification-engine.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Implement pure-Rust `SSHSIG` (`envlock-v1:<env>`) detached signing & verification (`signing.rs`) | `TASK-15-04` | `TASK-16-02`, `TASK-16-03` | `COMPLETED` | Implemented on `feat/FEAT-16-sshsig-ciphertext-signing` (`TC-16-01`) |
 | [TASK-16-02](./tasks/TASK-16-02-wire-signed-lock-unlock-guardrails.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Wire opt-in signing in `config`/`lock`/`git`/`ci.yml` & sender verification in `unlock`/`trust` | `TASK-16-01` | `TASK-16-03` | `COMPLETED` | Implemented on `feat/FEAT-16-sshsig-ciphertext-signing` (`TC-16-02`) |
 | [TASK-16-03](./tasks/TASK-16-03-test-docsync-pr.md) | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | Forged-ciphertext & cross-env replay tests (`TC-16-01..03`), doc sync & PR (`FEAT-16`) | `TASK-16-01`, `TASK-16-02` | `FEAT-17` | `COMPLETED` | Implemented on `feat/FEAT-16-sshsig-ciphertext-signing` (`TC-16-03`) |
-| [TASK-17-01](./tasks/TASK-17-01-local-keys-strict-example-parser.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Add `local_keys` & `strict_example` config validation and `Zeroizing` parser split/merge | `TASK-16-03` | `TASK-17-02`, `TASK-17-04` | `NOT_STARTED` | Planned (`F1`, `N8`) |
-| [TASK-17-02](./tasks/TASK-17-02-wire-local-keys-lock-unlock.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Wire `local_keys` & `--strip-comments` into `lock` and `unlock` | `TASK-17-01` | `TASK-17-04` | `NOT_STARTED` | Planned (`F1`, `N8`) |
-| [TASK-17-03](./tasks/TASK-17-03-hook-full-armor-example-value-guard.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` for full `age` armor & value-free `.env*.example` | `TASK-16-03` | `TASK-17-04` | `NOT_STARTED` | Planned (`N7`) |
-| [TASK-17-04](./tasks/TASK-17-04-test-docsync-pr.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `NOT_STARTED` | Planned (`v0.3.0` milestone) |
+| [TASK-17-01](./tasks/TASK-17-01-local-keys-strict-example-parser.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Add `local_keys` & `strict_example` config validation and `Zeroizing` parser split/merge | `TASK-16-03` | `TASK-17-02`, `TASK-17-04` | `COMPLETED` | Implemented on `feat/FEAT-17-local-keys-hook-comment-hardening` (`F1`, `N8`) |
+| [TASK-17-02](./tasks/TASK-17-02-wire-local-keys-lock-unlock.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Wire `local_keys` & `--strip-comments` into `lock` and `unlock` | `TASK-17-01` | `TASK-17-04` | `COMPLETED` | Implemented on `feat/FEAT-17-local-keys-hook-comment-hardening` (`F1`, `N8`) |
+| [TASK-17-03](./tasks/TASK-17-03-hook-full-armor-example-value-guard.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Harden `PRE_COMMIT_HOOK_BLOCK` for full `age` armor & value-free `.env*.example` | `TASK-16-03` | `TASK-17-04` | `COMPLETED` | Implemented on `feat/FEAT-17-local-keys-hook-comment-hardening` (`N7`) |
+| [TASK-17-04](./tasks/TASK-17-04-test-docsync-pr.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `TESTING` | In review (`v0.3.0` milestone) |
 
 ---
 
