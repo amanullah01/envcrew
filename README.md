@@ -467,7 +467,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **7** | `FEAT-14` | Strict single-token `.env.<suffix>` & web-root path validation + hierarchical `ignore` `.gitignore` engine | `COMPLETED` | [#34](https://github.com/amanullah01/envlock/pull/34) |
 | **7** | `FEAT-15` | Alias-bound `trusted.toml` v2, `envlock trust` CLI, `--trust-fingerprint` & key-swap/lockout guards | `COMPLETED` | [#35](https://github.com/amanullah01/envlock/pull/35) |
 | **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envlock-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `COMPLETED` | [#37](https://github.com/amanullah01/envlock/pull/37) |
-| **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `TESTING` | `Pending` |
+| **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `COMPLETED` | [#41](https://github.com/amanullah01/envlock/pull/41) |
 
 Before opening any Pull Request, ensure all checks pass cleanly:
 
