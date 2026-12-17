@@ -43,6 +43,7 @@
 envlock/
 ├── .github/
 │   ├── dependabot.yml           # Weekly github-actions & cargo dependency update PRs (FEAT-13)
+│   ├── ISSUE_TEMPLATE/          # Bug report & feature request forms; security reports routed to private disclosure
 │   ├── pull_request_template.md
 │   └── workflows/
 │       ├── ci.yml               # Multi-OS fmt, clippy, test, cargo audit & case-insensitive .env gate (SHA-pinned)
@@ -56,6 +57,7 @@ envlock/
 ├── CHANGELOG.md                 # Keep a Changelog release history
 ├── SECURITY.md                  # Private vulnerability disclosure policy
 ├── CONTRIBUTING.md              # Local dev setup & PR checklist
+├── CODE_OF_CONDUCT.md           # Contributor Covenant 2.0 & enforcement contact
 ├── LICENSE-MIT                  # MIT license text
 ├── LICENSE-APACHE               # Apache-2.0 license text
 ├── .gitignore
