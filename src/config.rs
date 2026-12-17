@@ -15,6 +15,8 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::env_parser::is_valid_key;
+
 /// Name of the config file at the repository root.
 pub const CONFIG_FILE_NAME: &str = ".envlock.toml";
 /// The only schema version this build understands.
@@ -24,6 +26,9 @@ pub const DEFAULT_ENV_NAME: &str = "dev";
 
 /// Maximum character length allowed for an environment name or `.env.<suffix>` token (`FEAT-14`).
 pub const MAX_ENV_SUFFIX_LEN: usize = 32;
+
+/// Maximum number of `local_keys` entries per environment (`FEAT-17`).
+pub const MAX_LOCAL_KEYS: usize = 200;
 
 /// Executable, script, web, config, or internal-artifact suffixes disallowed in
 /// environment names and `.env.<suffix>` role filenames (`FEAT-14`, `N1`).
@@ -127,6 +132,9 @@ pub enum ConfigError {
     InvalidAlias(String),
     #[error("environment {env:?} uses an unsafe, duplicate, or non-.env path {path:?} (must be a unique relative path inside the repo using `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` filenames)")]
     InvalidPath { env: String, path: PathBuf },
+    /// `reason` never quotes an invalid entry, which could be a pasted `KEY=secret`.
+    #[error("invalid `local_keys` for environment {env:?}: {reason}")]
+    InvalidLocalKey { env: String, reason: String },
     /// Location only — never the offending source line or value (serde
     /// messages quote values), which could be a secret if the file is not
     /// really a config.
@@ -160,9 +168,16 @@ pub struct EnvProfile {
     /// Aliases into the top-level `[recipients]` table.
     #[serde(default)]
     pub recipients: Vec<String>,
+    /// Per-developer variables that `lock` never encrypts and `unlock` keeps from
+    /// the existing plaintext file (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_keys: Vec<String>,
     /// Policy making `envlock lock` always emit `<encrypted>.sig` (`FEAT-16`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub sign: bool,
+    /// Policy dropping prose comments from the generated example file (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strict_example: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -187,7 +202,9 @@ impl EnvProfile {
                 encrypted: PathBuf::from(".env.enc"),
                 example: Some(PathBuf::from(".env.example")),
                 recipients: Vec::new(),
+                local_keys: Vec::new(),
                 sign: false,
+                strict_example: false,
             }
         } else {
             Self {
@@ -195,7 +212,9 @@ impl EnvProfile {
                 encrypted: PathBuf::from(format!(".env.{env_name}.enc")),
                 example: None,
                 recipients: Vec::new(),
+                local_keys: Vec::new(),
                 sign: false,
+                strict_example: false,
             }
         }
     }
@@ -308,6 +327,7 @@ impl EnvlockConfig {
         for (name, profile) in &self.env {
             validate_env_name(name)?;
             validate_profile_roles(name, profile)?;
+            validate_local_keys(name, &profile.local_keys)?;
             let paths = [
                 Some(&profile.file),
                 Some(&profile.encrypted),
@@ -563,6 +583,48 @@ fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), Co
         }
     }
 
+    Ok(())
+}
+
+/// Whether an environment name denotes production: `prod`, `production`, or a
+/// `prod-` / `prod_` / `-prod` / `_prod` segment at either end (any case).
+/// Names such as `product-demo` are not production.
+fn is_production_env(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let is_prod = |segment: Option<&str>| matches!(segment, Some("prod" | "production"));
+    is_prod(lower.split(['-', '_']).next()) || is_prod(lower.rsplit(['-', '_']).next())
+}
+
+/// Validate `local_keys` names, and refuse them on production environments,
+/// where every machine needs the same values (`FEAT-17`).
+fn validate_local_keys(env_name: &str, local_keys: &[String]) -> Result<(), ConfigError> {
+    let invalid = |reason: String| {
+        Err(ConfigError::InvalidLocalKey {
+            env: env_name.to_string(),
+            reason,
+        })
+    };
+    if local_keys.is_empty() {
+        return Ok(());
+    }
+    if is_production_env(env_name) {
+        return invalid("not allowed on production environments".to_string());
+    }
+    if local_keys.len() > MAX_LOCAL_KEYS {
+        return invalid(format!("more than {MAX_LOCAL_KEYS} entries"));
+    }
+    let mut seen = BTreeSet::new();
+    for (idx, key) in local_keys.iter().enumerate() {
+        if !is_valid_key(key) {
+            return invalid(format!(
+                "entry {} is not a variable name matching [A-Za-z_][A-Za-z0-9_]*",
+                idx + 1
+            ));
+        }
+        if !seen.insert(key) {
+            return invalid(format!("`{key}` is listed more than once"));
+        }
+    }
     Ok(())
 }
 
@@ -1210,5 +1272,76 @@ recipients = []
             EnvlockConfig::from_toml_str(&valid_toml).is_ok(),
             "valid profiles and monorepo folders must pass"
         );
+    }
+
+    fn config_with_local_keys(env: &str, local_keys: &str) -> Result<EnvlockConfig, ConfigError> {
+        EnvlockConfig::from_toml_str(&format!(
+            "version = 1\n\n[env.{env}]\nfile = \".env.x\"\nencrypted = \".env.x.enc\"\nlocal_keys = {local_keys}\n"
+        ))
+    }
+
+    // TC-17-01: `local_keys` is refused on production names, not on lookalikes.
+    #[test]
+    fn tc_17_01_local_keys_refused_on_production_envs_only() {
+        for env in [
+            "prod",
+            "PROD",
+            "production",
+            "prod-eu",
+            "prod_eu",
+            "eu-prod",
+            "eu_prod",
+            "Production-eu",
+        ] {
+            let err = config_with_local_keys(env, "[\"DB_PASSWORD\"]").expect_err(env);
+            assert!(
+                matches!(err, ConfigError::InvalidLocalKey { .. }),
+                "{env}: {err}"
+            );
+            config_with_local_keys(env, "[]").expect("empty list is fine on production");
+        }
+        for env in ["dev", "product", "product-demo", "my-products", "reprod"] {
+            config_with_local_keys(env, "[\"DB_PASSWORD\"]").expect(env);
+        }
+    }
+
+    // TC-17-01: names are validated without echoing a pasted secret (`INV-SEC-08`).
+    #[test]
+    fn tc_17_01_local_keys_names_duplicates_and_limit() {
+        for bad in [
+            "DB_PASSWORD=hunter2",
+            "1hunter2",
+            "",
+            "hunter2-x",
+            " hunter2",
+        ] {
+            let err = config_with_local_keys("dev", &format!("[\"OK\", \"{bad}\"]"))
+                .expect_err("invalid name");
+            assert!(err.to_string().contains("entry 2"), "{err}");
+            assert!(!format!("{err} {err:?}").contains("hunter2"));
+        }
+        let err = config_with_local_keys("dev", "[\"A\", \"A\"]").expect_err("duplicate");
+        assert!(err.to_string().contains("more than once"), "{err}");
+
+        let list = |count: usize| {
+            let keys: Vec<String> = (0..count).map(|n| format!("\"K{n}\"")).collect();
+            format!("[{}]", keys.join(", "))
+        };
+        config_with_local_keys("dev", &list(MAX_LOCAL_KEYS)).expect("limit is allowed");
+        config_with_local_keys("dev", &list(MAX_LOCAL_KEYS + 1)).expect_err("over the limit");
+    }
+
+    #[test]
+    fn tc_17_01_local_keys_and_strict_example_round_trip_and_stay_optional() {
+        let mut config = EnvlockConfig::default();
+        config.env.insert("dev".into(), EnvProfile::for_env("dev"));
+        let text = config.to_toml_string().expect("serialize defaults");
+        assert!(!text.contains("local_keys") && !text.contains("strict_example"));
+
+        let profile = config.env.get_mut("dev").expect("dev");
+        profile.local_keys = vec!["DB_HOST".into(), "DB_PASSWORD".into()];
+        profile.strict_example = true;
+        let text = config.to_toml_string().expect("serialize");
+        assert_eq!(EnvlockConfig::from_toml_str(&text).expect("parse"), config);
     }
 }

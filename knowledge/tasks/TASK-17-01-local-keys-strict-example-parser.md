@@ -5,7 +5,7 @@
 | **Task ID** | `TASK-17-01` |
 | **Parent Feature ID** | [FEAT-17](../features/FEAT-17-local-keys-hook-comment-hardening.md) |
 | **Git Branch** | `feat/FEAT-17-local-keys-hook-comment-hardening` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `IN_PROGRESS` |
 | **Depends On (Features)** | [FEAT-16](../features/FEAT-16-sshsig-ciphertext-signing.md) |
 | **Depends On (Tasks)** | [TASK-16-03](./TASK-16-03-test-docsync-pr.md) |
 | **Blocks** | [TASK-17-02](./TASK-17-02-wire-local-keys-lock-unlock.md), [TASK-17-04](./TASK-17-04-test-docsync-pr.md) |
@@ -31,7 +31,7 @@ Implement `local_keys` and `strict_example` schema validation in `src/config.rs`
 
 ## 4. Saved Progress & Session Handoff Log
 
-* **Status:** `NOT_STARTED`
+* **Status:** `IN_PROGRESS`
 * **Completed Items:** None yet.
 * **Next Exact Resume Step:** After `FEAT-16` merges to `main`, checkout `feat/FEAT-17-local-keys-hook-comment-hardening` and update `src/config.rs` + `src/env_parser.rs`.
 * **Last Updated:** `2026-12-15`

@@ -5,8 +5,12 @@
 //! (`\n`) and Windows CRLF (`\r\n`) inputs while never retaining plaintext
 //! secret values in the AST or in error messages (`INV-SEC-08`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
+
+use similar::{capture_diff_slices, Algorithm, DiffOp};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 /// Errors returned when parsing a `.env` or `.env.example` document.
 ///
@@ -65,7 +69,15 @@ pub enum EnvItem {
 pub struct ParsedEnv {
     items: Vec<EnvItem>,
     trailing_newline: bool,
-    suspicious_comment_lines: Vec<usize>,
+    suspicious_comments: Vec<SuspiciousComment>,
+}
+
+/// Location of a kept full-line comment that looks like it holds a credential.
+/// Never stores the comment text (`INV-SEC-08`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SuspiciousComment {
+    line: usize,
+    is_section_header: bool,
 }
 
 impl ParsedEnv {
@@ -100,7 +112,21 @@ impl ParsedEnv {
     /// that match high-confidence credential/secret patterns.
     #[must_use]
     pub fn scan_suspicious_comment_lines(&self) -> Vec<usize> {
-        self.suspicious_comment_lines.clone()
+        self.scan_suspicious_comment_lines_with_mode(false)
+    }
+
+    /// Like [`Self::scan_suspicious_comment_lines`], limited to the comments that
+    /// [`Self::to_example_string_with_mode`] keeps for `strip_prose_comments`.
+    #[must_use]
+    pub fn scan_suspicious_comment_lines_with_mode(
+        &self,
+        strip_prose_comments: bool,
+    ) -> Vec<usize> {
+        self.suspicious_comments
+            .iter()
+            .filter(|comment| comment.is_section_header || !strip_prose_comments)
+            .map(|comment| comment.line)
+            .collect()
     }
 
     /// Renders a value-stripped, LF-normalized (`.env.example`) string with
@@ -120,11 +146,29 @@ impl ParsedEnv {
     /// assignments when `keep_inline_comments` is `true`.
     #[must_use]
     pub fn to_example_string_with_options(&self, keep_inline_comments: bool) -> String {
+        self.to_example_string_with_mode(keep_inline_comments, false)
+    }
+
+    /// Renders `.env.example` like [`Self::to_example_string_with_options`]. When
+    /// `strip_prose_comments` is `true`, full-line comments are dropped unless
+    /// they are section headers starting with `# ---` or `## ` (`FEAT-17`).
+    #[must_use]
+    pub fn to_example_string_with_mode(
+        &self,
+        keep_inline_comments: bool,
+        strip_prose_comments: bool,
+    ) -> String {
         let mut out = String::new();
-        for (idx, item) in self.items.iter().enumerate() {
-            if idx > 0 {
+        let kept = self.items.iter().filter(|item| match item {
+            EnvItem::Comment(text) => !strip_prose_comments || is_section_header(text),
+            _ => true,
+        });
+        let mut is_empty = true;
+        for item in kept {
+            if !is_empty {
                 out.push('\n');
             }
+            is_empty = false;
             match item {
                 EnvItem::BlankLine => {}
                 EnvItem::Comment(text) => out.push_str(text),
@@ -148,7 +192,7 @@ impl ParsedEnv {
                 }
             }
         }
-        if self.trailing_newline && !self.items.is_empty() {
+        if self.trailing_newline && !is_empty {
             out.push('\n');
         }
         out
@@ -157,13 +201,42 @@ impl ParsedEnv {
 
 /// Parses a `.env` or `.env.example` document losslessly, accepting LF and CRLF.
 pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
+    let normalized = normalize_input(input);
+    let lexed = lex(&normalized)?;
+    Ok(ParsedEnv {
+        items: lexed.items.into_iter().map(|(item, _)| item).collect(),
+        trailing_newline: normalized.ends_with('\n'),
+        suspicious_comments: lexed.suspicious_comments,
+    })
+}
+
+/// Strips an optional UTF-8 BOM and converts CRLF to LF. The output is allocated
+/// once up front so no partial copy of the secrets escapes zeroization.
+fn normalize_input(input: &str) -> Zeroizing<String> {
     let without_bom = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let normalized = without_bom.replace("\r\n", "\n");
-    let trailing_newline = normalized.ends_with('\n');
+    let mut out = Zeroizing::new(String::with_capacity(without_bom.len()));
+    for (idx, part) in without_bom.split("\r\n").enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// Value-free items, each with the byte range of its raw source line(s)
+/// (excluding the final line terminator).
+struct Lexed {
+    items: Vec<(EnvItem, Range<usize>)>,
+    suspicious_comments: Vec<SuspiciousComment>,
+}
+
+/// Tokenizes BOM-free, LF-only text from [`normalize_input`].
+fn lex(normalized: &str) -> Result<Lexed, EnvParseError> {
     let bytes = normalized.as_bytes();
 
     let mut items = Vec::new();
-    let mut suspicious_comment_lines = Vec::new();
+    let mut suspicious_comments = Vec::new();
     let mut pos = 0usize;
     let mut line = 1usize;
 
@@ -173,7 +246,7 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
         let line_str = &normalized[pos..line_end];
 
         if line_str.trim().is_empty() {
-            items.push(EnvItem::BlankLine);
+            items.push((EnvItem::BlankLine, pos..line_end));
             pos = advance_past_line(bytes, line_end, &mut line);
             continue;
         }
@@ -185,12 +258,16 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
         if rest.starts_with('#') {
             let clean_rest = sanitize_no_cr(rest);
             if let Some(scrubbed) = scrub_commented_assignment(&leading_ws, &clean_rest) {
-                items.push(EnvItem::Comment(scrubbed));
+                items.push((EnvItem::Comment(scrubbed), pos..line_end));
             } else {
-                if contains_suspicious_prefix(&clean_rest) {
-                    suspicious_comment_lines.push(start_line);
+                if contains_suspicious_credential(&clean_rest) {
+                    suspicious_comments.push(SuspiciousComment {
+                        line: start_line,
+                        is_section_header: is_section_header(&clean_rest),
+                    });
                 }
-                items.push(EnvItem::Comment(format!("{leading_ws}{clean_rest}")));
+                let comment = EnvItem::Comment(format!("{leading_ws}{clean_rest}"));
+                items.push((comment, pos..line_end));
             }
             pos = advance_past_line(bytes, line_end, &mut line);
             continue;
@@ -216,15 +293,14 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
         let leading_val_ws = count_horizontal_ws(&bytes[val_start..line_end]);
         let first_val_pos = val_start + leading_val_ws;
 
-        let inline_comment = match bytes.get(first_val_pos).copied() {
+        let (inline_comment, item_end) = match bytes.get(first_val_pos).copied() {
             Some(b'"') => {
                 let close_after =
                     scan_double_quoted(bytes, first_val_pos + 1, start_line, &mut line)?;
                 let close_line_end = find_line_end(bytes, close_after);
                 let comment =
                     parse_trailing_after_quote(&normalized[close_after..close_line_end], line)?;
-                pos = advance_past_line(bytes, close_line_end, &mut line);
-                comment
+                (comment, close_line_end)
             }
             Some(b'\'') => {
                 let close_after =
@@ -232,29 +308,208 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
                 let close_line_end = find_line_end(bytes, close_after);
                 let comment =
                     parse_trailing_after_quote(&normalized[close_after..close_line_end], line)?;
-                pos = advance_past_line(bytes, close_line_end, &mut line);
-                comment
+                (comment, close_line_end)
             }
             _ => {
                 let comment = extract_unquoted_inline_comment(&normalized[val_start..line_end]);
-                pos = advance_past_line(bytes, line_end, &mut line);
-                comment
+                (comment, line_end)
             }
         };
 
-        items.push(EnvItem::Entry {
+        let entry = EnvItem::Entry {
             leading_ws,
             has_export,
             key: raw_key.to_string(),
             inline_comment,
-        });
+        };
+        items.push((entry, pos..item_end));
+        pos = advance_past_line(bytes, item_end, &mut line);
     }
 
-    Ok(ParsedEnv {
+    Ok(Lexed {
         items,
-        trailing_newline,
-        suspicious_comment_lines,
+        suspicious_comments,
     })
+}
+
+/// One logical item with its raw source text, values included. Deliberately has
+/// no `Debug` implementation so it cannot be logged (`INV-SEC-08`).
+struct Segment<'a> {
+    raw: &'a str,
+    /// Variable name of an active or commented-out assignment.
+    key: Option<String>,
+    /// `true` for an active `KEY=VALUE` assignment.
+    is_entry: bool,
+}
+
+impl Segment<'_> {
+    /// Whether this is an active or commented-out assignment of a local key.
+    fn is_local(&self, local_keys: &BTreeSet<&str>) -> bool {
+        self.key
+            .as_deref()
+            .is_some_and(|key| local_keys.contains(key))
+    }
+
+    /// Identity used to align two documents: assignments match by name, so a
+    /// changed value does not count as a moved line.
+    fn identity(&self) -> (bool, &str) {
+        match &self.key {
+            Some(key) if self.is_entry => (true, key),
+            _ => (false, self.raw),
+        }
+    }
+}
+
+/// Splits [`normalize_input`] text into raw segments, keeping each multiline
+/// quoted assignment in one piece.
+fn split_segments(normalized: &str) -> Result<Vec<Segment<'_>>, EnvParseError> {
+    let segments = lex(normalized)?
+        .items
+        .into_iter()
+        .map(|(item, range)| {
+            let raw = &normalized[range];
+            let (key, is_entry) = match item {
+                EnvItem::Entry { key, .. } => (Some(key), true),
+                EnvItem::Comment(_) => {
+                    let parsed = parse_commented_assignment(raw.trim_start_matches([' ', '\t']));
+                    (parsed.map(|c| c.key.to_string()), false)
+                }
+                EnvItem::BlankLine => (None, false),
+            };
+            Segment { raw, key, is_entry }
+        })
+        .collect();
+    Ok(segments)
+}
+
+/// Joins raw segments, ending every one with LF. Sized exactly before copying so
+/// the buffer never reallocates and leaves secrets behind.
+fn render_segments(segments: &[&str]) -> Zeroizing<String> {
+    let capacity = segments.iter().map(|raw| raw.len() + 1).sum();
+    let mut out = Zeroizing::new(String::with_capacity(capacity));
+    for raw in segments {
+        out.push_str(raw);
+        out.push('\n');
+    }
+    out
+}
+
+/// Returns `input` in the form produced by [`merge_decrypted_with_local_keys`]
+/// (no BOM, LF only, terminated last line) so both can be compared.
+pub fn canonicalize(input: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(input.len() + 1));
+    out.push_str(&normalize_input(input));
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// Removes every assignment of a `local_keys` variable, including multiline
+/// quoted values and commented-out assignments, so per-developer values never
+/// reach `.env.enc` (`FEAT-17`). Everything else is kept, LF-normalized.
+pub fn strip_local_keys_for_encryption(
+    input: &str,
+    local_keys: &BTreeSet<&str>,
+) -> Result<Zeroizing<String>, EnvParseError> {
+    let normalized = normalize_input(input);
+    let segments = split_segments(&normalized)?;
+    let shared: Vec<&str> = segments
+        .iter()
+        .filter(|segment| !segment.is_local(local_keys))
+        .map(|segment| segment.raw)
+        .collect();
+    Ok(render_segments(&shared))
+}
+
+/// Error from [`merge_decrypted_with_local_keys`], naming the input that failed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MergeError {
+    /// The decrypted shared content is not a valid `.env` document.
+    #[error("decrypted content is not a valid `.env` document: {0}")]
+    Decrypted(#[source] EnvParseError),
+    /// The developer's existing plaintext file is not a valid `.env` document.
+    #[error("existing local file is not a valid `.env` document: {0}")]
+    ExistingLocal(#[source] EnvParseError),
+}
+
+/// Combines decrypted shared content with the developer's own `local_keys`
+/// assignments from `existing_local` (`FEAT-17`).
+///
+/// Local assignments stay where the developer had them relative to the shared
+/// lines, because `${VAR}` references depend on order. Keys with no local
+/// assignment are appended as `KEY=` and returned as the second element. Any
+/// `local_keys` value inside `decrypted` (locked before the key became local) is
+/// ignored.
+pub fn merge_decrypted_with_local_keys(
+    decrypted: &str,
+    existing_local: Option<&str>,
+    local_keys: &[String],
+) -> Result<(Zeroizing<String>, Vec<String>), MergeError> {
+    let local_set: BTreeSet<&str> = local_keys.iter().map(String::as_str).collect();
+    let decrypted = normalize_input(decrypted);
+    let existing = normalize_input(existing_local.unwrap_or_default());
+
+    let mut shared = split_segments(&decrypted).map_err(MergeError::Decrypted)?;
+    shared.retain(|segment| !segment.is_local(&local_set));
+    let existing_segments = split_segments(&existing).map_err(MergeError::ExistingLocal)?;
+
+    // Each local segment, with the number of shared lines that precede it.
+    let mut old_shared = Vec::new();
+    let mut local = Vec::new();
+    for segment in &existing_segments {
+        if segment.is_local(&local_set) {
+            local.push((old_shared.len(), segment));
+        } else {
+            old_shared.push(segment.identity());
+        }
+    }
+    let new_shared: Vec<_> = shared.iter().map(Segment::identity).collect();
+    let ops = capture_diff_slices(Algorithm::Myers, &old_shared, &new_shared);
+
+    let mut merged: Vec<&str> = Vec::with_capacity(shared.len() + local.len());
+    let mut copied = 0usize;
+    for (old_pos, segment) in &local {
+        let new_pos = map_position(&ops, *old_pos);
+        while copied < new_pos {
+            merged.extend(shared.get(copied).map(|shared| shared.raw));
+            copied += 1;
+        }
+        merged.push(segment.raw);
+    }
+    merged.extend(shared.iter().skip(copied).map(|segment| segment.raw));
+
+    let defined: BTreeSet<&str> = local
+        .iter()
+        .filter(|(_, segment)| segment.is_entry)
+        .filter_map(|(_, segment)| segment.key.as_deref())
+        .collect();
+    let missing: Vec<String> = local_keys
+        .iter()
+        .filter(|key| !defined.contains(key.as_str()))
+        .cloned()
+        .collect();
+    let placeholders: Vec<String> = missing.iter().map(|key| format!("{key}=")).collect();
+    merged.extend(placeholders.iter().map(String::as_str));
+
+    Ok((render_segments(&merged), missing))
+}
+
+/// Maps "after the first `old_pos` old lines" to the matching count of new lines.
+fn map_position(ops: &[DiffOp], old_pos: usize) -> usize {
+    let Some(last_before) = old_pos.checked_sub(1) else {
+        return 0;
+    };
+    ops.iter()
+        .find(|op| op.old_range().contains(&last_before))
+        .map_or(0, |op| match op {
+            DiffOp::Equal {
+                old_index,
+                new_index,
+                ..
+            } => new_index + (last_before - old_index) + 1,
+            _ => op.new_range().end,
+        })
 }
 
 /// Extracts ordered, deduplicated variable names from a `.env` or `.env.example` document.
@@ -319,7 +574,8 @@ fn strip_export_prefix(rest: &str) -> (bool, usize) {
     (false, 0)
 }
 
-fn is_valid_key(key: &str) -> bool {
+/// Whether `key` is a variable name matching `[A-Za-z_][A-Za-z0-9_]*`.
+pub(crate) fn is_valid_key(key: &str) -> bool {
     let mut chars = key.bytes();
     let Some(first) = chars.next() else {
         return false;
@@ -437,59 +693,134 @@ const SUSPICIOUS_COMMENT_PREFIXES: &[&str] = &[
     "sk_live_",
     "sk_test_",
     "rk_live_",
+    "rk_test_",
+    "sk-proj-",
+    "sk-svcacct-",
+    "sk-ant-",
+    "whsec_",
     "ghp_",
     "github_pat_",
     "gho_",
+    "ghs_",
+    "ghu_",
+    "ghr_",
     "glpat-",
+    "npm_",
+    "pypi-",
+    "hf_",
+    "dop_v1_",
     "AKIA",
+    "ASIA",
+    "AIza",
+    "SG.",
     "xoxb-",
     "xoxp-",
+    "xoxa-",
+    "xapp-",
     "-----BEGIN ",
 ];
 
-/// Scrubs commented-out `KEY=VALUE` / `export KEY=VALUE` assignments immediately
-/// during parsing so secret values are never stored in `ParsedEnv`.
-fn scrub_commented_assignment(leading_ws: &str, comment_rest: &str) -> Option<String> {
+/// Minimum length of a JWT header after its `eyJ` prefix.
+const MIN_JWT_HEADER_TAIL: usize = 10;
+
+/// Whether a full-line comment is a section header kept by strict example mode.
+fn is_section_header(comment: &str) -> bool {
+    let trimmed = comment.trim();
+    trimmed.starts_with("# ---") || trimmed.starts_with("## ")
+}
+
+/// A commented-out assignment such as `# export KEY=value`, without its value.
+struct CommentedAssignment<'a> {
+    /// The `#` characters and whitespace before the assignment.
+    hash_and_ws: &'a str,
+    has_export: bool,
+    key: &'a str,
+}
+
+/// Recognizes a commented-out assignment in a comment that starts with `#`.
+fn parse_commented_assignment(comment_rest: &str) -> Option<CommentedAssignment<'_>> {
     let hashes = comment_rest.bytes().take_while(|&b| b == b'#').count();
     if hashes == 0 {
         return None;
     }
     let after_hashes = &comment_rest[hashes..];
     let inner_ws_len = count_horizontal_ws(after_hashes.as_bytes());
-    let hash_and_ws = &comment_rest[..hashes + inner_ws_len];
     let candidate = &after_hashes[inner_ws_len..];
 
     let (has_export, export_len) = strip_export_prefix(candidate);
     let after_export = &candidate[export_len..];
     let eq_rel = after_export.find('=')?;
-    let raw_key = after_export[..eq_rel].trim_end_matches([' ', '\t']);
-    if !is_valid_key(raw_key) {
-        return None;
-    }
-
-    let export_prefix = if has_export { "export " } else { "" };
-    Some(format!(
-        "{leading_ws}{hash_and_ws}{export_prefix}{raw_key}="
-    ))
+    let key = after_export[..eq_rel].trim_end_matches([' ', '\t']);
+    is_valid_key(key).then_some(CommentedAssignment {
+        hash_and_ws: &comment_rest[..hashes + inner_ws_len],
+        has_export,
+        key,
+    })
 }
 
-/// Returns `true` if a kept full-line comment contains any high-confidence secret
-/// prefix at the start of the comment text or preceded by a non-ASCII-alphanumeric byte.
-fn contains_suspicious_prefix(comment_rest: &str) -> bool {
-    let bytes = comment_rest.as_bytes();
-    for prefix in SUSPICIOUS_COMMENT_PREFIXES {
-        let p_bytes = prefix.as_bytes();
-        if bytes.len() < p_bytes.len() {
-            continue;
-        }
-        for idx in 0..=bytes.len() - p_bytes.len() {
-            let boundary_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
-            if boundary_ok && bytes[idx..].starts_with(p_bytes) {
-                return true;
-            }
-        }
-    }
-    false
+/// Scrubs commented-out `KEY=VALUE` / `export KEY=VALUE` assignments immediately
+/// during parsing so secret values are never stored in `ParsedEnv`.
+fn scrub_commented_assignment(leading_ws: &str, comment_rest: &str) -> Option<String> {
+    let CommentedAssignment {
+        hash_and_ws,
+        has_export,
+        key,
+    } = parse_commented_assignment(comment_rest)?;
+    let export_prefix = if has_export { "export " } else { "" };
+    Some(format!("{leading_ws}{hash_and_ws}{export_prefix}{key}="))
+}
+
+/// Returns `true` if a kept full-line comment contains a known secret prefix, a
+/// JWT, or a URI with an embedded password.
+fn contains_suspicious_credential(comment: &str) -> bool {
+    SUSPICIOUS_COMMENT_PREFIXES
+        .iter()
+        .any(|prefix| token_tails(comment, prefix).any(|tail| starts_like_token(prefix, tail)))
+        || contains_jwt(comment)
+        || contains_uri_password(comment)
+}
+
+/// Text following each `prefix` that starts the comment or comes right after a
+/// non-ASCII-alphanumeric byte.
+fn token_tails<'a>(comment: &'a str, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+    comment.match_indices(prefix).filter_map(move |(idx, _)| {
+        let before = comment[..idx].bytes().next_back();
+        let at_boundary = !before.is_some_and(|b| b.is_ascii_alphanumeric());
+        at_boundary.then(|| &comment[idx + prefix.len()..])
+    })
+}
+
+/// Token characters must follow the prefix, so prose like `ASIA region` is fine.
+fn starts_like_token(prefix: &str, tail: &str) -> bool {
+    prefix.ends_with(' ') || tail.bytes().next().is_some_and(is_base64url_byte)
+}
+
+fn is_base64url_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// Detects `eyJ<header>.eyJ...`, the fixed shape of a JSON Web Token.
+fn contains_jwt(comment: &str) -> bool {
+    token_tails(comment, "eyJ").any(|tail| {
+        let header = tail.bytes().take_while(|&b| is_base64url_byte(b)).count();
+        header >= MIN_JWT_HEADER_TAIL && tail[header..].starts_with(".eyJ")
+    })
+}
+
+/// Detects `scheme://user:password@host`, including an empty user name as in
+/// `redis://:password@host`.
+fn contains_uri_password(comment: &str) -> bool {
+    comment.match_indices("://").any(|(idx, separator)| {
+        let rest = &comment[idx + separator.len()..];
+        let authority = rest
+            .split(|c: char| c == '/' || c.is_whitespace())
+            .next()
+            .unwrap_or_default();
+        authority
+            .rsplit_once('@')
+            .and_then(|(userinfo, _)| userinfo.split_once(':'))
+            .is_some_and(|(_, password)| !password.is_empty())
+    })
 }
 
 #[cfg(test)]
@@ -910,5 +1241,179 @@ line3\"
             parsed.scan_suspicious_comment_lines(),
             vec![5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         );
+    }
+
+    const LOCAL_ENV: &str = "\
+# Shared
+API_KEY=shared_1
+# Database
+export DB_PASSWORD='mine'
+# DB_PASSWORD=older_mine
+MULTI_LOCAL=\"line1
+API_KEY=inside_quotes
+line3\" # note
+URL=postgres://${DB_PASSWORD}
+
+LAST=1
+";
+
+    fn local_keys() -> Vec<String> {
+        vec!["DB_PASSWORD".to_string(), "MULTI_LOCAL".to_string()]
+    }
+
+    fn strip(input: &str) -> String {
+        let keys = local_keys();
+        let set = keys.iter().map(String::as_str).collect();
+        strip_local_keys_for_encryption(input, &set)
+            .expect("strip")
+            .to_string()
+    }
+
+    fn merge(decrypted: &str, existing: Option<&str>) -> (String, Vec<String>) {
+        let (merged, missing) =
+            merge_decrypted_with_local_keys(decrypted, existing, &local_keys()).expect("merge");
+        (merged.to_string(), missing)
+    }
+
+    // TC-17-01: local values, multiline and commented-out ones included, are removed.
+    #[test]
+    fn tc_17_01_strip_local_keys_keeps_shared_lines_intact() {
+        let expected = "\
+# Shared
+API_KEY=shared_1
+# Database
+URL=postgres://${DB_PASSWORD}
+
+LAST=1
+";
+        assert_eq!(strip(LOCAL_ENV), expected);
+        assert_eq!(strip(&LOCAL_ENV.replace('\n', "\r\n")), expected);
+        assert_eq!(strip("\u{FEFF}DB_PASSWORD=x\nA=1"), "A=1\n");
+        assert_eq!(strip("DB_PASSWORD=x"), "");
+        assert_eq!(
+            strip("DB_PASSWORD_2=x\ndb_password=y"),
+            "DB_PASSWORD_2=x\ndb_password=y\n"
+        );
+    }
+
+    // TC-17-01: lock followed by unlock reproduces the developer's own file.
+    #[test]
+    fn tc_17_01_merge_round_trips_and_keeps_local_positions() {
+        for input in [
+            LOCAL_ENV,
+            "DB_PASSWORD=x\nMULTI_LOCAL=\nA=1\n",
+            "A=1\nDB_PASSWORD=x\nMULTI_LOCAL=\n",
+            "DB_PASSWORD=x\nMULTI_LOCAL=y",
+            "\r\nA=1\r\n\r\nDB_PASSWORD=x\r\nMULTI_LOCAL='a\r\nb'",
+        ] {
+            let (merged, _) = merge(&strip(input), Some(input));
+            let lf = input.replace("\r\n", "\n");
+            assert_eq!(merged.trim_end(), lf.trim_end());
+        }
+        let (merged, missing) = merge(&strip(LOCAL_ENV), Some(LOCAL_ENV));
+        assert_eq!(merged, *canonicalize(LOCAL_ENV));
+        assert!(missing.is_empty());
+
+        // Changed shared values, added and removed lines: `DB_PASSWORD` must still
+        // come before `URL`, which refers to it.
+        let updated = "# Shared\nNEW=1\nAPI_KEY=shared_2\n# Database\nURL=u2\n";
+        let (merged, _) = merge(updated, Some(LOCAL_ENV));
+        assert_eq!(
+            merged,
+            "# Shared\nNEW=1\nAPI_KEY=shared_2\n# Database\nexport DB_PASSWORD='mine'\n\
+             # DB_PASSWORD=older_mine\nMULTI_LOCAL=\"line1\nAPI_KEY=inside_quotes\nline3\" # note\nURL=u2\n"
+        );
+    }
+
+    #[test]
+    fn tc_17_01_merge_reports_missing_and_ignores_incoming_local_values() {
+        let incoming = "A=1\nDB_PASSWORD=theirs\n# MULTI_LOCAL=theirs\n";
+        let (merged, missing) = merge(incoming, None);
+        assert_eq!(merged, "A=1\nDB_PASSWORD=\nMULTI_LOCAL=\n");
+        assert_eq!(missing, local_keys());
+
+        // A commented-out assignment is kept but does not count as set.
+        let (merged, missing) = merge(incoming, Some("DB_PASSWORD=mine\n#MULTI_LOCAL=old\n"));
+        assert!(merged.contains("DB_PASSWORD=mine\n#MULTI_LOCAL=old\n"));
+        assert!(merged.ends_with("MULTI_LOCAL=\n") && !merged.contains("theirs"));
+        assert_eq!(missing, vec!["MULTI_LOCAL"]);
+    }
+
+    #[test]
+    fn tc_17_01_split_and_merge_errors_never_leak_values() {
+        let bad = "A=1\nDB_PASSWORD='hunter2";
+        let set = BTreeSet::from(["DB_PASSWORD"]);
+        let strip_err = strip_local_keys_for_encryption(bad, &set).expect_err("unclosed");
+        let local_err = merge_decrypted_with_local_keys("A=1", Some(bad), &local_keys())
+            .expect_err("bad local file");
+        let enc_err =
+            merge_decrypted_with_local_keys(bad, None, &local_keys()).expect_err("bad payload");
+        assert!(matches!(local_err, MergeError::ExistingLocal(_)));
+        assert!(matches!(enc_err, MergeError::Decrypted(_)));
+        let text =
+            format!("{strip_err} {strip_err:?} {local_err} {local_err:?} {enc_err} {enc_err:?}");
+        assert!(text.contains("line 2") && !text.contains("hunter2"));
+    }
+
+    // TC-17-02: every new token format is flagged, ordinary prose is not.
+    #[test]
+    fn tc_17_02_expanded_prefixes_jwt_and_uri_detection() {
+        for prefix in SUSPICIOUS_COMMENT_PREFIXES {
+            assert!(
+                contains_suspicious_credential(&format!("# token {prefix}abc")),
+                "{prefix}"
+            );
+        }
+        for comment in [
+            "# JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+            "# postgres://u:p@h/db",
+            "# see redis://:p@cache:6379",
+            "# https://example.com then mysql://root:a@b@host",
+        ] {
+            assert!(contains_suspicious_credential(comment), "{comment}");
+        }
+        for comment in [
+            "# ASIA region and SG. office",
+            "# eyJhbGciOiJIUzI1NiJ9 alone",
+            "# xeyJhbGciOiJIUzI1NiJ9.eyJzdWIi",
+            "# https://example.com:8080/a@b?x=1:2",
+            "# ssh://git@github.com/x and postgres://user:@host",
+            "# mail a:b@c",
+        ] {
+            assert!(!contains_suspicious_credential(comment), "{comment}");
+        }
+    }
+
+    // TC-17-02: strict mode keeps only section headers, and warns only about them.
+    #[test]
+    fn tc_17_02_strict_example_drops_prose_comments() {
+        let input = "\
+# prod db password is hunter2
+# --- Database ---
+DB=1 # inline
+  ## Section sk-proj-abc
+# token sk-proj-abc
+# OLD=secret
+#plain
+
+B=2
+# trailing hunter2
+";
+        let parsed = parse_env(input).expect("parse");
+        assert_eq!(
+            parsed.to_example_string_with_mode(false, true),
+            "# --- Database ---\nDB=\n  ## Section sk-proj-abc\n\nB=\n"
+        );
+        assert_eq!(
+            parsed.to_example_string_with_mode(false, false),
+            parsed.to_example_string()
+        );
+        assert_eq!(parsed.scan_suspicious_comment_lines(), vec![4, 5]);
+        assert_eq!(
+            parsed.scan_suspicious_comment_lines_with_mode(true),
+            vec![4]
+        );
+        let only_prose = parse_env("# hunter2\n").expect("parse");
+        assert_eq!(only_prose.to_example_string_with_mode(false, true), "");
     }
 }

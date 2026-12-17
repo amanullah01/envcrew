@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-17` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `IN_PROGRESS` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-17-local-keys-hook-comment-hardening` |
 | **PR Status** | `NOT_OPENED` |
