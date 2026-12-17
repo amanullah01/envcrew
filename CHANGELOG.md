@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `envlock unlock --help` no longer prints the value of `ENVLOCK_IDENTITY`, which can be an inline `AGE-SECRET-KEY-...` private key.
+
 ## [0.2.1] - 2026-12-17
 
 Wave 7 security hardening release (`FEAT-14`–`FEAT-15`).
