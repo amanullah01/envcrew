@@ -383,9 +383,13 @@ Anyone who can push to the repository knows `prod`'s public keys and could encry
    envlock trust --env prod --require-signature --allow-signer aman
    envlock trust --env prod --status
    ```
-   For stateless CI, set `ENVLOCK_ALLOWED_SIGNERS` (comma-separated `SHA256:...` values from `ssh-keygen -lf key.pub`) or pass `--verify-signer <SHA256:...>`.
+   For stateless CI, set `ENVLOCK_ALLOWED_SIGNERS` (comma-separated `SHA256:...` values from `ssh-keygen -lf key.pub`) or pass `--verify-signer <SHA256:...>`. If `file` in `.envlock.toml` is not the default `.env.prod`, also pass `--file <PATH>`.
 
-When a signer rotates their key, allow the new one first, then run `envlock trust --env prod --revoke <OLD SHA256:...>`. Approving a recipient's new key does not change the allowed signers.
+Your own machine also remembers: after you sign or verify an environment once, it requires signatures for it. Then:
+
+- **New teammate who signs:** `envlock trust --env prod --allow-signer <alias>`. Approving them as a recipient is not enough.
+- **A signer rotates their key:** approving the new key stops the old one from signing. Allow the new one with `--allow-signer <alias>`.
+- **Your team stops signing on purpose:** `envlock trust --env prod --allow-unsigned`.
 
 ---
 
@@ -461,3 +465,5 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `a signature is required but ... is missing` or `not an allowed signer` | Your local policy (or `ENVLOCK_ALLOWED_SIGNERS`) requires a signature this file does not have. It may be an unsigned lock, or a forged file. | Check `git log -p -- .env*.enc*`. If the change is legitimate, have an allowed signer run `envlock lock --env <env> --sign`, or allow the signer with `envlock trust --env <env> --allow-signer <ALIAS_OR_FP>`. |
 | `signature does not match the ciphertext` | `.env*.enc` and `.env*.enc.sig` come from different locks, usually because only one was committed. | Re-lock with `--sign` and commit both files together. |
 | `cannot sign ... requires an ssh-ed25519 private key` | Signing found an `ssh-rsa` or `age` key. | Pass `-i <path to an ssh-ed25519 key>`; it must be a recipient of the environment. |
+| `... writes to ..., not the expected ...` | `.envlock.toml` sends the decrypted file somewhere other than the default path, and this machine has no pinned path to compare with. | Check `git log -p .envlock.toml`. If the path is right, pass `--file <PATH>`. |
+| `... requires signatures, but that directory is now a link to this one` | The project folder was replaced by a symlink since you set the signature policy. This can be an attempt to bypass it. | Check `git log` for the rename. If it is intended, set the policy again in the new folder with `envlock trust --require-signature --allow-signer <ALIAS_OR_FP>`. |

@@ -48,7 +48,7 @@ flowchart TD
     TrustAction -->|"Approve"| SeedClone["Type Alias on KEY CHANGED; [y/N] or --yes for New/Removed/Paths & Save trusted.toml v2"]
 
     %% LOCK FLOW
-    Dispatch -->|"lock [--trust-fingerprint <fp>] [--sign]"| LoadLockCfg["Load .envlock.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
+    Dispatch -->|"lock [--trust-fingerprint <fp>] [--sign [--identity <key>]]"| LoadLockCfg["Load .envlock.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
     LoadLockCfg --> CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
     CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL, Strip local_keys (if set) & Scan Comments"]
@@ -63,8 +63,12 @@ flowchart TD
     SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
     %% UNLOCK FLOW
-    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Pinned Paths (Refuse --force on Drift) & Optional SSHSIG (.enc.sig, envlock-v1:<env>)"]
-    VerifyUnlockPre --> FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Pinned Paths (Refuse --force on Drift)"]
+    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVLOCK_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
+    SigNeeded -->|"Yes"| CheckSig{"Valid .enc.sig for this env by an allowed signer?"}
+    CheckSig -->|"No"| RefuseSig["Exit 1: Nothing Decrypted or Written"]
+    CheckSig -->|"Yes (Pin Policy if Local Trust Exists)"| FindIdentity
+    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]

@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `envlock lock --sign [--identity <PATH>]` and `sign = true` on `[env.<name>]` (`FEAT-16`) write an OpenSSH `SSHSIG` signature to `<encrypted>.sig`. Unsigned `lock` still never reads a private key.
 - `envlock unlock --verify-signer <SHA256:...>` and `ENVLOCK_ALLOWED_SIGNERS` (`FEAT-16`) require a signature from a listed key.
-- `envlock trust --require-signature` / `--allow-signer <ALIAS_OR_FP>` (`FEAT-16`) store the same policy outside the repository; `--status` shows it and `--revoke` also accepts a signer fingerprint.
+- `envlock trust --require-signature` / `--allow-signer <ALIAS_OR_FP>` (`FEAT-16`) store the same policy outside the repository; `--status` shows it, `--revoke` also accepts a signer fingerprint, and `--allow-unsigned` turns it off. Signing or verifying an environment once sets this policy automatically on machines with local trust.
+- `envlock unlock --file <PATH>` (`FEAT-16`) states the expected output path. It is needed with explicit signers when `.envlock.toml` uses a non-default path and nothing is pinned locally.
 
 ### Changed
 
@@ -21,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
+- `envlock lock --yes` refuses to sign after a path change in `.envlock.toml` (`FEAT-16`).
+- A private key pasted into `ENVLOCK_IDENTITY` or `--identity` in place of a path is no longer printed in the error message.
 - `envlock unlock --help` no longer prints the value of `ENVLOCK_IDENTITY`, which can be an inline `AGE-SECRET-KEY-...` private key.
 
 ## [0.2.1] - 2026-12-17
