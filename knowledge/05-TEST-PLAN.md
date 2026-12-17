@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
 > **Total Tracked Test Cases:** `62` (`TC-01-01` – `TC-17-04`)
-> **Test Cases Passed:** `48 / 62` (`100%` of Wave 1–6 `PASSED`; `14` Wave 7–8 `PENDING`)
+> **Test Cases Passed:** `51 / 62` (`82.3%` — Wave 1–6 + FEAT-14 `PASSED`; `11` Wave 7–8 `PENDING`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -188,9 +188,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-14-01` | Unit (`config.rs`) | Single-token `.env.<suffix>` & web-root refusal (`N1`) | Validate `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`, `www/.env`, `static/.env.prod`, and `--env php` vs `.env`, `.env.prod`, `apps/web/.env`, `apps/api/.env.staging` | All executable/web suffixes, multi-dot basenames, web-root folders, and `--env php` fail with `ConfigError`; valid `.env` & monorepo app subfolders succeed | `PENDING` |
-| `TC-14-02` | Unit (`git.rs`) | Hierarchical `ignore` `.gitignore` matcher (`N6`) | Evaluate `verify_gitignore_protects_file` against `!**/.env`, `[.]env` negation, anchored `/.env.*` with `apps/api/.env.staging`, and nested `apps/api/.gitignore` `!.env` override | All four bypasses fail with `GitError::UnprotectedPlaintextSecrets`; properly ignored root & nested `.env` paths pass | `PENDING` |
-| `TC-14-03` | E2E Security (`security_audit.rs`) | Web-shell & `.gitignore` bypass reproduction (`N1`, `N6`) | Black-box CLI reproduction of `file = "public/.env.php"` on `unlock --force` and `!**/.env` / nested `.gitignore` negation on `lock`/`unlock` | CLI exits `1` refusing both attacks; `public/.env.php` is never created | `PENDING` |
+| `TC-14-01` | Unit (`config.rs`) | Single-token `.env.<suffix>` & web-root refusal (`N1`) | Validate `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`, `www/.env`, `static/.env.prod`, and `--env php` vs `.env`, `.env.prod`, `apps/web/.env`, `apps/api/.env.staging` | All executable/web suffixes, multi-dot basenames, web-root folders, and `--env php` fail with `ConfigError`; valid `.env` & monorepo app subfolders succeed | `PASSED` |
+| `TC-14-02` | Unit (`git.rs`) | Hierarchical `ignore` `.gitignore` matcher (`N6`) | Evaluate `verify_gitignore_protects_file` against `!**/.env`, `[.]env` negation, anchored `/.env.*` with `apps/api/.env.staging`, and nested `apps/api/.gitignore` `!.env` override | All four bypasses fail with `GitError::UnprotectedPlaintextSecrets`; properly ignored root & nested `.env` paths pass | `PASSED` |
+| `TC-14-03` | E2E Security (`security_audit.rs`) | Web-shell & `.gitignore` bypass reproduction (`N1`, `N6`) | Black-box CLI reproduction of `file = "public/.env.php"` on `unlock --force` and `!**/.env` / nested `.gitignore` negation on `lock`/`unlock` | CLI exits `1` refusing both attacks; `public/.env.php` is never created | `PASSED` |
 
 ---
 

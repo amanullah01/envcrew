@@ -3,10 +3,10 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-14` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet)* |
 | **Git Branch** | `feat/FEAT-14-strict-path-roles-gitignore-engine` |
-| **PR Status** | `NOT_OPENED` |
+| **PR Status** | `OPEN` |
 | **Required Test Cases** | `TC-14-01` .. `TC-14-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-13](./FEAT-13-key-selection-atomic-io-supply-chain.md) |
 | **Blocks (Features)** | [FEAT-15](./FEAT-15-alias-trust-v2-lock-guards.md), [FEAT-16](./FEAT-16-sshsig-ciphertext-signing.md), [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -31,21 +31,21 @@ Remediate **Finding N1 (High)** and **Finding N6 (Low–Medium)** from the `v0.2
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-14-01` | Tighten `.env.<suffix>` role tokens & block web-root directories (`src/config.rs`) | `TASK-13-04` (`FEAT-13`) | `TASK-14-02`, `TASK-14-03` | `NOT_STARTED` | [TASK-14-01-strict-role-suffixes-webroot-guard.md](../tasks/TASK-14-01-strict-role-suffixes-webroot-guard.md) |
-| `TASK-14-02` | Implement hierarchical `ignore` crate `.gitignore` matcher (`Cargo.toml`, `src/git.rs`, `lock`, `unlock`) | `TASK-14-01` | `TASK-14-03` | `NOT_STARTED` | [TASK-14-02-hierarchical-gitignore-engine.md](../tasks/TASK-14-02-hierarchical-gitignore-engine.md) |
-| `TASK-14-03` | Security regression tests (`TC-14-01..03`), doc sync & Git PR (`FEAT-14`) | `TASK-14-01`, `TASK-14-02` | `FEAT-15` | `NOT_STARTED` | [TASK-14-03-test-docsync-pr.md](../tasks/TASK-14-03-test-docsync-pr.md) |
+| `TASK-14-01` | Tighten `.env.<suffix>` role tokens & block web-root directories (`src/config.rs`) | `TASK-13-04` (`FEAT-13`) | `TASK-14-02`, `TASK-14-03` | `COMPLETED` | [TASK-14-01-strict-role-suffixes-webroot-guard.md](../tasks/TASK-14-01-strict-role-suffixes-webroot-guard.md) |
+| `TASK-14-02` | Implement hierarchical `ignore` crate `.gitignore` matcher (`Cargo.toml`, `src/git.rs`, `lock`, `unlock`) | `TASK-14-01` | `TASK-14-03` | `COMPLETED` | [TASK-14-02-hierarchical-gitignore-engine.md](../tasks/TASK-14-02-hierarchical-gitignore-engine.md) |
+| `TASK-14-03` | Security regression tests (`TC-14-01..03`), doc sync & Git PR (`FEAT-14`) | `TASK-14-01`, `TASK-14-02` | `FEAT-15` | `COMPLETED` | [TASK-14-03-test-docsync-pr.md](../tasks/TASK-14-03-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.sh`, `.env.html`, `www/.env`, `static/.env.prod`, and `--env php` are rejected with `ConfigError`, while `.env`, `.env.prod`, `apps/web/.env`, and `apps/api/.env.staging` pass (`TC-14-01`, `TC-14-03`).
-- [ ] `!**/.env`, anchored `/.env.*` with nested `apps/api/.env.staging`, and nested `apps/api/.gitignore` containing `!.env` are caught and refused by `lock` and `unlock` (`TC-14-02`, `TC-14-03`).
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
+- [x] `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.sh`, `.env.html`, `www/.env`, `static/.env.prod`, and `--env php` are rejected with `ConfigError`, while `.env`, `.env.prod`, `apps/web/.env`, and `apps/api/.env.staging` pass (`TC-14-01`, `TC-14-03`).
+- [x] `!**/.env`, anchored `/.env.*` with nested `apps/api/.env.staging`, and nested `apps/api/.gitignore` containing `!.env` are caught and refused by `lock` and `unlock` (`TC-14-02`, `TC-14-03`).
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Planned in Wave 7 (`NOT_STARTED`). Resume at `TASK-14-01`.
+* **Current Checkpoint:** Completed on `feat/FEAT-14-strict-path-roles-gitignore-engine` (`Last Updated: 2026-12-17`). `TASK-14-01`..`TASK-14-03` implemented, `TC-14-01`..`TC-14-03` and full `fmt`/`clippy`/`test` gate verified green, living docs synchronized, and PR opened to `main`.
 * **PR Link:** `Pending`

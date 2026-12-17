@@ -14,9 +14,6 @@ use crate::config::{ConfigError, EnvProfile, EnvlockConfig};
 use crate::crypto;
 use crate::diff;
 
-/// Reserved env names whose default suffixes collide with `.env.enc` / `.env.example`.
-const RESERVED_ENV_NAMES: [&str; 2] = ["enc", "example"];
-
 /// Execute `envlock check` against the current working directory.
 pub fn run(env: String, ci: bool) -> Result<()> {
     let repo_root =
@@ -92,7 +89,7 @@ fn resolve_check_paths(repo_root: &Path, env: &str) -> Result<(PathBuf, PathBuf)
             Ok((paths.file, example_path))
         }
         Err(ConfigError::NotFound(_)) => {
-            validate_env_name(env)?;
+            crate::config::validate_env_name(env)?;
             let profile = EnvProfile::for_env(env);
             let env_path = repo_root.join(&profile.file);
             let example_path =
@@ -114,19 +111,6 @@ fn resolve_example_path(repo_root: &Path, env: &str, configured: Option<PathBuf>
                 repo_root.join(".env.example")
             }
         }
-    }
-}
-
-fn validate_env_name(name: &str) -> Result<()> {
-    let ok = !name.is_empty()
-        && !RESERVED_ENV_NAMES.contains(&name)
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok {
-        Ok(())
-    } else {
-        Err(ConfigError::InvalidEnvName(name.to_string()).into())
     }
 }
 

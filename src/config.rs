@@ -22,9 +22,82 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 /// Environment name that maps to the unsuffixed `.env` files.
 pub const DEFAULT_ENV_NAME: &str = "dev";
 
-/// Env names whose default file names (`.env.enc`, `.env.example`) would
-/// collide with the `dev` profile's encrypted/example files.
-const RESERVED_ENV_NAMES: [&str; 2] = ["enc", "example"];
+/// Maximum character length allowed for an environment name or `.env.<suffix>` token (`FEAT-14`).
+pub const MAX_ENV_SUFFIX_LEN: usize = 32;
+
+/// Executable, script, web, config, or internal-artifact suffixes disallowed in
+/// environment names and `.env.<suffix>` role filenames (`FEAT-14`, `N1`).
+pub const FORBIDDEN_ROLE_SUFFIXES: &[&str] = &[
+    "phtml",
+    "phar",
+    "inc",
+    "cgi",
+    "fcgi",
+    "pl",
+    "py",
+    "pyc",
+    "rb",
+    "erb",
+    "sh",
+    "bash",
+    "zsh",
+    "ksh",
+    "fish",
+    "csh",
+    "js",
+    "mjs",
+    "cjs",
+    "jsx",
+    "ts",
+    "tsx",
+    "html",
+    "htm",
+    "xhtml",
+    "shtml",
+    "svg",
+    "xml",
+    "wasm",
+    "asp",
+    "aspx",
+    "jsp",
+    "jspx",
+    "ps1",
+    "psm1",
+    "bat",
+    "cmd",
+    "vbs",
+    "exe",
+    "dll",
+    "so",
+    "dylib",
+    "bin",
+    "jar",
+    "war",
+    "htaccess",
+    "htpasswd",
+    "conf",
+    "config",
+    "ini",
+    "json",
+    "yml",
+    "yaml",
+    "toml",
+    "sql",
+    "enc",
+    "example",
+    "sig",
+    "tmp",
+    "envlock-tmp",
+    "bak",
+    "swp",
+];
+
+/// Directory names associated with public HTTP document roots that must never
+/// receive decrypted `.env*` plaintext files (`FEAT-14`, `N1`).
+pub const FORBIDDEN_WEB_ROOT_COMPONENTS: &[&str] = &[
+    "public", "www", "htdocs", "wwwroot", "webroot", "cgi-bin", "static",
+];
+
 /// Path components a config must never point at: writing decrypted output
 /// there could alter Git behaviour or CI.
 const PROTECTED_COMPONENTS: [&str; 2] = [".git", ".github"];
@@ -44,7 +117,9 @@ pub enum ConfigError {
     UnknownRecipientAlias { env: String, alias: String },
     #[error("environment {0:?} has no recipients configured — run `envlock add` first")]
     NoRecipientsConfigured(String),
-    #[error("invalid environment name {0:?} (use letters, digits, `-` or `_`; `enc` and `example` are reserved)")]
+    #[error(
+        "invalid environment name {0:?} (use 1..=32 ASCII letters, digits, `-` or `_`; reserved or executable/config suffixes such as `enc`, `example`, `php`, `js`, `sh` are disallowed)"
+    )]
     InvalidEnvName(String),
     #[error(
         "invalid recipient alias {0:?} (control and text-direction characters are not allowed)"
@@ -371,14 +446,27 @@ fn normalize_lf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Env names become part of file names, so keep them to a safe alphabet.
-fn validate_env_name(name: &str) -> Result<(), ConfigError> {
-    let ok = !name.is_empty()
-        && !RESERVED_ENV_NAMES.contains(&name)
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok {
+/// Validate a single-token environment name or `.env.<suffix>` role suffix (`FEAT-14`).
+///
+/// Allows `1..=MAX_ENV_SUFFIX_LEN` ASCII `[A-Za-z0-9_-]` characters (no dots,
+/// slashes, or whitespace) and rejects `php*` prefixes and `FORBIDDEN_ROLE_SUFFIXES`.
+pub fn is_safe_env_suffix(s: &str) -> bool {
+    if !(1..=MAX_ENV_SUFFIX_LEN).contains(&s.len()) {
+        return false;
+    }
+    if !s
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    !lower.starts_with("php") && !FORBIDDEN_ROLE_SUFFIXES.contains(&lower.as_str())
+}
+
+/// Env names become part of file names, so keep them to a safe single-token suffix.
+pub fn validate_env_name(name: &str) -> Result<(), ConfigError> {
+    if is_safe_env_suffix(name) {
         Ok(())
     } else {
         Err(ConfigError::InvalidEnvName(name.to_string()))
@@ -409,51 +497,58 @@ fn file_name_lower(path: &Path) -> Option<String> {
         .map(|name| name.to_string_lossy().to_lowercase())
 }
 
-/// Enforce `.env`-family basenames per role (`FEAT-10` / `TASK-10-01`) so a
-/// hostile `.envlock.toml` can never trick `unlock` or `lock` into overwriting
-/// arbitrary scripts/code (`scripts/setup.sh`, `Makefile`, `.envrc`), and every
-/// plaintext path is covered by `.env` / `.env.*` in `.gitignore` and hooks.
+/// Enforce `.env`-family basenames per role (`FEAT-10` / `TASK-10-01`) and
+/// single-token suffixes + web-root directory refusal (`FEAT-14` / `TASK-14-01`)
+/// so a hostile `.envlock.toml` can never trick `unlock` or `lock` into
+/// overwriting arbitrary scripts/code, multi-dot web shells (`.env.prod.php`),
+/// or public HTTP document-root directories (`public/`, `www/`, etc.).
 fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), ConfigError> {
     let invalid = |path: &Path| ConfigError::InvalidPath {
         env: env_name.to_string(),
         path: path.to_path_buf(),
     };
 
-    // 1. Plaintext file: `.env` or `.env.<non-empty>`, never ending in `.enc`,
-    //    `.example`, `.tmp`, or `.envlock-tmp`.
+    // 1. Plaintext file: `.env` or `.env.<safe_suffix>`, never inside a
+    //    forbidden HTTP public document-root directory.
+    if let Some(parent) = profile.file.parent() {
+        for component in parent.components() {
+            if let Component::Normal(name) = component {
+                let lower = name.to_string_lossy().to_lowercase();
+                if FORBIDDEN_WEB_ROOT_COMPONENTS.contains(&lower.as_str()) {
+                    return Err(invalid(&profile.file));
+                }
+            }
+        }
+    }
     let plain_name = file_name_lower(&profile.file).ok_or_else(|| invalid(&profile.file))?;
-    let valid_plain_prefix = plain_name == ".env"
+    let valid_plain = plain_name == ".env"
         || plain_name
             .strip_prefix(".env.")
-            .is_some_and(|suffix| !suffix.is_empty());
-    let forbidden_plain_suffix = plain_name.ends_with(".enc")
-        || plain_name.ends_with(".example")
-        || plain_name.ends_with(".tmp")
-        || plain_name.ends_with(".envlock-tmp");
-    if !valid_plain_prefix || forbidden_plain_suffix {
+            .is_some_and(is_safe_env_suffix);
+    if !valid_plain {
         return Err(invalid(&profile.file));
     }
 
-    // 2. Encrypted file: `.env.enc` or `.env.<non-empty>.enc`.
+    // 2. Encrypted file: `.env.enc` or `.env.<safe_suffix>.enc`.
     let enc_name =
         file_name_lower(&profile.encrypted).ok_or_else(|| invalid(&profile.encrypted))?;
     let valid_enc = enc_name == ".env.enc"
         || enc_name
             .strip_prefix(".env.")
             .and_then(|rest| rest.strip_suffix(".enc"))
-            .is_some_and(|mid| !mid.is_empty());
+            .is_some_and(is_safe_env_suffix);
     if !valid_enc {
         return Err(invalid(&profile.encrypted));
     }
 
-    // 3. Optional example file: `.env.example` or `.env.<non-empty>.example`.
+    // 3. Optional example file: `.env.example` or `.env.<safe_suffix>.example`.
     if let Some(ref example_path) = profile.example {
         let ex_name = file_name_lower(example_path).ok_or_else(|| invalid(example_path))?;
         let valid_ex = ex_name == ".env.example"
             || ex_name
                 .strip_prefix(".env.")
                 .and_then(|rest| rest.strip_suffix(".example"))
-                .is_some_and(|mid| !mid.is_empty());
+                .is_some_and(is_safe_env_suffix);
         if !valid_ex {
             return Err(invalid(example_path));
         }
@@ -941,6 +1036,168 @@ recipients = []
         assert!(
             EnvlockConfig::from_toml_str(valid_nested).is_ok(),
             "nested .env* role filenames must be accepted"
+        );
+    }
+
+    // TC-14-01: Strict single-token `.env.<suffix>` & web-root directory enforcement (Finding N1).
+    #[test]
+    fn tc_14_01_rejects_executable_multidot_and_webroot_role_paths() {
+        let over_max = format!(".env.{}", "a".repeat(MAX_ENV_SUFFIX_LEN + 1));
+        let bad_plain_files = [
+            "public/.env.php",
+            "public/.env",
+            ".env.prod.php",
+            ".env.php.prod",
+            ".env.php8",
+            ".env.PHP",
+            ".env.phtml",
+            ".env.js",
+            ".env.html",
+            ".env.sh",
+            "www/.env",
+            "htdocs/.env",
+            "wwwroot/.env",
+            "webroot/.env",
+            "cgi-bin/.env",
+            "static/.env.prod",
+            "apps/Public/.env",
+            ".env.a.b",
+            over_max.as_str(),
+        ];
+        for bad in bad_plain_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \"{bad}\"\nencrypted = \".env.enc\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "plaintext role must reject `{bad}`"
+            );
+        }
+
+        let bad_enc_files = [".env.php.enc", ".env.prod.php.enc", ".env.a.b.enc"];
+        for bad in bad_enc_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \"{bad}\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "encrypted role must reject `{bad}`"
+            );
+        }
+
+        let bad_example_files = [".env.php.example", ".env.js.example", ".env.a.b.example"];
+        for bad in bad_example_files {
+            let text = format!(
+                "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\nexample = \"{bad}\"\nrecipients = []\n"
+            );
+            assert!(
+                matches!(
+                    EnvlockConfig::from_toml_str(&text),
+                    Err(ConfigError::InvalidPath { .. })
+                ),
+                "example role must reject `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn tc_14_01_rejects_unsafe_env_names_in_validator_and_upsert() {
+        let mut config = EnvlockConfig::default();
+        let too_long = "a".repeat(MAX_ENV_SUFFIX_LEN + 1);
+        for bad in [
+            "php",
+            "PHP",
+            "php8",
+            "php-fpm",
+            "js",
+            "sh",
+            "html",
+            "enc",
+            "example",
+            "ENC",
+            "a.b",
+            too_long.as_str(),
+        ] {
+            assert!(
+                !is_safe_env_suffix(bad),
+                "is_safe_env_suffix must reject `{bad}`"
+            );
+            assert!(
+                matches!(validate_env_name(bad), Err(ConfigError::InvalidEnvName(_))),
+                "validate_env_name must reject `{bad}`"
+            );
+            assert!(
+                matches!(
+                    config.upsert_recipient(bad, "aman", "k"),
+                    Err(ConfigError::InvalidEnvName(_))
+                ),
+                "upsert_recipient must reject `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn tc_14_01_accepts_valid_suffixes_and_monorepo_folders() {
+        let max_suffix = "a".repeat(MAX_ENV_SUFFIX_LEN);
+        for good in [
+            "dev",
+            "prod",
+            "staging",
+            "api_v2",
+            "us-east-1",
+            max_suffix.as_str(),
+        ] {
+            assert!(
+                is_safe_env_suffix(good),
+                "is_safe_env_suffix must accept `{good}`"
+            );
+            assert!(
+                validate_env_name(good).is_ok(),
+                "validate_env_name must accept `{good}`"
+            );
+        }
+
+        let valid_toml = format!(
+            r#"version = 1
+
+[env.dev]
+file = ".env"
+encrypted = ".env.enc"
+example = ".env.example"
+recipients = []
+
+[env.prod]
+file = ".env.prod"
+encrypted = ".env.prod.enc"
+recipients = []
+
+[env.web_dev]
+file = "apps/web/.env"
+encrypted = "apps/web/.env.enc"
+example = "apps/web/.env.example"
+recipients = []
+
+[env.api_staging]
+file = "services/api/.env.staging"
+encrypted = "services/api/.env.staging.enc"
+example = "services/api/.env.staging.example"
+recipients = []
+
+[env.deploy_max]
+file = "deploy/.env.{max_suffix}"
+encrypted = "deploy/.env.{max_suffix}.enc"
+recipients = []
+"#
+        );
+        assert!(
+            EnvlockConfig::from_toml_str(&valid_toml).is_ok(),
+            "valid profiles and monorepo folders must pass"
         );
     }
 }

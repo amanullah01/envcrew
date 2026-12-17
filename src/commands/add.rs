@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::{ConfigError, EnvlockConfig};
+use crate::config::EnvlockConfig;
 use crate::crypto::{self, CryptoError, ValidatedRecipient};
 use crate::{github, trust};
 
@@ -138,7 +138,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
 ) -> Result<()> {
     // 1. Validate inputs and load `.envlock.toml` before any network call or prompt.
     let mut config = EnvlockConfig::load_from_dir(repo_root)?;
-    validate_env_name_early(env)?;
+    crate::config::validate_env_name(env)?;
 
     let explicit_name = match name {
         Some(raw) => {
@@ -352,20 +352,6 @@ fn select_candidates<R: BufRead, W: Write>(
         selected.push(candidate);
     }
     Ok(selected)
-}
-
-fn validate_env_name_early(env: &str) -> Result<()> {
-    let ok = !env.is_empty()
-        && env != "enc"
-        && env != "example"
-        && env
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok {
-        Ok(())
-    } else {
-        Err(ConfigError::InvalidEnvName(env.to_string()).into())
-    }
 }
 
 fn resolve_target(

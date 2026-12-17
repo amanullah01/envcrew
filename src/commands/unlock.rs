@@ -111,13 +111,14 @@ fn run_in_with_env(
     writer: &mut dyn Write,
 ) -> Result<()> {
     let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
 
     // Refuse symlinks and paths escaping the repository boundary.
     crypto::ensure_path_within_repo(repo_root, &paths.encrypted)?;
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
     // Refuse writing decrypted plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
-    git::verify_gitignore_protects_secrets(repo_root)?;
+    git::verify_gitignore_protects_file(repo_root, &profile.file)?;
 
     let ciphertext = match fs::read(&paths.encrypted) {
         Ok(bytes) => bytes,
