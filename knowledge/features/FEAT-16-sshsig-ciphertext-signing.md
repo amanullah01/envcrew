@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-16-sshsig-ciphertext-signing` |
-| **PR Status** | `OPEN` ([#37](https://github.com/amanullah01/envlock/pull/37)) |
+| **PR Status** | `MERGED` ([#37](https://github.com/amanullah01/envlock/pull/37)) |
 | **Required Test Cases** | `TC-16-01` .. `TC-16-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-15](./FEAT-15-alias-trust-v2-lock-guards.md) |
 | **Blocks (Features)** | [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -49,5 +49,5 @@ Remediate **Finding N2 (High)** from the `v0.2.0` security review (`Wave 8` / `v
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Implemented and passing locally (`2026-12-17`); multi-OS CI green; awaiting merge.
+* **Current Checkpoint:** Implemented and passing locally (`2026-12-17`); multi-OS CI green; merged to `main`.
 * **PR Link:** [#37](https://github.com/amanullah01/envlock/pull/37)

@@ -32,5 +32,5 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added `src/signing.rs`, `tests/signing_ssh.rs` and the `ssh-key` `0.7` dependency (`0.6` fails `cargo audit`, `RUSTSEC-2026-0387`); raised MSRV to `1.89`.
-* **Next Exact Resume Step:** Merge PR [#37](https://github.com/amanullah01/envlock/pull/37) after the manual reviewer checks, then start `FEAT-17` (`TASK-17-01`).
+* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envlock/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`

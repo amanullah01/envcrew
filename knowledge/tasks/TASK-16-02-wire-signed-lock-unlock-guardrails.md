@@ -31,5 +31,5 @@ Wire detached `<encrypted>.sig` creation and verification across `config.rs`, `l
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Wired signing and verification through `config`, `cli`, `lock`, `unlock`, `trust`, `git` and `ci.yml`; added `tests/signing_cli.rs`.
-* **Next Exact Resume Step:** Merge PR [#37](https://github.com/amanullah01/envlock/pull/37) after the manual reviewer checks, then start `FEAT-17` (`TASK-17-01`).
+* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envlock/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`
