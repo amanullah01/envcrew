@@ -88,7 +88,7 @@ pub enum Commands {
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
-        /// Drop prose comments from `.env.example`, keeping only `# ---` / `## ` section headers (also enabled by `strict_example = true` in `.envlock.toml`)
+        /// Drop prose comments from `.env.example`, keeping only `# ---` / `## ` section headers; overrides `--keep-inline-comments` (also enabled by `strict_example = true` in `.envlock.toml`)
         #[arg(long)]
         strip_comments: bool,
         /// Write a detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (also enabled by `sign = true` in `.envlock.toml`)

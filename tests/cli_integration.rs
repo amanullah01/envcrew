@@ -787,6 +787,9 @@ fn tc_17_03_hook_requires_full_age_armor_and_value_free_examples() {
         "DB_PASS='hunter2'\n",
         "DB_PASS=\"\"hunter2\n",
         "DB_PASS=#hunter2\n",
+        "MY-KEY=hunter2\n",
+        "db.password=hunter2\n",
+        "hunter2\n",
         "\u{FEFF}DB_PASS=hunter2\n",
     ] {
         assert!(
@@ -795,6 +798,9 @@ fn tc_17_03_hook_requires_full_age_armor_and_value_free_examples() {
         );
         assert!(!hook_accepts(".env.prod.example", bad.as_bytes()));
     }
+    // `:1:x` would be read as a merge stage without an explicit stage number.
+    fs::create_dir(root.join("1:x")).expect("mkdir");
+    assert!(!hook_accepts("1:x/.env.example", b"DB_PASS=hunter2\n"));
     // UTF-16, as written by `>` in Windows PowerShell.
     let utf16: Vec<u8> = "DB_PASS=hunter2\n"
         .encode_utf16()

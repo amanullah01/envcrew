@@ -295,6 +295,8 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     // writing `.env.enc` so syntax errors abort cleanly.
     let shared = strip_local_keys(&plaintext, &profile.local_keys, &profile.file)?;
     let strip_comments = example_options.strip_comments || profile.strict_example;
+    // Inline comments are prose too, so strict mode wins.
+    let keep_inline_comments = example_options.keep_inline_comments && !strip_comments;
     let example_text = if let Some(ref example_path) = paths.example {
         let utf8 = std::str::from_utf8(&plaintext).map_err(|_| {
             anyhow!(
@@ -325,8 +327,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 "warning:".yellow().bold()
             )?;
         }
-        let mut example = parsed
-            .to_example_string_with_mode(example_options.keep_inline_comments, strip_comments);
+        let mut example = parsed.to_example_string_with_mode(keep_inline_comments, strip_comments);
         // `unlock` creates every local key, so list even those unset here.
         let keys = parsed.keys();
         let unset: Vec<&str> = profile

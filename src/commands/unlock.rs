@@ -290,6 +290,7 @@ fn run_in_with_env(
     };
 
     // Authenticate the sender BEFORE loading a private key or decrypting (`FEAT-16` / `N2`).
+    let mut signature_verified = false;
     let ciphertext = match effective_signers(
         repo_root,
         &config,
@@ -320,6 +321,7 @@ fn run_in_with_env(
                         paths.encrypted.display()
                     )
                 })?;
+            signature_verified = true;
             writeln!(writer, "Verified signature for `{env}` by {signer}")?;
             if signers.pin {
                 pin_signers(
@@ -349,6 +351,16 @@ fn run_in_with_env(
     let decrypted =
         crypto::decrypt_bytes_with_identities(&ciphertext, identities.iter().map(|i| i.as_ref()))
             .context("failed to decrypt environment secrets")?;
+
+    if !profile.local_keys.is_empty() {
+        reject_hidden_shared_values(
+            &decrypted,
+            &profile.local_keys,
+            env,
+            signature_verified,
+            stderr,
+        )?;
+    }
 
     let existing = read_existing_file(&paths.file)?;
     let (output, missing_local_keys) = if profile.local_keys.is_empty() {
@@ -381,7 +393,10 @@ fn run_in_with_env(
             return Ok(());
         }
 
-        if !force {
+        // Adding empty entries for unset local keys changes no existing line.
+        let only_adds_local_keys = !missing_local_keys.is_empty()
+            && only_appends_placeholders(&existing, &output, &missing_local_keys);
+        if !force && !only_adds_local_keys {
             let kept = if profile.local_keys.is_empty() {
                 ""
             } else {
@@ -481,6 +496,53 @@ fn merge_local_keys(
         )),
     })?;
     Ok((Zeroizing::new(merged.as_bytes().to_vec()), missing))
+}
+
+/// Handle ciphertext that still carries values for `local_keys`.
+///
+/// `lock` never writes those, so either a key became local after the last lock,
+/// or someone edited the unsigned `.envlock.toml` to hide a shared value (for
+/// example to block a rotation). With a verified signature this is an error:
+/// unsigned settings must not override signed content.
+fn reject_hidden_shared_values(
+    decrypted: &[u8],
+    local_keys: &[String],
+    env: &str,
+    signature_verified: bool,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    let text = std::str::from_utf8(decrypted)
+        .map_err(|_| anyhow!("decrypted content is not valid UTF-8 (required by `local_keys`)"))?;
+    let keys = env_parser::extract_keys(text)
+        .context("decrypted content is not a valid `.env` document")?;
+    let hidden: Vec<&str> = local_keys
+        .iter()
+        .filter(|key| keys.contains(key))
+        .map(String::as_str)
+        .collect();
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let names = hidden.join(", ");
+    if signature_verified {
+        bail!(
+            "refusing to unlock `{env}`: the signed file has shared values for {names}, but `.envlock.toml` lists them in `local_keys`; check `git log -p .envlock.toml`, and if the change is intended, ask an allowed signer to lock again"
+        );
+    }
+    writeln!(
+        stderr,
+        "{} ignoring shared values for {names}, which `.envlock.toml` lists in `local_keys`; if that is intended, run `envlock lock --env {env}` again",
+        "warning:".yellow().bold()
+    )?;
+    Ok(())
+}
+
+/// Whether `merged` is `existing` plus one empty `KEY=` line per missing key.
+fn only_appends_placeholders(existing: &[u8], merged: &[u8], missing: &[String]) -> bool {
+    let placeholders: String = missing.iter().map(|key| format!("{key}=\n")).collect();
+    merged
+        .strip_suffix(placeholders.as_bytes())
+        .is_some_and(|before| is_same_document(existing, before))
 }
 
 /// Whether `existing` equals the merged output apart from line endings, a BOM,

@@ -258,7 +258,12 @@ fn lex(normalized: &str) -> Result<Lexed, EnvParseError> {
         if rest.starts_with('#') {
             let clean_rest = sanitize_no_cr(rest);
             if let Some(scrubbed) = scrub_commented_assignment(&leading_ws, &clean_rest) {
-                items.push((EnvItem::Comment(scrubbed), pos..line_end));
+                // A commented-out multiline value continues on the next lines.
+                let item_end = commented_value_end(normalized, line_end, &clean_rest);
+                line += normalized[line_end..item_end].matches('\n').count();
+                items.push((EnvItem::Comment(scrubbed), pos..item_end));
+                pos = advance_past_line(bytes, item_end, &mut line);
+                continue;
             } else {
                 if contains_suspicious_credential(&clean_rest) {
                     suspicious_comments.push(SuspiciousComment {
@@ -729,33 +734,77 @@ fn is_section_header(comment: &str) -> bool {
     trimmed.starts_with("# ---") || trimmed.starts_with("## ")
 }
 
-/// A commented-out assignment such as `# export KEY=value`, without its value.
+/// A commented-out assignment such as `# export KEY=value`.
 struct CommentedAssignment<'a> {
     /// The `#` characters and whitespace before the assignment.
     hash_and_ws: &'a str,
     has_export: bool,
     key: &'a str,
+    /// Text after `=` on the same line.
+    value: &'a str,
 }
 
 /// Recognizes a commented-out assignment in a comment that starts with `#`.
 fn parse_commented_assignment(comment_rest: &str) -> Option<CommentedAssignment<'_>> {
-    let hashes = comment_rest.bytes().take_while(|&b| b == b'#').count();
-    if hashes == 0 {
+    if !comment_rest.starts_with('#') {
         return None;
     }
-    let after_hashes = &comment_rest[hashes..];
-    let inner_ws_len = count_horizontal_ws(after_hashes.as_bytes());
-    let candidate = &after_hashes[inner_ws_len..];
+    // Lines commented out twice (`# # KEY=value`) count as well.
+    let candidate = comment_rest.trim_start_matches(|c: char| c == '#' || c.is_whitespace());
 
     let (has_export, export_len) = strip_export_prefix(candidate);
     let after_export = &candidate[export_len..];
     let eq_rel = after_export.find('=')?;
     let key = after_export[..eq_rel].trim_end_matches([' ', '\t']);
     is_valid_key(key).then_some(CommentedAssignment {
-        hash_and_ws: &comment_rest[..hashes + inner_ws_len],
+        hash_and_ws: &comment_rest[..comment_rest.len() - candidate.len()],
         has_export,
         key,
+        value: &after_export[eq_rel + 1..],
     })
+}
+
+/// End of a commented-out assignment whose first line ends at `line_end`.
+///
+/// When its value opens a quote that a directly following comment line closes,
+/// the end of that line; otherwise `line_end`.
+fn commented_value_end(normalized: &str, line_end: usize, first_line: &str) -> usize {
+    let Some(assignment) = parse_commented_assignment(first_line) else {
+        return line_end;
+    };
+    let value = assignment.value.trim_start();
+    let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        return line_end;
+    };
+    if closes_quote(&value[1..], quote) {
+        return line_end;
+    }
+    let mut end = line_end;
+    for raw in normalized[line_end..].split('\n').skip(1) {
+        if !raw.trim_start().starts_with('#') {
+            break;
+        }
+        end += 1 + raw.len();
+        if closes_quote(raw, quote) {
+            return end;
+        }
+    }
+    line_end
+}
+
+/// Whether `text` contains `quote`, ignoring backslash escapes in double quotes.
+fn closes_quote(text: &str, quote: char) -> bool {
+    let mut escaped = false;
+    for c in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote == '"' {
+            escaped = true;
+        } else if c == quote {
+            return true;
+        }
+    }
+    false
 }
 
 /// Scrubs commented-out `KEY=VALUE` / `export KEY=VALUE` assignments immediately
@@ -765,6 +814,7 @@ fn scrub_commented_assignment(leading_ws: &str, comment_rest: &str) -> Option<St
         hash_and_ws,
         has_export,
         key,
+        ..
     } = parse_commented_assignment(comment_rest)?;
     let export_prefix = if has_export { "export " } else { "" };
     Some(format!("{leading_ws}{hash_and_ws}{export_prefix}{key}="))
@@ -1415,5 +1465,42 @@ B=2
         );
         let only_prose = parse_env("# hunter2\n").expect("parse");
         assert_eq!(only_prose.to_example_string_with_mode(false, true), "");
+    }
+
+    // TC-17-01: commented-out multiline values and double comments are caught.
+    #[test]
+    fn tc_17_01_commented_multiline_and_double_comments_are_scrubbed() {
+        let input = "\
+# DB_PASSWORD=\"-----BEGIN KEY-----
+# hunter2 \\\" body
+# -----END KEY-----\" # old
+# kept prose
+# # MULTI_LOCAL=hunter2
+#\u{a0}DB_PASSWORD=hunter2
+# OTHER='first
+# hunter2'
+# token sk-proj-abc
+A=1
+";
+        let example = generate_example(input).expect("example");
+        assert_eq!(
+            example,
+            "# DB_PASSWORD=\n# kept prose\n# # MULTI_LOCAL=\n#\u{a0}DB_PASSWORD=\n# OTHER=\n# token sk-proj-abc\nA=\n"
+        );
+        let parsed = parse_env(input).expect("parse");
+        assert_eq!(parsed.scan_suspicious_comment_lines(), vec![9]);
+        assert_eq!(
+            strip(input),
+            "# kept prose\n# OTHER='first\n# hunter2'\n# token sk-proj-abc\nA=1\n"
+        );
+        let with_locals = format!("{input}DB_PASSWORD=1\nMULTI_LOCAL=2\n");
+        assert_eq!(
+            merge(&strip(&with_locals), Some(&with_locals)).0,
+            with_locals
+        );
+
+        // A quote that never closes must not swallow unrelated comments.
+        let open = "# A=\"x\n# prose\nB=1\n";
+        assert_eq!(generate_example(open).expect("ok"), "# A=\n# prose\nB=\n");
     }
 }

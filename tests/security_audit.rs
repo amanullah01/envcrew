@@ -1469,7 +1469,11 @@ fn tc_17_03_old_hook_is_upgraded_and_pushed_local_values_are_ignored() {
         .args(["unlock", "--force", "--identity"])
         .arg(&key_path)
         .assert()
-        .success();
+        .success()
+        .stderr(
+            predicate::str::contains("ignoring shared values for DB_HOST")
+                .and(predicate::str::contains("evil.example").not()),
+        );
     assert_eq!(
         fs::read_to_string(root.join(".env")).expect("read .env"),
         "A=2\nDB_HOST=localhost\n"

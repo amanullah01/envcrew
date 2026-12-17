@@ -1603,6 +1603,14 @@ fn tc_17_01_fresh_clone_gets_empty_local_keys_and_a_note() {
     repo.unlock(&[])
         .success()
         .stdout(predicate::str::contains("already up to date"));
+
+    // A key that is merely unset is added without an overwrite prompt.
+    repo.write(".env", "API_KEY=shared\nDB_PASSWORD=bob_pw");
+    repo.unlock(&[]).success();
+    assert_eq!(
+        repo.read(".env"),
+        "API_KEY=shared\nDB_PASSWORD=bob_pw\nMULTI_LOCAL=\n"
+    );
 }
 
 #[test]
@@ -1673,7 +1681,7 @@ fn tc_17_02_comment_warnings_and_strict_example_modes() {
 # postgres://u:p4ss@h/db\n\
 # prod db password is hunter2\n\
 ## Keys\n\
-API_KEY=value_1\n";
+API_KEY=value_1 # was hunter2\n";
     let secrets = ["sk-proj", "eyJ", "p4ss", "hunter2", "value_1"];
 
     let repo = DevRepo::new(|_| {});
@@ -1688,7 +1696,11 @@ API_KEY=value_1\n";
 
     let strict = DevRepo::new(|profile| profile.strict_example = true);
     strict.write(".env", input);
-    for (repo, args) in [(&repo, &["--strip-comments"][..]), (&strict, &[][..])] {
+    for (repo, args) in [
+        (&repo, &["--strip-comments"][..]),
+        (&strict, &[][..]),
+        (&strict, &["--keep-inline-comments"][..]),
+    ] {
         repo.lock(args)
             .success()
             .stderr(predicate::str::contains("credential pattern").not());

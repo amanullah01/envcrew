@@ -138,7 +138,7 @@ pub enum ConfigError {
     /// Location only — never the offending source line or value (serde
     /// messages quote values), which could be a secret if the file is not
     /// really a config.
-    #[error("failed to parse `.envlock.toml` at line {line}, column {column} (invalid TOML or unexpected value)")]
+    #[error("failed to parse `.envlock.toml` at line {line}, column {column} (invalid TOML, unknown setting or unexpected value)")]
     ParseError { line: usize, column: usize },
     #[error("failed to serialize `.envlock.toml`: {0}")]
     SerializeError(#[from] toml::ser::Error),
@@ -159,7 +159,11 @@ pub struct EnvlockConfig {
 }
 
 /// One `[env.<name>]` section.
+///
+/// Unknown settings are errors: a misspelled `local_keys` or `sign` must not
+/// silently turn a protection off.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct EnvProfile {
     pub file: PathBuf,
     pub encrypted: PathBuf,
@@ -586,13 +590,12 @@ fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), Co
     Ok(())
 }
 
-/// Whether an environment name denotes production: `prod`, `production`, or a
-/// `prod-` / `prod_` / `-prod` / `_prod` segment at either end (any case).
-/// Names such as `product-demo` are not production.
+/// Whether a `-` / `_` separated segment of an environment name is `prod` or
+/// `production` (any case). Names such as `product-demo` are not production.
 fn is_production_env(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let is_prod = |segment: Option<&str>| matches!(segment, Some("prod" | "production"));
-    is_prod(lower.split(['-', '_']).next()) || is_prod(lower.rsplit(['-', '_']).next())
+    name.split(['-', '_']).any(|segment| {
+        segment.eq_ignore_ascii_case("prod") || segment.eq_ignore_ascii_case("production")
+    })
 }
 
 /// Validate `local_keys` names, and refuse them on production environments,
@@ -1291,6 +1294,7 @@ recipients = []
             "prod_eu",
             "eu-prod",
             "eu_prod",
+            "eu-prod-1",
             "Production-eu",
         ] {
             let err = config_with_local_keys(env, "[\"DB_PASSWORD\"]").expect_err(env);
@@ -1329,6 +1333,19 @@ recipients = []
         };
         config_with_local_keys("dev", &list(MAX_LOCAL_KEYS)).expect("limit is allowed");
         config_with_local_keys("dev", &list(MAX_LOCAL_KEYS + 1)).expect_err("over the limit");
+    }
+
+    // A misspelled setting must not silently disable a protection.
+    #[test]
+    fn tc_17_01_unknown_env_settings_are_rejected() {
+        for typo in ["local_key = [\"hunter2\"]", "signed = true"] {
+            let err = EnvlockConfig::from_toml_str(&format!(
+                "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\n{typo}\n"
+            ))
+            .expect_err(typo);
+            assert!(err.to_string().contains("line 5"), "{err}");
+            assert!(!format!("{err:?}").contains("hunter2"));
+        }
     }
 
     #[test]
