@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `envlock lock --sign [--identity <PATH>]` and `sign = true` on `[env.<name>]` (`FEAT-16`) write an OpenSSH `SSHSIG` signature to `<encrypted>.sig`. Unsigned `lock` still never reads a private key.
+- `envlock unlock --verify-signer <SHA256:...>` and `ENVLOCK_ALLOWED_SIGNERS` (`FEAT-16`) require a signature from a listed key.
+- `envlock trust --require-signature` / `--allow-signer <ALIAS_OR_FP>` (`FEAT-16`) store the same policy outside the repository; `--status` shows it and `--revoke` also accepts a signer fingerprint.
+
+### Changed
+
+- `envlock init` adds `!.env.enc.sig` and `!.env.*.enc.sig` to `.gitignore`, and the pre-commit hook validates staged `.enc.sig` files. Re-run `envlock init --hook` in existing repositories.
+- Minimum supported Rust version is now `1.89`. The declared `1.80` was already out of date (locked dependencies needed `1.88`).
+
+### Security
+
+- Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
+
 ## [0.2.1] - 2026-12-17
 
 Wave 7 security hardening release (`FEAT-14`–`FEAT-15`).

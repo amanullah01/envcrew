@@ -5,7 +5,7 @@
 [![CI](https://github.com/amanullah01/envlock/actions/workflows/ci.yml/badge.svg)](https://github.com/amanullah01/envlock/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/amanullah01/envlock?label=release&color=brightgreen)](https://github.com/amanullah01/envlock/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Rust: 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust: 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Linux | macOS | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational.svg)](#installation)
 
 `envlock` is a single static cross-platform Rust CLI (**macOS**, **Linux**, and **Windows**) that encrypts local `.env` files into Git-safe `.env.enc` files using modern [`age`](https://age-encryption.org/) encryption backed by your teammates' existing GitHub SSH public keys (`ssh-ed25519`, `ssh-rsa`) or native `age1...` keys. It also keeps `.env.example` automatically synchronized and catches missing or extra environment variables in CI/CD.
@@ -94,7 +94,7 @@ envlock --version
 > [!NOTE]
 > **Windows NTFS Permissions:** Unlike Unix (`0600` mode bits), Windows relies on per-user profile NTFS Access Control Lists (ACLs) to protect decrypted `.env` files and `%APPDATA%\envlock\trusted.toml`. On multi-user Windows hosts, keep repositories inside your private `%USERPROFILE%` directory (or restrict directory ACLs explicitly with `icacls`) so other local accounts cannot read unlocked `.env` files.
 
-### Build from Source (Optional — Rust `1.80+`)
+### Build from Source (Optional — Rust `1.89+`)
 
 ```bash
 # Install a pinned release tag with Cargo (substitute the latest tag from GitHub Releases)
@@ -179,7 +179,7 @@ envlock check --ci
 $ envlock init --hook
 ok: initialized `envlock` for environment `dev`
   recipient: aman (ssh, SHA256:eC1wKLLOgtDH5Km46wvhlgPXw7k7g9eVYZo+zbwtB44)
-  .gitignore: added 6 secret-protection pattern(s)
+  .gitignore: added 8 secret-protection pattern(s)
   pre-commit hook: installed at `.git/hooks/pre-commit`
   next: run `envlock add @teammate` or `envlock lock`
 
@@ -258,10 +258,32 @@ Every environment-scoped command accepts `-e, --env <NAME>` (defaults to `dev`, 
 | `envlock init [--env <ENV>] [--hook] [--name <ALIAS>] [--key <TARGET>] [--yes]` | Initialize `.envlock.toml` offline, seed local recipient and path trust (`trusted.toml` v2), ensure `.gitignore` ignores plaintext `.env` files, and optionally install `.git/hooks/pre-commit` (warns if pinning `ssh-rsa`). |
 | `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes] [--all-keys]` | Pin a recipient key from `@github_username`, a `.pub` file path, or a raw `ssh-ed25519` / `ssh-rsa` / `age1...` string after SHA-256 fingerprint confirmation, and record local trust in `trusted.toml` (warns if pinning `ssh-rsa`). When a target yields multiple keys, interactive mode prompts `Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]:`; automated `--yes` requires `--all-keys` to pin all keys. |
 | `envlock remove <ALIAS> [--env <ENV>] [--all]` | Remove a recipient from an environment (or all environments), revoke their alias in local `trusted.toml`, and display mandatory re-encryption + credential-rotation guidance. |
-| `envlock lock [--env <ENV>] [--yes] [--trust-fingerprint <SHA256:...>]... [--keep-inline-comments]` | Print every recipient's `SHA256:...` fingerprint, audit against out-of-repo `trusted.toml` v2 (requiring typed `<alias>` on `KEY CHANGED`, `[y/N]` on `New`, and acknowledging `Removed`/path changes; `--yes` **never** auto-trusts new or rotated fingerprints—pass `--trust-fingerprint` or run `envlock trust`), encrypt `.env` -> `.env.enc` offline, and losslessly regenerate `.env.example` (scrubbing commented-out `KEY=VAL` lines and stripping inline `# comments` by default; pass `--keep-inline-comments` to retain safe inline notes, watching `stderr` for line-number-only warnings). |
-| `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--yes]` | Inspect (`--status`), seed/approve (interactive or `--yes` for non-`KeyChanged` fresh clones), or revoke (`--revoke <ALIAS>`) out-of-repo alias-bound recipient and path trust in `trusted.toml` 100% offline. |
-| `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` | Verify `.envlock.toml` paths against locally pinned paths in `trusted.toml` (refusing `--force` if paths diverged), then decrypt `.env.enc` -> `.env` (`0600` on Unix), warning before overwriting local changes unless `--force` is passed. |
+| `envlock lock [--env <ENV>] [--yes] [--trust-fingerprint <SHA256:...>]... [--keep-inline-comments] [--sign] [--identity <PATH>]` | Print every recipient's `SHA256:...` fingerprint, audit against out-of-repo `trusted.toml` v2 (requiring typed `<alias>` on `KEY CHANGED`, `[y/N]` on `New`, and acknowledging `Removed`/path changes; `--yes` **never** auto-trusts new or rotated fingerprints—pass `--trust-fingerprint` or run `envlock trust`), encrypt `.env` -> `.env.enc` offline, and losslessly regenerate `.env.example` (scrubbing commented-out `KEY=VAL` lines and stripping inline `# comments` by default; pass `--keep-inline-comments` to retain safe inline notes, watching `stderr` for line-number-only warnings). With `--sign` (or `sign = true`), also write an OpenSSH `SSHSIG` signature to `<encrypted>.sig` using your `ssh-ed25519` key. |
+| `envlock trust [--env <ENV>] [--status] [--revoke <ALIAS>] [--require-signature] [--allow-signer <ALIAS_OR_FP>]... [--yes]` | Inspect (`--status`), seed/approve (interactive or `--yes` for non-`KeyChanged` fresh clones), or revoke (`--revoke <ALIAS>`) out-of-repo alias-bound recipient and path trust in `trusted.toml` 100% offline. `--require-signature` / `--allow-signer` make `unlock` in this clone demand a signature; `--revoke` also accepts a signer's `SHA256:...` fingerprint. |
+| `envlock unlock [--env <ENV>] [--identity <PATH>] [--force] [--verify-signer <SHA256:...>]...` | Verify `.envlock.toml` paths against locally pinned paths in `trusted.toml` (refusing `--force` if paths diverged), verify `<encrypted>.sig` whenever a signer policy applies or the file exists, then decrypt `.env.enc` -> `.env` (`0600` on Unix), warning before overwriting local changes unless `--force` is passed. |
 | `envlock check [--env <ENV>] [--ci]` | Compare keys between `.env.example` and `.env` across LF/CRLF without printing secret values; exits `1` if keys drifted. |
+
+### Signed Environments (`lock --sign`)
+
+`age` encryption hides secrets but does not prove who encrypted them: anyone who can push and read `.envlock.toml` could replace `.env.prod.enc` with their own values. Signing closes that gap.
+
+```bash
+# Tech lead: sign with ~/.ssh/id_ed25519 (or -i <key>), then commit both files
+envlock lock --env prod --sign
+git add .env.prod.enc .env.prod.enc.sig
+
+# Server with a persistent clone: pin the allowed signer once, outside the repository
+envlock trust --env prod --require-signature --allow-signer aman
+
+# Stateless CI: pass the fingerprint from your CI settings, never from the repository
+ENVLOCK_ALLOWED_SIGNERS="SHA256:..." envlock unlock --env prod --force
+```
+
+* **Who may sign:** `--verify-signer`, else `ENVLOCK_ALLOWED_SIGNERS`, else `allowed_signers` in `trusted.toml`, else (when a signature is required or present) your locally trusted recipients. With no local policy at all, `unlock` falls back to the keys in `.envlock.toml` and warns, because an attacker can edit that file.
+* **`sign = true` alone is not protection.** It makes `lock` sign, but someone with push access can delete it. Production must also use one of the out-of-repo options above.
+* **Signing keys:** the signer must be an `ssh-ed25519` recipient of that environment. `ssh-rsa` and `age1...` keys cannot sign. Unsigned `envlock lock` never reads a private key.
+* **Upgrading:** run `envlock init --hook` once in existing repositories so `.gitignore` and the pre-commit hook accept `.enc.sig` files.
+* **Not covered:** a signature proves who signed a file for an environment, not that it is the newest version. Someone with push access can restore an older pair you signed, so keep branch protection on.
 
 ### Private Key Discovery Order (`envlock unlock`)
 
@@ -296,6 +318,7 @@ recipients = ["aman", "teammate"]
 file = ".env.prod"
 encrypted = ".env.prod.enc"
 recipients = ["aman", "prod-ci"]
+sign = true   # optional: `envlock lock --env prod` always writes .env.prod.enc.sig
 ```
 
 Rules enforced on load: `version` must be `1`; environment names and file suffixes must be single-token `1..=32` `[A-Za-z0-9_-]` strings (zero dots, blocking multi-extension names and executable/web/config suffixes such as `php*`, `phtml`, `js`, `html`, `sh`, `conf`, `enc`, `example`, `sig`, `tmp`); `file`/`encrypted`/`example` must be unique relative paths inside the repository matching `.env` / `.env.<suffix>`, `.env.enc` / `.env.<suffix>.enc`, and `.env.example` / `.env.<suffix>.example`, and `file` cannot target HTTP public web-root directories (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) while monorepo app folders (`apps/web/.env`, `services/api/.env.staging`) remain allowed; every alias in `[env.*].recipients` must exist in `[recipients]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
@@ -304,15 +327,17 @@ Rules enforced on load: `version` must be `1`; environment names and file suffix
 
 ## Security Model
 
-1. **Audited Cryptography (`age` v1):** Uses the Rust [`age`](https://crates.io/crates/age) crate (`ssh` + `armor` features) exclusively in-process—zero custom crypto and zero shelling out to external `ssh`, `age`, or `git` binaries.
+1. **Audited Cryptography (`age` v1):** Uses the Rust [`age`](https://crates.io/crates/age) crate (`ssh` + `armor` features) for encryption and the RustCrypto [`ssh-key`](https://crates.io/crates/ssh-key) crate (`ssh-ed25519` `SSHSIG`) for signatures, exclusively in-process—zero custom crypto and zero shelling out to external `ssh`, `age`, or `git` binaries.
 2. **Trust-On-First-Use (TOFU) Key Pinning & Out-of-Repo Trust Store (`trusted.toml` v2):** `envlock` fetches `https://github.com/<user>.keys` **only** during `envlock add @user`, displays the OpenSSH-compatible `SHA256:...` fingerprint for verification, pins the exact public key string in `.envlock.toml`, and records alias-bound `alias -> SHA256:...` bindings plus pinned `(file, encrypted)` paths per `(canonical_repo_path, env)` in `<CONFIG_DIR>/envlock/trusted.toml` (`version = 2`, migrating `v1` stores seamlessly on load; `0600` permissions on Unix; directory overridable via `ENVLOCK_CONFIG_DIR`). `envlock init` and `envlock add` seed local trust automatically, `envlock remove` revokes the removed alias from `trusted.toml`, and `envlock trust` provides 100% offline status inspection (`--status`), fresh-clone approval, and alias revocation (`--revoke`). During `envlock lock`, every recipient's `SHA256:...` fingerprint is printed and audited: a swapped key under an existing alias prints `KEY CHANGED` (`was` vs `now`) and requires typing the `<alias>` verbatim, a new recipient prompts `[y/N]`, an externally removed recipient warns against silent self-lockout, and `--yes` **never** auto-approves new or rotated fingerprints (automation must pass explicit `--trust-fingerprint <SHA256:...>`). During `envlock unlock`, previously pinned `(file, encrypted)` paths are verified before decryption (refusing `--force` if `.envlock.toml` paths diverged). `lock`, `unlock`, `trust`, and `check` are **100% offline**.
 3. **Strict Recipient Allowlist (Zero Plugin Execution):** Only `age1...` (native x25519), `ssh-ed25519`, and `ssh-rsa` keys are accepted. `age1plugin...`, `ecdsa-*`, and hardware `sk-*` keys are explicitly rejected or skipped to prevent arbitrary binary execution. *(`ssh-rsa` warning: `envlock init` and `envlock add` emit a non-fatal `stderr` warning whenever pinning an `ssh-rsa` key because `age`'s transitive `rsa` dependency carries local timing advisory `RUSTSEC-2023-0071`; prefer `ssh-ed25519` or native `age1...` keys, as `ssh-rsa` support is planned for deprecation in `v1.0`.)*
 4. **Local File, Atomic `.envlock-tmp` Writes, Zeroization & `.env.example` Hygiene:** Unlocked `.env` files and `<CONFIG_DIR>/envlock/trusted.toml` are written atomically via an exclusive sibling temp file (`<filename>.envlock-tmp`, `create_new(true)`, `sync_all()`, and `rename()`) with `0600` (`rw-------`) permissions on Unix, refusing symlinks at both temp and destination paths. Decrypted plaintext buffers, inline secret keys, and SSH passphrases are wrapped in `zeroize::Zeroizing` so secret bytes are wiped from memory on drop, and error/diff outputs never echo plaintext secret values. When generating `.env.example`, `envlock lock` scrubs commented-out variable assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`) and strips inline `# comments` on assignments by default (opt in with `--keep-inline-comments`), while emitting an `INV-SEC-08`-safe line-number-only warning on `stderr` if any kept full-line comment matches a high-confidence credential prefix (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
-5. **Hardened Pre-Commit Plaintext Guard (`envlock init --hook`):** The LF-normalized `.git/hooks/pre-commit` hook runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths such as `servicé/.env` and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr`, blocking `.ENV`), and inspects staged `.env*.enc` blobs to confirm they begin with `-----BEGIN AGE ENCRYPTED FILE-----`. Re-running `envlock init --hook` idempotently upgrades older hooks.
+5. **Hardened Pre-Commit Plaintext Guard (`envlock init --hook`):** The LF-normalized `.git/hooks/pre-commit` hook runs `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR` (catching non-ASCII paths such as `servicé/.env` and `git mv` renames), matches basenames case-insensitively (`LC_ALL=C tr`, blocking `.ENV`), and inspects staged `.env*.enc` blobs to confirm they begin with `-----BEGIN AGE ENCRYPTED FILE-----`, and staged `.env*.enc.sig` blobs to confirm they are complete `SSH SIGNATURE` armor. Re-running `envlock init --hook` idempotently upgrades older hooks.
 6. **Offboarding & Git History Reality:** Removing a recipient via `envlock remove` prevents them from decrypting *future* `.env.enc` commits after you run `envlock lock`, **not** historical Git commits they already pulled. Always rotate sensitive credentials when offboarding a team member.
 7. **Zero Telemetry:** `envlock` sends zero analytics, crash reports, or usage telemetry.
 8. **Path, Role & Hierarchical `.gitignore` Safety:** Aliases and paths containing control or text-direction characters are rejected. `.envlock.toml` enforces single-token `1..=32` `[A-Za-z0-9_-]` `.env.<suffix>` / `.env.<suffix>.enc` / `.env.<suffix>.example` filename roles (zero dots; executable/web/config suffixes refused) and blocks HTTP web-root directories (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) in `file` so ciphertext, examples, or unlocked secrets can never drop web shells or overwrite repository scripts/code. Inside Git repositories, `lock` and `unlock` evaluate real hierarchical `gitignore(5)` precedence via the pure-Rust `ignore` crate across `.git/info/exclude`, root `.gitignore`, and nested ancestor `.gitignore` files (verifying the target `file`, its sibling `<filename>.envlock-tmp`, root `.env`, and root `.env.local`, blocking `!**/.env`, anchored misses, and nested negations), and all commands refuse symlinks or paths escaping the repository root.
 9. **CI & Release Supply-Chain Hardening:** GitHub Actions workflows pin every `uses:` action to an immutable 40-character commit SHA (maintained via `.github/dependabot.yml`), run `cargo audit` and case-insensitive `.env` leak checks in CI, and publish release artifacts from uncached builds with least-privilege permissions (`contents: read` globally, write/OIDC scoped solely to `publish`), `SHA256SUMS.txt` checksums, and [`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance) attestations.
+
+10. **Sender Verification (`SSHSIG`):** Signatures are bound to the environment (`envlock-v1:<env>`), so a signed `staging` file cannot be replayed as `prod`. `unlock` verifies before loading your private key or decrypting, and a malformed allowlist is an error rather than being skipped. See [Signed Environments](#signed-environments-lock---sign).
 
 ### Threat Model at a Glance
 
@@ -321,6 +346,7 @@ Rules enforced on load: `version` must be `1`; environment names and file suffix
 | Plaintext `.env` committed by accident | Hierarchical `.gitignore` evaluation (`ignore` crate across `.git/info/exclude`, root `.gitignore`, and nested `.gitignore`s enforced at `init`, `lock`, and `unlock`, blocking `!**/.env`, anchored misses, and nested negations) plus the hardened `envlock init --hook` pre-commit block (non-ASCII paths, `.ENV`, `git mv` renames, and `.env*.enc` `age` armor verification) |
 | Arbitrary repo file overwrite or web-shell drop via hostile `.envlock.toml` | Strict single-token `1..=32` `[A-Za-z0-9_-]` `.env.<suffix>` (zero dots; executable/web/config suffixes refused), HTTP web-root directory refusal (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`), `.env.<suffix>.enc`, and `.env.<suffix>.example` role validation in `config.rs` |
 | Silent recipient injection, key swap, or silent lockout in `.envlock.toml` | Out-of-repo alias-bound trust store (`<CONFIG_DIR>/envlock/trusted.toml` v2, `0600`) + `KEY CHANGED` typed-alias gate, `Removed` lockout warning, `--trust-fingerprint` explicit allowlist (`--yes` never auto-trusts keys), `unlock` pinned-path guard, and `envlock trust` offline audit, paired with `.github/CODEOWNERS` review |
+| Forged `.env*.enc` pushed by someone who only knows the public keys | `lock --sign` + out-of-repo `--verify-signer` / `ENVLOCK_ALLOWED_SIGNERS` / `envlock trust --allow-signer`; unsigned, wrongly signed, and cross-environment files are refused before decryption |
 | Swapped or malicious GitHub key / over-pinned old keys | TOFU fingerprint confirmation + selective multi-key prompt (`[1]`, `1,2`, `all`, `--all-keys`) at `add` time; keys pinned verbatim, never re-fetched |
 | Network attacker during `lock`/`unlock` | Those commands make no network calls; the only fetch (`add @user`) uses HTTPS via `rustls` |
 | Malicious recipient type triggering plugin execution | `age1plugin…`, `ecdsa-*`, and `sk-*` keys rejected; no external binaries are ever spawned |
@@ -331,7 +357,7 @@ Rules enforced on load: `version` must be `1`; environment names and file suffix
 
 ### Team Best Practice: Protect `.envlock.toml`, `.env*.enc` & `.gitignore` with `.github/CODEOWNERS`
 
-Because `.envlock.toml` defines recipient keys and target paths while `.env*.enc` carries encrypted environment payloads (and `age` encryption alone does not authenticate which repo contributor produced a ciphertext prior to Wave 8 `SSHSIG` signing), teams should pair `envlock`'s local recipient trust store (`<CONFIG_DIR>/envlock/trusted.toml`) with `.github/CODEOWNERS` rules and protected-branch reviews:
+Because `.envlock.toml` defines recipient keys and target paths while `.env*.enc` carries encrypted environment payloads (and `age` encryption alone does not authenticate which repo contributor produced a ciphertext unless you use [signing](#signed-environments-lock---sign)), teams should pair `envlock`'s local recipient trust store (`<CONFIG_DIR>/envlock/trusted.toml`) with `.github/CODEOWNERS` rules and protected-branch reviews:
 
 ```text
 # .github/CODEOWNERS — require lead/security review for config, ciphertexts & Git guardrails
@@ -413,7 +439,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **6** | `FEAT-13` | Selective multi-key pinning, atomic/zeroized secret I/O & CI/release supply-chain hardening | `COMPLETED` | [#20](https://github.com/amanullah01/envlock/pull/20) |
 | **7** | `FEAT-14` | Strict single-token `.env.<suffix>` & web-root path validation + hierarchical `ignore` `.gitignore` engine | `COMPLETED` | [#34](https://github.com/amanullah01/envlock/pull/34) |
 | **7** | `FEAT-15` | Alias-bound `trusted.toml` v2, `envlock trust` CLI, `--trust-fingerprint` & key-swap/lockout guards | `COMPLETED` | [#35](https://github.com/amanullah01/envlock/pull/35) |
-| **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envlock-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `PLANNED` | `v0.3.0` |
+| **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envlock-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `TESTING` | `v0.3.0` |
 | **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `PLANNED` | `v0.3.0` |
 
 Before opening any Pull Request, ensure all checks pass cleanly:

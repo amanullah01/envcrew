@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
 > **Total Tracked Test Cases:** `62` (`TC-01-01` – `TC-17-04`)
-> **Test Cases Passed:** `55 / 62` (`88.7%` — Wave 1–7 (`FEAT-01`..`FEAT-15`) `PASSED`; `7` Wave 8 `PENDING`)
+> **Test Cases Passed:** `58 / 62` (`93.5%` — `FEAT-01`..`FEAT-16` `PASSED`; `4` `FEAT-17` `PENDING`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -209,9 +209,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-16-01` | Unit (`signing.rs`) | Pure-Rust `SSHSIG` (`envlock-v1:<env>`) sign & verify (`N2`) | Sign ciphertext with unencrypted & passphrase-protected `ssh-ed25519` keys; test tampered ciphertext, untrusted signer, and `staging` -> `prod` cross-env replay | Valid signer passes and returns `SHA256:...`; tampered payload, wrong signer, and cross-env replay fail with typed `SigningError` | `PENDING` |
-| `TC-16-02` | CLI (`lock`, `unlock`, `trust`, `git`) | Opt-in `--sign`, stateless/stateful `unlock` verification & `.enc.sig` gitignore (`N2`) | Test `lock --sign` / `sign = true`, `unlock --verify-signer` / `ENVLOCK_ALLOWED_SIGNERS`, `trust --require-signature --allow-signer`, and `init --hook` `.gitignore` / hook `.enc.sig` handling | Signed environments verify cleanly; `.enc.sig` is un-ignored and passes hook; default unsigned `lock` remains zero-private-key | `PENDING` |
-| `TC-16-03` | E2E Security (`security_audit.rs`) | Forged `.env.prod.enc` replacement reproduction (`N2`) | Teammate `sarah` pushes (a) unsigned `.env.prod.enc`, (b) `.env.prod.enc` signed by `sarah`, (c) `.envlock.toml` edited to `sign = false` with `.sig` deleted, and (d) replayed `aman` `staging` `.sig` | `prod-server` `envlock unlock --env prod --force` rejects all four attacks before modifying `.env.prod` | `PENDING` |
+| `TC-16-01` | Unit (`signing.rs`, `tests/signing_ssh.rs`) | Pure-Rust `SSHSIG` (`envlock-v1:<env>`) sign & verify (`N2`) | Sign ciphertext with unencrypted & passphrase-protected `ssh-ed25519` keys; test tampered ciphertext, untrusted signer, and `staging` -> `prod` cross-env replay | Valid signer passes and returns `SHA256:...`; tampered payload, wrong signer, and cross-env replay fail with typed `SigningError` | `PASSED` |
+| `TC-16-02` | CLI (`tests/signing_cli.rs`: `lock`, `unlock`, `trust`, `git`) | Opt-in `--sign`, stateless/stateful `unlock` verification & `.enc.sig` gitignore (`N2`) | Test `lock --sign` / `sign = true`, `unlock --verify-signer` / `ENVLOCK_ALLOWED_SIGNERS`, `trust --require-signature --allow-signer`, and `init --hook` `.gitignore` / hook `.enc.sig` handling | Signed environments verify cleanly; `.enc.sig` is un-ignored and passes hook; default unsigned `lock` remains zero-private-key | `PASSED` |
+| `TC-16-03` | E2E Security (`security_audit.rs`) | Forged `.env.prod.enc` replacement reproduction (`N2`) | Teammate `sarah` pushes (a) unsigned `.env.prod.enc`, (b) `.env.prod.enc` signed by `sarah`, (c) `.envlock.toml` edited to `sign = false` with `.sig` deleted, and (d) replayed `aman` `staging` `.sig` | `prod-server` `envlock unlock --env prod --force` rejects all four attacks before modifying `.env.prod` | `PASSED` |
 
 ---
 

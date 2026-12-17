@@ -89,10 +89,10 @@ pub enum Commands {
         /// Strip prose comments from `.env.example` (retaining only `# ---` / `## ` section headers) (planned in `FEAT-17`)
         #[arg(long)]
         strip_comments: bool,
-        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (planned in `FEAT-16`)
+        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (`FEAT-16`)
         #[arg(long)]
         sign: bool,
-        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (planned in `FEAT-16`)
+        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (`FEAT-16`)
         #[arg(short, long)]
         identity: Option<PathBuf>,
     },
@@ -107,10 +107,10 @@ pub enum Commands {
         /// Revoke a recipient alias from local `trusted.toml` for `--env`
         #[arg(long, value_name = "ALIAS")]
         revoke: Option<String>,
-        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (planned in `FEAT-16`)
+        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (`FEAT-16`)
         #[arg(long)]
         require_signature: bool,
-        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (planned in `FEAT-16`)
+        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (`FEAT-16`)
         #[arg(long = "allow-signer")]
         allow_signers: Vec<String>,
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
@@ -128,7 +128,7 @@ pub enum Commands {
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
-        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (planned in `FEAT-16`)
+        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (`FEAT-16`)
         #[arg(long = "verify-signer")]
         verify_signers: Vec<String>,
     },
@@ -540,4 +540,21 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
      * Explicit `--verify-signer <SHA256:...>` flags or `ENVLOCK_ALLOWED_SIGNERS` comma-separated env var (highest precedence; ideal for stateless CI/CD and systemd servers).
      * Else `trusted.toml` `allowed_signers` for `(canonical_repo_root, env)` when non-empty.
      * Else (when `trusted.toml` `require_signature == true`, `profile.sign == true`, or `<encrypted>.sig` exists on disk): trusted `ssh-ed25519` recipient fingerprints for `(repo, env)`.
+     * `require_signature == true` uses out-of-repo trusted recipients only and refuses when there are none. In the `profile.sign` / `.sig`-present cases without any local trust record, recipients from `.envlock.toml` are used with a `stderr` warning.
+     * Flags override the env var. Malformed entries fail closed; an empty `ENVLOCK_ALLOWED_SIGNERS` counts as unset and warns.
   2. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), parses `ssh_key::SshSig::from_pem(...)`, verifies `SshSig::verify` against `ciphertext` and `namespace = format!("envlock-v1:{env}")`, checks `allowed_signers.contains(&signer_fp)`, and aborts **before** `age` decryption or any touch to `paths.file` on failure.
+  3. Verification and decryption use the same in-memory bytes, after CRLF -> LF normalization so `core.autocrlf` checkouts verify.
+
+### 10.2 Implementation Decisions
+
+* **`ssh-key` `0.7`**, not `0.6`: `0.6` adds `crypto-bigint 0.5` to `Cargo.lock` (`RUSTSEC-2026-0387`), which fails the `cargo audit` gate. This raises the MSRV to `1.89`.
+* **Accepted signatures:** `ssh-ed25519` with `sha512` only. Output is identical to `ssh-keygen -Y sign -n envlock-v1:<env>` (tested).
+* **Signing order in `lock`:** the key is loaded after all trust gates and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
+* **Unsigned re-lock** deletes an outdated `<encrypted>.sig` and warns, since the pair would no longer verify.
+* **Revocation:** revoking an alias, or a `SHA256:...` fingerprint, also removes it from `allowed_signers`. Emptying that list sets `require_signature`, so revocation never disables verification.
+* **Key rotation** approved through `KEY CHANGED` does not alter `allowed_signers`; signer authority is granted only by `--allow-signer`.
+
+### 10.3 Known Limits
+
+* **Rollback:** an older `.enc` + `.sig` pair signed for the same environment still verifies. Branch protection covers this.
+* **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies if the server can decrypt it.
