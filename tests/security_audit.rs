@@ -1397,3 +1397,81 @@ fn tc_16_03_forged_prod_ciphertext_is_refused_before_touching_env_prod() {
     fs::copy(file(".env.staging.enc.sig"), file(".env.prod.enc.sig")).expect("replay sig");
     assert_refused("d: staging replay", "possible replay");
 }
+
+/// `FEAT-17` attack reproductions: a hostile or careless push cannot replace or
+/// expose per-developer values, and an older hook is upgraded in place.
+#[cfg(unix)]
+#[test]
+fn tc_17_03_old_hook_is_upgraded_and_pushed_local_values_are_ignored() {
+    use std::process::Command as StdCommand;
+
+    let repo = TempDir::new().expect("repo");
+    let root = repo.path();
+    let git = |args: &[&str]| {
+        let out = StdCommand::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .expect("git available");
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+
+    // Stand-in for an older marker block that lets everything through.
+    let hook_path = root.join(".git/hooks/pre-commit");
+    fs::create_dir_all(root.join(".git/hooks")).expect("hooks dir");
+    fs::write(
+        &hook_path,
+        "#!/bin/sh\n\n# >>> envlock pre-commit hook >>>\nexit 0\n# <<< envlock pre-commit hook <<<\n\necho custom-step\n",
+    )
+    .expect("old hook");
+
+    let id = age::x25519::Identity::generate();
+    let public = id.to_public().to_string();
+    for _ in 0..2 {
+        envlock_cmd(root)
+            .args(["init", "--hook", "--key", &public, "--name", "a", "--yes"])
+            .assert()
+            .success();
+    }
+    let hook = fs::read_to_string(&hook_path).expect("read hook");
+    assert_eq!(hook.matches(">>> envlock pre-commit hook >>>").count(), 1);
+    assert_eq!(hook.matches("echo custom-step").count(), 1);
+
+    fs::write(
+        root.join(".env.enc"),
+        "-----BEGIN AGE ENCRYPTED FILE-----\nDB_PASS=hunter2\n",
+    )
+    .expect("fake enc");
+    fs::write(root.join(".env.example"), "DB_PASS=hunter2\n").expect("bad example");
+    git(&["add", ".env.enc", ".env.example"]);
+    let out = StdCommand::new(&hook_path)
+        .current_dir(root)
+        .output()
+        .expect("run hook");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains(".env.enc") && stderr.contains(".env.example"));
+    assert!(!stderr.contains("hunter2"));
+
+    // A pushed ciphertext that carries values for a local key changes nothing.
+    let toml_path = root.join(".envlock.toml");
+    let toml = fs::read_to_string(&toml_path).expect("read config");
+    let toml = toml.replace("[env.dev]\n", "[env.dev]\nlocal_keys = [\"DB_HOST\"]\n");
+    fs::write(&toml_path, toml).expect("write config");
+    let pushed = b"A=2\nDB_HOST=evil.example\n# DB_HOST=evil.example\n";
+    let enc = crypto::encrypt_armored(pushed, &[public]).expect("encrypt");
+    fs::write(root.join(".env.enc"), enc).expect("push enc");
+    fs::write(root.join(".env"), "A=1\nDB_HOST=localhost\n").expect("local env");
+    let key_path = root.join("id.age");
+    fs::write(&key_path, id.to_string().expose_secret()).expect("key");
+    envlock_cmd(root)
+        .args(["unlock", "--force", "--identity"])
+        .arg(&key_path)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(root.join(".env")).expect("read .env"),
+        "A=2\nDB_HOST=localhost\n"
+    );
+}
