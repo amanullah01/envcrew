@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-15-alias-trust-v2-lock-guards` |
-| **PR Status** | `Pending` |
+| **PR Status** | `OPEN` ([#35](https://github.com/amanullah01/envlock/pull/35)) |
 | **Required Test Cases** | `TC-15-01` .. `TC-15-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-14](./FEAT-14-strict-path-roles-gitignore-engine.md) |
 | **Blocks (Features)** | [FEAT-16](./FEAT-16-sshsig-ciphertext-signing.md), [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -55,5 +55,5 @@ Remediate **Findings N3 (Medium), N4 (Medium), N5 (Low–Medium), N9 (Low), N10 
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Completed on `feat/FEAT-15-alias-trust-v2-lock-guards` (`Last Updated: 2026-12-17`). `TASK-15-01`..`TASK-15-04` implemented, `TC-15-01`..`TC-15-04` and full `fmt`/`clippy`/`test` gate (236 passed, 0 failed) + `teamwork_reviewer`/`teamwork_challenger` verified green, living docs synchronized; PR pending.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** Completed on `feat/FEAT-15-alias-trust-v2-lock-guards` (`Last Updated: 2026-12-17`). `TASK-15-01`..`TASK-15-04` implemented, `TC-15-01`..`TC-15-04` and full `fmt`/`clippy`/`test` gate (236 passed, 0 failed) + `teamwork_reviewer`/`teamwork_challenger` verified green, living docs synchronized, and PR opened to `main`.
+* **PR Link:** [#35](https://github.com/amanullah01/envlock/pull/35)
