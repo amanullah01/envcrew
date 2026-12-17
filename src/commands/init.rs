@@ -199,10 +199,20 @@ fn run_in_with_io<R: BufRead>(
     config
         .save_to_dir(repo_root)
         .context("failed to write `.envlock.toml`")?;
-    trust::record_trusted_recipients(
+
+    if raw_key.split_whitespace().next() == Some("ssh-rsa") {
+        eprintln!(
+            "{} pinned an `ssh-rsa` key (age's `rsa` crate dependency carries advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "warning:".yellow().bold()
+        );
+    }
+
+    let profile = config.profile(&env)?;
+    trust::upsert_trusted_env(
         repo_root,
         &env,
-        std::slice::from_ref(&fingerprint),
+        &[(alias.clone(), fingerprint.clone())],
+        (&profile.file, &profile.encrypted),
         config_dir,
     )
     .context("failed to record initializer key in local trust store")?;

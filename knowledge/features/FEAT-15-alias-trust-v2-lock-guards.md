@@ -3,10 +3,10 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-15` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-15-alias-trust-v2-lock-guards` |
-| **PR Status** | `NOT_OPENED` |
+| **PR Status** | `Pending` |
 | **Required Test Cases** | `TC-15-01` .. `TC-15-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-14](./FEAT-14-strict-path-roles-gitignore-engine.md) |
 | **Blocks (Features)** | [FEAT-16](./FEAT-16-sshsig-ciphertext-signing.md), [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
@@ -36,24 +36,24 @@ Remediate **Findings N3 (Medium), N4 (Medium), N5 (Low–Medium), N9 (Low), N10 
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-15-01` | Upgrade `src/trust.rs` to alias-bound schema v2 with v1 migration, diffing & revocation | `TASK-14-03` (`FEAT-14`) | `TASK-15-02`, `TASK-15-03`, `TASK-15-04` | `NOT_STARTED` | [TASK-15-01-alias-bound-trust-store-v2.md](../tasks/TASK-15-01-alias-bound-trust-store-v2.md) |
-| `TASK-15-02` | Harden `lock` (`--trust-fingerprint`, `KEY CHANGED`, removals), `unlock` path check, `remove` revocation & `ssh-rsa` notice | `TASK-15-01` | `TASK-15-03`, `TASK-15-04` | `NOT_STARTED` | [TASK-15-02-lock-unlock-remove-trust-guards.md](../tasks/TASK-15-02-lock-unlock-remove-trust-guards.md) |
-| `TASK-15-03` | Implement offline `envlock trust` subcommand (`src/cli.rs`, `src/commands/trust.rs`) | `TASK-15-01`, `TASK-15-02` | `TASK-15-04` | `NOT_STARTED` | [TASK-15-03-trust-cli-subcommand.md](../tasks/TASK-15-03-trust-cli-subcommand.md) |
-| `TASK-15-04` | Attack-reproduction tests (`TC-15-01..04`), `CODEOWNERS` (`N11`) doc sync & Git PR (`FEAT-15`) | `TASK-15-02`, `TASK-15-03` | `FEAT-16`, `FEAT-17` | `NOT_STARTED` | [TASK-15-04-test-docsync-pr.md](../tasks/TASK-15-04-test-docsync-pr.md) |
+| `TASK-15-01` | Upgrade `src/trust.rs` to alias-bound schema v2 with v1 migration, diffing & revocation | `TASK-14-03` (`FEAT-14`) | `TASK-15-02`, `TASK-15-03`, `TASK-15-04` | `COMPLETED` | [TASK-15-01-alias-bound-trust-store-v2.md](../tasks/TASK-15-01-alias-bound-trust-store-v2.md) |
+| `TASK-15-02` | Harden `lock` (`--trust-fingerprint`, `KEY CHANGED`, removals), `unlock` path check, `remove` revocation & `ssh-rsa` notice | `TASK-15-01` | `TASK-15-03`, `TASK-15-04` | `COMPLETED` | [TASK-15-02-lock-unlock-remove-trust-guards.md](../tasks/TASK-15-02-lock-unlock-remove-trust-guards.md) |
+| `TASK-15-03` | Implement offline `envlock trust` subcommand (`src/cli.rs`, `src/commands/trust.rs`) | `TASK-15-01`, `TASK-15-02` | `TASK-15-04` | `COMPLETED` | [TASK-15-03-trust-cli-subcommand.md](../tasks/TASK-15-03-trust-cli-subcommand.md) |
+| `TASK-15-04` | Attack-reproduction tests (`TC-15-01..04`), `CODEOWNERS` (`N11`) doc sync & Git PR (`FEAT-15`) | `TASK-15-02`, `TASK-15-03` | `FEAT-16`, `FEAT-17` | `COMPLETED` | [TASK-15-04-test-docsync-pr.md](../tasks/TASK-15-04-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] Legacy `version = 1` `trusted.toml` files load seamlessly and upgrade atomically to `version = 2` (`0o600` on Unix) (`TC-15-01`).
-- [ ] `envlock lock --yes` refuses `New` and `KeyChanged` fingerprints unless `--trust-fingerprint <SHA256:...>` matches (`TC-15-02`, `TC-15-04`).
-- [ ] Swapping a key under an existing alias prints `KEY CHANGED` (`was` vs `now`) and requires typing the alias interactively; external alias removal warns and prevents silent self-lockout; `envlock remove` revokes trust (`TC-15-02`, `TC-15-04`).
-- [ ] `envlock trust` seeds/audits trust offline and `init`/`add` warn on `ssh-rsa` keys (`TC-15-03`).
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
+- [x] Legacy `version = 1` `trusted.toml` files load seamlessly and upgrade atomically to `version = 2` (`0o600` on Unix) (`TC-15-01`).
+- [x] `envlock lock --yes` refuses `New` and `KeyChanged` fingerprints unless `--trust-fingerprint <SHA256:...>` matches (`TC-15-02`, `TC-15-04`).
+- [x] Swapping a key under an existing alias prints `KEY CHANGED` (`was` vs `now`) and requires typing the alias interactively; external alias removal warns and prevents silent self-lockout; `envlock remove` revokes trust (`TC-15-02`, `TC-15-04`).
+- [x] `envlock trust` seeds/audits trust offline and `init`/`add` warn on `ssh-rsa` keys (`TC-15-03`).
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass.
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Planned in Wave 7 (`NOT_STARTED`). Blocked on `FEAT-14`.
+* **Current Checkpoint:** Completed on `feat/FEAT-15-alias-trust-v2-lock-guards` (`Last Updated: 2026-12-17`). `TASK-15-01`..`TASK-15-04` implemented, `TC-15-01`..`TC-15-04` and full `fmt`/`clippy`/`test` gate (236 passed, 0 failed) + `teamwork_reviewer`/`teamwork_challenger` verified green, living docs synchronized; PR pending.
 * **PR Link:** `Pending`

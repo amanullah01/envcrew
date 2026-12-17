@@ -5,11 +5,11 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use owo_colors::OwoColorize;
 
 use crate::config::EnvlockConfig;
-use crate::crypto;
-use crate::git;
+use crate::{crypto, git, trust};
 use zeroize::Zeroizing;
 
 /// Execute `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
@@ -38,18 +38,22 @@ pub fn run_in(repo_root: &Path, env: &str, identity: Option<&Path>, force: bool)
 
     let stdin = io::stdin();
     let stdout = io::stdout();
+    let stderr = io::stderr();
     let mut stdin_lock = stdin.lock();
     let mut stdout_lock = stdout.lock();
+    let mut stderr_lock = stderr.lock();
     run_in_with_env(
         repo_root,
         home_dir.as_deref(),
         config_dir.as_deref(),
+        None,
         env_identity,
         env,
         cli_identity,
         force,
         &mut stdin_lock,
         &mut stdout_lock,
+        &mut stderr_lock,
     )
 }
 
@@ -66,11 +70,14 @@ pub fn run_in_with_home(
 ) -> Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
+    let stderr = io::stderr();
     let mut stdin_lock = stdin.lock();
     let mut stdout_lock = stdout.lock();
+    let mut stderr_lock = stderr.lock();
     run_in_with_env(
         repo_root,
         home_dir,
+        config_dir,
         config_dir,
         None,
         env,
@@ -78,6 +85,28 @@ pub fn run_in_with_home(
         force,
         &mut stdin_lock,
         &mut stdout_lock,
+        &mut stderr_lock,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock unlock` accepting explicit
+/// `home_dir`, `config_dir` (used for both identity discovery and trust-store path
+/// checks), and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_env(
+        repo_root, home_dir, config_dir, config_dir, None, env, identity, force, reader, stdout,
+        stderr,
     )
 }
 
@@ -93,8 +122,19 @@ fn run_in_with_io(
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
 ) -> Result<()> {
+    let mut stderr = Vec::new();
     run_in_with_env(
-        repo_root, home_dir, config_dir, None, env, identity, force, reader, writer,
+        repo_root,
+        home_dir,
+        config_dir,
+        config_dir,
+        None,
+        env,
+        identity,
+        force,
+        reader,
+        writer,
+        &mut stderr,
     )
 }
 
@@ -103,12 +143,14 @@ fn run_in_with_env(
     repo_root: &Path,
     home_dir: Option<&Path>,
     config_dir: Option<&Path>,
+    trust_config_dir: Option<&Path>,
     env_identity: Option<&str>,
     env: &str,
     cli_identity: Option<&Path>,
     force: bool,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<()> {
     let config = EnvlockConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
@@ -119,6 +161,44 @@ fn run_in_with_env(
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
     // Refuse writing decrypted plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
     git::verify_gitignore_protects_file(repo_root, &profile.file)?;
+
+    // Verify locally pinned `(file, encrypted)` paths before reading ciphertext or touching `paths.file` (`FEAT-15` / `N1`).
+    let path_changes = trust::check_pinned_paths(
+        repo_root,
+        env,
+        (&profile.file, &profile.encrypted),
+        trust_config_dir,
+    )
+    .context("failed to verify pinned paths in local trust store")?;
+    if !path_changes.is_empty() {
+        writeln!(
+            stderr,
+            "{} `.envlock.toml` paths for environment `{env}` diverge from locally pinned paths:",
+            "warning:".yellow().bold()
+        )?;
+        for change in &path_changes {
+            writeln!(stderr, "  - {change}")?;
+        }
+        if force {
+            bail!(
+                "refusing to unlock `{env}` with `--force` because `.envlock.toml` paths diverged from locally pinned paths; inspect `.envlock.toml` and run `envlock trust --env {env}`"
+            );
+        }
+        write!(
+            writer,
+            "Accept changed paths in `.envlock.toml` for environment '{env}' and continue unlock? [y/N]: "
+        )?;
+        writer.flush()?;
+
+        let mut answer = String::new();
+        let read_bytes = reader.read_line(&mut answer)?;
+        let normalized = answer.trim().to_ascii_lowercase();
+        if read_bytes == 0 || (normalized != "y" && normalized != "yes") {
+            bail!(
+                "aborted — `.envlock.toml` paths for environment `{env}` diverged from pinned paths (inspect `.envlock.toml` and run `envlock trust --env {env}`)"
+            );
+        }
+    }
 
     let ciphertext = match fs::read(&paths.encrypted) {
         Ok(bytes) => bytes,
@@ -180,10 +260,11 @@ fn run_in_with_env(
         }
 
         if !force {
-            eprintln!(
+            writeln!(
+                stderr,
                 "warning: local `{}` has differing contents and will be overwritten",
                 paths.file.display()
-            );
+            )?;
             write!(writer, "Overwrite {}? [y/N]: ", paths.file.display())?;
             writer.flush()?;
 
@@ -216,12 +297,14 @@ mod tests {
     use crate::commands::lock;
     use age::secrecy::ExposeSecret;
     use std::io::Cursor;
+    use std::path::PathBuf;
     use tempfile::TempDir;
 
     fn setup_locked_repo() -> (TempDir, age::x25519::Identity, Vec<u8>) {
         let dir = TempDir::new().expect("tempdir");
         let id = age::x25519::Identity::generate();
         let pub_key = id.to_public().to_string();
+        let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
 
         let mut cfg = EnvlockConfig::default();
         cfg.upsert_recipient("dev", "alice", &pub_key)
@@ -231,6 +314,14 @@ mod tests {
         let raw_env = b"# Local secrets\nAPI_KEY=secret_value_abc\n".to_vec();
         fs::write(dir.path().join(".env"), &raw_env).expect("write .env");
         let cfg_dir = TempDir::new().expect("cfg tempdir");
+        trust::record_trusted_env(
+            dir.path(),
+            "dev",
+            &[("alice".to_string(), fp)],
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("seed trust");
         lock::run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", true).expect("lock");
         fs::remove_file(dir.path().join(".env")).expect("remove .env");
 
@@ -384,5 +475,80 @@ mod tests {
             err.downcast_ref::<crypto::CryptoError>(),
             Some(crypto::CryptoError::ExplicitIdentityUnavailable(_, _))
         ));
+    }
+
+    #[test]
+    fn unlock_checks_pinned_paths_and_refuses_force_on_tampered_paths() {
+        let (dir, id, raw_env) = setup_locked_repo();
+        let cfg_dir = TempDir::new().expect("cfg_dir");
+        let fp = crypto::compute_fingerprint(&id.to_public().to_string()).expect("fp");
+        trust::record_trusted_env(
+            dir.path(),
+            "dev",
+            &[("alice".to_string(), fp)],
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("pin paths");
+
+        let key_dir = TempDir::new().expect("key_dir");
+        let key_path = key_dir.path().join("key.txt");
+        fs::write(&key_path, id.to_string().expose_secret()).expect("write key");
+
+        // Mutate profile.file in .envlock.toml from `.env` to `.env.hijacked`.
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.env.get_mut("dev").expect("dev").file = PathBuf::from(".env.hijacked");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        // --force must refuse before touching `.env.hijacked`.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let err_force = run_in_with_config_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            "dev",
+            Some(&key_path),
+            true,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut err,
+        )
+        .expect_err("--force must refuse mutated pinned paths");
+        assert!(err_force.to_string().contains("envlock trust"));
+        assert!(!dir.path().join(".env.hijacked").exists());
+
+        // Interactive EOF must also abort.
+        run_in_with_config_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            "dev",
+            Some(&key_path),
+            false,
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("EOF must abort on mutated pinned paths");
+        assert!(!dir.path().join(".env.hijacked").exists());
+
+        // Interactive 'y' proceeds.
+        run_in_with_config_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            "dev",
+            Some(&key_path),
+            false,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("y approves mutated paths");
+        assert_eq!(
+            fs::read(dir.path().join(".env.hijacked")).expect("read"),
+            raw_env
+        );
     }
 }

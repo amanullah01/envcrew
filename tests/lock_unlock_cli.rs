@@ -1129,3 +1129,304 @@ fn tc_13_02_lock_and_unlock_leave_no_envlock_tmp_and_enforce_0600() {
     #[cfg(unix)]
     assert_eq!(file_mode(&repo.path().join(".env")), 0o600);
 }
+
+#[test]
+fn tc_15_02_lock_yes_trust_fingerprint_and_key_changed_guards() {
+    let repo = TempDir::new().expect("repo");
+    let alice = age::x25519::Identity::generate().to_public().to_string();
+    let alice_fp = crypto::compute_fingerprint(&alice).expect("alice fp");
+    let alice_new = age::x25519::Identity::generate().to_public().to_string();
+    let alice_new_fp = crypto::compute_fingerprint(&alice_new).expect("alice new fp");
+    let bob = age::x25519::Identity::generate().to_public().to_string();
+    let bob_fp = crypto::compute_fingerprint(&bob).expect("bob fp");
+    let wrong_fp = "SHA256:0000000000000000000000000000000000000000000";
+
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    fs::write(repo.path().join(".env"), "API_KEY=guard_secret\n").expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    let enc_path = repo.path().join(".env.enc");
+
+    // 1. Inject new recipient `bob` in `.envlock.toml`.
+    let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg.upsert_recipient("dev", "bob", &bob)
+        .expect("upsert bob");
+    cfg.save_to_dir(repo.path()).expect("save");
+    let before_new = fs::read(&enc_path).expect("read .env.enc");
+
+    // `--yes` alone refuses `New`.
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("bob").and(predicate::str::contains(&bob_fp)));
+    assert_eq!(fs::read(&enc_path).expect("read"), before_new);
+
+    // Mismatched `--trust-fingerprint` refuses `New`.
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes", "--trust-fingerprint", wrong_fp])
+        .assert()
+        .code(1);
+    assert_eq!(fs::read(&enc_path).expect("read"), before_new);
+
+    // Matching `--trust-fingerprint` approves `New`.
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes", "--trust-fingerprint", &bob_fp])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Locked `dev`"));
+    assert_ne!(fs::read(&enc_path).expect("read"), before_new);
+
+    // 2. Key swap on `alice` (`KeyChanged`).
+    let mut cfg_swap = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg_swap
+        .upsert_recipient("dev", "alice", &alice_new)
+        .expect("swap alice");
+    cfg_swap.save_to_dir(repo.path()).expect("save");
+    let before_swap = fs::read(&enc_path).expect("read .env.enc");
+
+    // `--yes` refuses `KeyChanged` and prints `KEY CHANGED` (`was:` / `now:`).
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("KEY CHANGED")
+                .and(predicate::str::contains("was:"))
+                .and(predicate::str::contains("now:"))
+                .and(predicate::str::contains(&alice_fp))
+                .and(predicate::str::contains(&alice_new_fp)),
+        );
+    assert_eq!(fs::read(&enc_path).expect("read"), before_swap);
+
+    // Mismatched `--trust-fingerprint` refuses `KeyChanged`.
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes", "--trust-fingerprint", wrong_fp])
+        .assert()
+        .code(1);
+    assert_eq!(fs::read(&enc_path).expect("read"), before_swap);
+
+    // Interactive `"y\n"` and EOF must be rejected for `KeyChanged`.
+    for rejected in ["y\n", ""] {
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .write_stdin(rejected)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("KEY CHANGED"));
+        assert_eq!(fs::read(&enc_path).expect("read"), before_swap);
+    }
+
+    // Typing `"alice\n"` confirms `KeyChanged`.
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .write_stdin("alice\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Locked `dev`"));
+    assert_ne!(fs::read(&enc_path).expect("read"), before_swap);
+
+    // Subsequent lock needs no prompt.
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .write_stdin("")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("KEY CHANGED").not());
+
+    // `--trust-fingerprint` also approves a `KeyChanged` non-interactively.
+    let alice_third = age::x25519::Identity::generate().to_public().to_string();
+    let alice_third_fp = crypto::compute_fingerprint(&alice_third).expect("fp3");
+    let mut cfg_swap2 = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg_swap2
+        .upsert_recipient("dev", "alice", &alice_third)
+        .expect("swap2");
+    cfg_swap2.save_to_dir(repo.path()).expect("save");
+
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes", "--trust-fingerprint", &alice_third_fp])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("KEY CHANGED"));
+}
+
+#[test]
+fn tc_15_02_lock_external_removed_recipient_lockout_guard() {
+    let repo = TempDir::new().expect("repo");
+    let alice = age::x25519::Identity::generate().to_public().to_string();
+    let lead = age::x25519::Identity::generate().to_public().to_string();
+    let lead_fp = crypto::compute_fingerprint(&lead).expect("lead fp");
+    let bob = age::x25519::Identity::generate().to_public().to_string();
+    let bob_fp = crypto::compute_fingerprint(&bob).expect("bob fp");
+
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    envlock_cmd(repo.path())
+        .args(["add", &lead, "--name", "lead", "--yes"])
+        .assert()
+        .success();
+    envlock_cmd(repo.path())
+        .args(["add", &bob, "--name", "bob", "--yes"])
+        .assert()
+        .success();
+
+    fs::write(repo.path().join(".env"), "API_KEY=lockout_guard\n").expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    let enc_path = repo.path().join(".env.enc");
+    let before = fs::read(&enc_path).expect("read .env.enc");
+
+    // Simulate external removal of `lead` from `.envlock.toml` (without `envlock remove`).
+    let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg.remove_recipient("lead", "dev", false)
+        .expect("remove lead in config only");
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    // `n\n` and EOF abort before re-encrypting.
+    for decline in ["n\n", ""] {
+        envlock_cmd(repo.path())
+            .arg("lock")
+            .write_stdin(decline)
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("lead")
+                    .and(predicate::str::contains(&lead_fp))
+                    .and(predicate::str::contains("self-lockout"))
+                    .and(predicate::str::contains("aborted")),
+            );
+        assert_eq!(fs::read(&enc_path).expect("read"), before);
+    }
+
+    // Interactive `y\n` confirms removal and prunes `lead` from local trust.
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .write_stdin("y\n")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lead"));
+    assert_ne!(fs::read(&enc_path).expect("read"), before);
+
+    // Subsequent lock runs cleanly without repeating warning.
+    envlock_cmd(repo.path())
+        .arg("lock")
+        .write_stdin("")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("lead").not());
+
+    // Simulate external removal of `bob` and confirm `--yes` acknowledges `Removed`.
+    let mut cfg2 = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg2.remove_recipient("bob", "dev", false)
+        .expect("remove bob in config only");
+    cfg2.save_to_dir(repo.path()).expect("save");
+
+    envlock_cmd(repo.path())
+        .args(["lock", "--yes"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("bob").and(predicate::str::contains(&bob_fp)));
+}
+
+#[test]
+fn tc_15_02_unlock_pinned_paths_guard_vs_stateless_ci() {
+    let keys = TempDir::new().expect("keys");
+    let alice_id = age::x25519::Identity::generate();
+    let alice_pub = alice_id.to_public().to_string();
+    let alice_key = write_age_key(keys.path(), "alice.age", &alice_id);
+
+    // 1. Stateless CI: no prior `trusted.toml` record -> `unlock --force` & non-TTY `unlock`
+    //    succeed with zero friction.
+    let stateless_repo = TempDir::new().expect("stateless");
+    let mut cfg_ci = EnvlockConfig::default();
+    cfg_ci
+        .upsert_recipient("dev", "alice", &alice_pub)
+        .expect("upsert");
+    cfg_ci.save_to_dir(stateless_repo.path()).expect("save");
+    let ct = crypto::encrypt_armored(
+        b"CI_SECRET=stateless_ok\n",
+        std::slice::from_ref(&alice_pub),
+    )
+    .expect("encrypt");
+    fs::write(stateless_repo.path().join(".env.enc"), &ct).expect("write .env.enc");
+
+    envlock_cmd(stateless_repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&alice_key)
+        .write_stdin("")
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(stateless_repo.path().join(".env")).expect("read .env"),
+        "CI_SECRET=stateless_ok\n"
+    );
+
+    // 2. Local repo with pinned paths from `lock`: mutating `file` or `encrypted` in
+    //    `.envlock.toml` must block `unlock --force` and non-TTY EOF before touching files.
+    let repo = TempDir::new().expect("repo");
+    envlock_cmd(repo.path())
+        .args(["init", "--key", &alice_pub, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    fs::write(repo.path().join(".env"), "APP_SECRET=pinned_paths_ok\n").expect("write .env");
+    envlock_cmd(repo.path()).arg("lock").assert().success();
+    fs::remove_file(repo.path().join(".env")).expect("remove .env");
+
+    // Mutate `profile.file` to `.env.hijacked`.
+    let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg.env.get_mut("dev").expect("dev").file = PathBuf::from(".env.hijacked");
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&alice_key)
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains(".env.hijacked")
+                .and(predicate::str::contains("envlock trust")),
+        );
+    assert!(!repo.path().join(".env.hijacked").exists());
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&alice_key)
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(".env.hijacked"));
+    assert!(!repo.path().join(".env.hijacked").exists());
+
+    // Interactive `y\n` confirms changed path and writes `.env.hijacked`.
+    envlock_cmd(repo.path())
+        .args(["unlock", "--identity"])
+        .arg(&alice_key)
+        .write_stdin("y\n")
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(repo.path().join(".env.hijacked")).expect("read hijacked"),
+        "APP_SECRET=pinned_paths_ok\n"
+    );
+
+    // Mutate `profile.encrypted` to a non-existent `.env.evil.enc`:
+    // pinned-path check must trigger BEFORE attempting to read `.env.evil.enc`.
+    let mut cfg_enc = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg_enc.env.get_mut("dev").expect("dev").file = PathBuf::from(".env");
+    cfg_enc.env.get_mut("dev").expect("dev").encrypted = PathBuf::from(".env.evil.enc");
+    cfg_enc.save_to_dir(repo.path()).expect("save");
+
+    envlock_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&alice_key)
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains(".env.evil.enc")
+                .and(predicate::str::contains("envlock trust"))
+                .and(predicate::str::contains("not found").not()),
+        );
+}

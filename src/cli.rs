@@ -79,12 +79,30 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
-        /// Skip interactive untrusted-recipient confirmation prompt
+        /// Acknowledge non-key-injection prompts (e.g. external recipient removal); never auto-trusts unknown/changed fingerprints
         #[arg(short, long)]
         yes: bool,
+        /// Explicitly trust specific new or rotated recipient SHA-256 fingerprint(s) non-interactively
+        #[arg(long = "trust-fingerprint", value_name = "SHA256:...")]
+        trust_fingerprints: Vec<String>,
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
+    },
+    /// Inspect, approve, or revoke out-of-repo local recipient and path trust
+    Trust {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Print current `.envlock.toml` vs `trusted.toml` audit table (exit 1 if unapproved changes exist)
+        #[arg(long)]
+        status: bool,
+        /// Revoke a recipient alias from local `trusted.toml` for `--env`
+        #[arg(long, value_name = "ALIAS")]
+        revoke: Option<String>,
+        /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -239,10 +257,12 @@ mod tests {
             Commands::Lock {
                 env,
                 yes,
+                trust_fingerprints,
                 keep_inline_comments,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!yes);
+                assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
@@ -253,15 +273,21 @@ mod tests {
             "-e",
             "prod",
             "--yes",
+            "--trust-fingerprint",
+            "SHA256:abc",
+            "--trust-fingerprint",
+            "SHA256:def",
             "--keep-inline-comments",
         ]) {
             Commands::Lock {
                 env,
                 yes,
+                trust_fingerprints,
                 keep_inline_comments,
             } => {
                 assert_eq!(env, "prod");
                 assert!(yes);
+                assert_eq!(trust_fingerprints, vec!["SHA256:abc", "SHA256:def"]);
                 assert!(keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
@@ -270,10 +296,12 @@ mod tests {
             Commands::Lock {
                 env,
                 yes,
+                trust_fingerprints,
                 keep_inline_comments,
             } => {
                 assert_eq!(env, "dev");
                 assert!(yes);
+                assert!(trust_fingerprints.is_empty());
                 assert!(!keep_inline_comments);
             }
             other => panic!("unexpected {other:?}"),
@@ -282,6 +310,40 @@ mod tests {
             Commands::Check { env, ci } => {
                 assert_eq!(env, "prod");
                 assert!(ci);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn trust_parses_flags() {
+        match parse(&["envlock", "trust"]) {
+            Commands::Trust {
+                env,
+                status,
+                revoke,
+                yes,
+            } => {
+                assert_eq!(env, "dev");
+                assert!(!status);
+                assert!(revoke.is_none());
+                assert!(!yes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&[
+            "envlock", "trust", "-e", "prod", "--status", "--revoke", "alice", "-y",
+        ]) {
+            Commands::Trust {
+                env,
+                status,
+                revoke,
+                yes,
+            } => {
+                assert_eq!(env, "prod");
+                assert!(status);
+                assert_eq!(revoke.as_deref(), Some("alice"));
+                assert!(yes);
             }
             other => panic!("unexpected {other:?}"),
         }

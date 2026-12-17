@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
 > **Total Tracked Test Cases:** `62` (`TC-01-01` – `TC-17-04`)
-> **Test Cases Passed:** `51 / 62` (`82.3%` — Wave 1–6 + FEAT-14 `PASSED`; `11` Wave 7–8 `PENDING`)
+> **Test Cases Passed:** `55 / 62` (`88.7%` — Wave 1–7 (`FEAT-01`..`FEAT-15`) `PASSED`; `7` Wave 8 `PENDING`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -159,7 +159,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-11-01` | Unit (`trust.rs`) | Out-of-repo fingerprint trust store | Save/load trusted fingerprints per `(canonical_repo, env)` in temp `config_dir`; detect added key and swapped key under existing alias | Untrusted new/swapped fingerprints returned accurately; `trusted.toml` written atomically with `0o600` on Unix | `PASSED` |
 | `TC-11-02` | CLI (`lock`, `init`, `add`) | Trust seeding & `lock` fingerprint display | Run `init` -> `add` -> `lock` with isolated `XDG_CONFIG_HOME` / `APPDATA` | `lock` prints each recipient alias + `SHA256:...` fingerprint and succeeds without double-prompting already-added keys | `PASSED` |
-| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` vs accepted `y` / `--yes`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) unless explicitly approved or `--yes` passed; an alias containing terminal escapes is rejected at load | `PASSED` |
+| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` / `--yes` without `--trust-fingerprint` vs accepted `y` / `--trust-fingerprint <fp>`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) under non-TTY, declined `n`, and `--yes` without `--trust-fingerprint`, succeeding only when approved interactively or via `--trust-fingerprint <fp>` (and typed `<alias>` on `KeyChanged`); an alias containing terminal escapes is rejected at load | `PASSED` |
 
 ---
 
@@ -198,10 +198,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-15-01` | Unit (`trust.rs`) | Schema `v2` alias binding, `v1` migration & revocation (`N3`, `N5`) | Load legacy `version = 1` `trusted.toml`, audit `New` vs `KeyChanged` vs `Removed` & `PathChange`, and call `revoke_trusted_recipient` | `v1` migrates seamlessly; diffs classify `New`, `KeyChanged { old, new }`, `Removed`, and `PathChange` accurately; `0o600` atomic writes preserved | `PENDING` |
-| `TC-15-02` | CLI (`lock`, `remove`, `unlock`) | `--yes` guard, typed-alias swap prompt, lockout & path-pin check (`N1`, `N3`, `N4`, `N5`) | Test `lock --yes` on untrusted key vs `--trust-fingerprint`; `KeyChanged` typed-alias prompt; external alias removal warning; `remove` revoking trust; `unlock --force` on mutated `file` path | `--yes` refuses untrusted/swapped keys; `--trust-fingerprint` approves exact key; `KeyChanged` requires `<alias>`; removal prevents silent lockout; `unlock --force` blocks mutated path | `PENDING` |
-| `TC-15-03` | CLI (`trust`, `init`, `add`) | Offline `envlock trust` & `ssh-rsa` warning (`N9`, `N10`) | Run `envlock trust --status`, `envlock trust`, and `envlock trust --revoke` on fresh clone; pin `ssh-rsa` key in `init` and `add` | `trust` reports & seeds local trust offline without `remote.origin.url` coupling; `init`/`add` print `stderr` `ssh-rsa` warning recommending `ssh-ed25519` / `age1...` | `PENDING` |
-| `TC-15-04` | E2E Security (`security_audit.rs`) | Key-swap, `--yes` injection & self-lockout reproduction (`N3`, `N4`, `N5`) | Reproduce `prod-server` key swap, scripted `lock --yes` with injected recipient, external lead removal from `prod`, and re-injected ex-teammate key after `remove` | All four attacks are caught and blocked before writing `.env*.enc` | `PENDING` |
+| `TC-15-01` | Unit (`trust.rs`) | Schema `v2` alias binding, `v1` migration & revocation (`N3`, `N5`) | Load legacy `version = 1` `trusted.toml`, audit `New` vs `KeyChanged` vs `Removed` & `PathChange`, and call `revoke_trusted_recipient` | `v1` migrates seamlessly; diffs classify `New`, `KeyChanged { old, new }`, `Removed`, and `PathChange` accurately; `0o600` atomic writes preserved | `PASSED` |
+| `TC-15-02` | CLI (`lock`, `remove`, `unlock`) | `--yes` guard, typed-alias swap prompt, lockout & path-pin check (`N1`, `N3`, `N4`, `N5`) | Test `lock --yes` on untrusted key vs `--trust-fingerprint`; `KeyChanged` typed-alias prompt; external alias removal warning; `remove` revoking trust; `unlock --force` on mutated `file` path | `--yes` refuses untrusted/swapped keys; `--trust-fingerprint` approves exact key; `KeyChanged` requires `<alias>`; removal prevents silent lockout; `unlock --force` blocks mutated path | `PASSED` |
+| `TC-15-03` | CLI (`trust`, `init`, `add`) | Offline `envlock trust` & `ssh-rsa` warning (`N9`, `N10`) | Run `envlock trust --status`, `envlock trust`, and `envlock trust --revoke` on fresh clone; pin `ssh-rsa` key in `init` and `add` | `trust` reports & seeds local trust offline without `remote.origin.url` coupling; `init`/`add` print `stderr` `ssh-rsa` warning recommending `ssh-ed25519` / `age1...` | `PASSED` |
+| `TC-15-04` | E2E Security (`security_audit.rs`) | Key-swap, `--yes` injection & self-lockout reproduction (`N3`, `N4`, `N5`) | Reproduce `prod-server` key swap, scripted `lock --yes` with injected recipient, external lead removal from `prod`, and re-injected ex-teammate key after `remove` | All four attacks are caught and blocked before writing `.env*.enc` | `PASSED` |
 
 ---
 

@@ -205,9 +205,23 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
 
     // 6. Save config atomically (LF-normalized) and record approved fingerprints in local trust store.
     config.save_to_dir(repo_root)?;
-    let fingerprints: Vec<String> = pinned.iter().map(|(_, fp)| fp.clone()).collect();
-    trust::record_trusted_recipients(repo_root, env, &fingerprints, config_dir)
-        .context("failed to record recipient(s) in local trust store")?;
+    let profile = config.profile(env)?;
+    trust::upsert_trusted_env(
+        repo_root,
+        env,
+        &pinned,
+        (&profile.file, &profile.encrypted),
+        config_dir,
+    )
+    .context("failed to record recipient(s) in local trust store")?;
+
+    if selected.iter().any(|c| c.key_type == "ssh-rsa") {
+        writeln!(
+            stderr,
+            "{} pinned an `ssh-rsa` key (age's `rsa` crate dependency carries advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "warning:".yellow().bold()
+        )?;
+    }
 
     for (alias, fingerprint) in &pinned {
         writeln!(
@@ -1197,5 +1211,57 @@ mod tests {
         .expect("accepting all-keys prompt should pin all");
         let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(loaded.recipients.len(), 3);
+    }
+
+    #[test]
+    fn add_warns_on_selected_ssh_rsa_only() {
+        const SAMPLE_RSA: &str =
+            "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCWB53803clZItTkHr2BQs9DfNsBRsfl2FuYBGKRN/Mj7Ec6E1blVDX992YK+/zKSafYrxJvQZC+N32j25GnWmhBIicakmTr+U+a7OiX7JRg6vb5LjmxBQKaT/7jG5d2h50WZ8qJizi7A61WI5cu4MVwf/blVA95mT4p6ssi6GW5Nc5kblIVVFtozMWy0jzvOVsD4/8XXi5cU78Kdf033MaDaaUcmhnC33h95DxaTEl9f0gNTNEL2hP/cIXRXGkqOfasT0DXJNHKw0BJWbgKElaxntBG+cVODWq2ZYUrHOXFe7UzZ5qA6tFUqEqWN7PMV54/n/3XQW+zez8ugyHdh3X alice@workstation";
+
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+
+        let pub_path = dir.path().join("team.pub");
+        fs::write(&pub_path, format!("{SAMPLE_ED25519}\n{SAMPLE_RSA}\n")).expect("write team.pub");
+
+        // Selecting only key 1 (ssh-ed25519) must NOT emit ssh-rsa warning.
+        let mut out1 = Vec::new();
+        let mut err1 = Vec::new();
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            None,
+            false,
+            false,
+            &mut Cursor::new(b"1\n"),
+            &mut out1,
+            &mut err1,
+        )
+        .expect("select ed25519 only");
+        let err1_str = String::from_utf8(err1).expect("utf8");
+        assert!(!err1_str.contains("RUSTSEC-2023-0071"));
+
+        // Selecting key 2 (ssh-rsa) MUST emit ssh-rsa warning.
+        let mut out2 = Vec::new();
+        let mut err2 = Vec::new();
+        run_in_with_config_and_io_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "team.pub",
+            "dev",
+            Some("rsa-user"),
+            false,
+            false,
+            &mut Cursor::new(b"2\n"),
+            &mut out2,
+            &mut err2,
+        )
+        .expect("select rsa");
+        let err2_str = String::from_utf8(err2).expect("utf8");
+        assert!(err2_str.contains("ssh-rsa"));
+        assert!(err2_str.contains("RUSTSEC-2023-0071"));
+        assert!(err2_str.contains("v1.0"));
     }
 }

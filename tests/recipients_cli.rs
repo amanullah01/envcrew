@@ -860,3 +860,130 @@ fn tc_13_01_multi_key_selection_and_all_keys_guard() {
     assert_eq!(cfg_all_yes.recipients.get("allyes-2"), Some(&k2));
     assert_eq!(cfg_all_yes.recipients.get("allyes-3"), Some(&k3));
 }
+
+#[test]
+fn tc_15_03_add_ssh_rsa_warning_only_when_selected() {
+    let repo = TempDir::new().expect("repo");
+    let keys = TempDir::new().expect("keys");
+    init_empty_config(repo.path());
+
+    let ed_pub = generate_ephemeral_ssh_pub(keys.path(), "ed", "ed25519", None);
+    let rsa_pub = generate_ephemeral_ssh_pub(keys.path(), "rsa", "rsa", Some("2048"));
+
+    // 1. Single ssh-rsa key succeeds with non-fatal deprecation/RUSTSEC stderr warning.
+    let rsa_file = repo.path().join("only_rsa.pub");
+    fs::write(&rsa_file, format!("{rsa_pub}\n")).expect("write only_rsa.pub");
+    envlock_in(repo.path())
+        .env("NO_COLOR", "1")
+        .args(["add", "only_rsa.pub", "--name", "rsa-solo", "--yes"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("ssh-rsa")
+                .and(predicate::str::contains("RUSTSEC-2023-0071"))
+                .and(predicate::str::contains("ssh-ed25519"))
+                .and(predicate::str::contains("age1..."))
+                .and(predicate::str::contains("v1.0")),
+        );
+
+    // 2. Multi-key file with [ed25519, rsa]: selecting only [1] (ed25519) must NOT emit ssh-rsa warning.
+    let mixed = repo.path().join("mixed.pub");
+    fs::write(&mixed, format!("{ed_pub}\n{rsa_pub}\n")).expect("write mixed.pub");
+    envlock_in(repo.path())
+        .env("NO_COLOR", "1")
+        .args(["add", "mixed.pub", "--name", "ed-only"])
+        .write_stdin("1\n")
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("RUSTSEC-2023-0071")
+                .not()
+                .and(predicate::str::contains("ssh-rsa").not()),
+        );
+
+    // 3. Selecting [2] (ssh-rsa) from the same multi-key file DOES emit the warning.
+    envlock_in(repo.path())
+        .env("NO_COLOR", "1")
+        .args(["add", "mixed.pub", "--name", "rsa-picked"])
+        .write_stdin("2\n")
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("ssh-rsa").and(predicate::str::contains("RUSTSEC-2023-0071")),
+        );
+}
+
+#[test]
+fn tc_15_02_remove_revokes_local_trust_for_env_and_all() {
+    let repo = TempDir::new().expect("repo");
+    let alice = generate_ephemeral_age_pub();
+    let bob = generate_ephemeral_age_pub();
+
+    envlock_in(repo.path())
+        .args(["init", "--key", &alice, "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    envlock_in(repo.path())
+        .args(["add", &bob, "--name", "bob", "--yes"])
+        .assert()
+        .success();
+    envlock_in(repo.path())
+        .args(["add", &alice, "--env", "prod", "--name", "alice", "--yes"])
+        .assert()
+        .success();
+    envlock_in(repo.path())
+        .args(["add", &bob, "--env", "prod", "--name", "bob", "--yes"])
+        .assert()
+        .success();
+
+    fs::write(repo.path().join(".env"), "DEV_SECRET=1\n").expect("write .env");
+    fs::write(repo.path().join(".env.prod"), "PROD_SECRET=2\n").expect("write .env.prod");
+    envlock_in(repo.path()).arg("lock").assert().success();
+    envlock_in(repo.path())
+        .args(["lock", "--env", "prod"])
+        .assert()
+        .success();
+
+    // 1. `remove bob --env dev` revokes local trust for `dev` only, keeping `prod`.
+    envlock_in(repo.path())
+        .args(["remove", "bob", "--env", "dev"])
+        .assert()
+        .success();
+
+    // Re-inject `bob` into `dev` in `.envlock.toml` (simulating stale/re-added key).
+    let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg.upsert_recipient("dev", "bob", &bob)
+        .expect("re-inject bob in dev");
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    envlock_in(repo.path())
+        .args(["trust", "--status", "--env", "dev"])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("NEW").and(predicate::str::contains("bob")));
+    envlock_in(repo.path())
+        .args(["lock", "--env", "dev", "--yes"])
+        .assert()
+        .code(1);
+
+    // `prod` still trusts `bob` and locks without prompt.
+    envlock_in(repo.path())
+        .args(["lock", "--env", "prod", "--yes"])
+        .assert()
+        .success();
+
+    // 2. `remove bob --all` revokes local trust across all environments (`prod` included).
+    envlock_in(repo.path())
+        .args(["remove", "bob", "--all"])
+        .assert()
+        .success();
+    let mut cfg2 = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    cfg2.upsert_recipient("prod", "bob", &bob)
+        .expect("re-inject bob in prod");
+    cfg2.save_to_dir(repo.path()).expect("save");
+
+    envlock_in(repo.path())
+        .args(["lock", "--env", "prod", "--yes"])
+        .assert()
+        .code(1);
+}

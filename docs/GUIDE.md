@@ -22,7 +22,7 @@ This guide walks you through everything you need to start using `envlock` with y
 
 `envlock` uses your existing **SSH public/private key pair** (`ssh-ed25519` or `ssh-rsa`)—or a native [`age`](https://age-encryption.org/) key—so there is no account to create and no cloud vault to configure.
 
-> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `ssh-ed25519` / `age1...` are preferred due to upstream `rsa` timing advisory `RUSTSEC-2023-0071`; `ssh-rsa` may be deprecated in `v1.0`)*.
+> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `envlock init` and `envlock add` emit a non-fatal warning when pinning `ssh-rsa` due to upstream `rsa` timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support is planned for deprecation in `v1.0`)*.
 > **Unsupported key types:** `ecdsa-*`, hardware security keys (`sk-*`), and `age1plugin...` keys are intentionally skipped/rejected for security.
 
 ### Step 1A — Check if you already have an SSH key
@@ -194,7 +194,11 @@ envlock lock
 ```
 
 What this does (100% offline):
-- Prints every recipient alias and `SHA256:...` fingerprint being encrypted to, and verifies them against your local out-of-repo trust store (`<CONFIG_DIR>/envlock/trusted.toml`, overridable via `ENVLOCK_CONFIG_DIR`). If `.envlock.toml` ever contains a recipient fingerprint you haven't approved on your machine yet (for example, pulled from a PR or modified externally), `envlock lock` warns on `stderr` and asks `[y/N]` before encrypting (or pass `--yes` / `-y` in non-interactive workflows).
+- Prints every recipient alias and `SHA256:...` fingerprint being encrypted to, and audits both `(alias, fingerprint)` bindings and `(file, encrypted)` paths against your local out-of-repo trust store (`<CONFIG_DIR>/envlock/trusted.toml` v2, overridable via `ENVLOCK_CONFIG_DIR`).
+  - **New recipients:** Warns on `stderr` and prompts `[y/N]`.
+  - **Swapped key (`KEY CHANGED`):** Prints a red `KEY CHANGED` diff (`was` vs `now`) and requires you to type the exact `<alias>` verbatim before encrypting.
+  - **Externally removed recipients / changed paths:** Warns against silent self-lockout (`Removed`) or path changes and prompts `[y/N]` (acknowledged by `--yes`).
+  - **Automation note:** `--yes` / `-y` **never** auto-approves `New` or `KEY CHANGED` fingerprints—in non-interactive scripts, either pre-seed trust with `envlock trust --env <env> --yes` (for non-`KeyChanged` fresh clones) or pass explicit `--trust-fingerprint <SHA256:...>` flags to `envlock lock`.
 - Encrypts `.env` for everyone listed under `[env.dev]` in `.envlock.toml` and writes ASCII-armored `.env.enc`.
 - Automatically generates `.env.example` with all full-line prose comments, blank lines, `export` prefixes, and key ordering preserved—while **scrubbing every secret value**, scrubbing commented-out assignments (`# OLD_KEY=secret` -> `# OLD_KEY=`), and stripping inline `# comments` on variable assignments by default so historical credentials never leak:
   ```dotenv
@@ -216,7 +220,7 @@ git push
 
 ### Step 5 — (Recommended) Protect `.envlock.toml`, `.env*.enc` & `.gitignore` with `.github/CODEOWNERS`
 
-For defense-in-depth alongside every developer's local `trusted.toml` check during `envlock lock`, protect `.envlock.toml`, encrypted `.env*.enc` envelopes, `.gitignore`, and `.github/` in `.github/CODEOWNERS`—and always run automated production `envlock unlock --env prod --force` deployments exclusively from reviewed, protected branches or signed release tags:
+For defense-in-depth alongside every developer's local `trusted.toml` check during `envlock lock` and `envlock unlock`, protect `.envlock.toml`, encrypted `.env*.enc` envelopes, `.env*.enc.sig` detached signatures, `.gitignore`, and `.github/` workflows in `.github/CODEOWNERS`—and always run automated production `envlock unlock --env prod --force` deployments exclusively from reviewed, protected branches or signed release tags:
 
 ```text
 # .github/CODEOWNERS
@@ -229,6 +233,8 @@ For defense-in-depth alongside every developer's local `trusted.toml` check duri
 **/.gitignore       @your-org/security-leads
 /.github/           @your-org/security-leads
 ```
+
+This ensures unauthorized PRs cannot silently swap recipient keys, alter `.envlock.toml` target paths, weaken `.gitignore`, or tamper with deployment workflows without explicit security-lead review.
 
 ---
 
@@ -259,11 +265,27 @@ git pull
   ```
 
 What happens:
-1. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input and wipes the passphrase from memory on drop).
-2. Decrypts `.env.enc` into a `zeroize::Zeroizing` memory buffer and writes `.env` atomically via `.env.envlock-tmp` (`create_new`, `sync_all`, `rename`, refusing symlinks) with `0600` (`rw-------`) permissions on Linux/macOS.
-3. You are ready to run your app!
+1. If you already have pinned `(file, encrypted)` paths in your local `<CONFIG_DIR>/envlock/trusted.toml` for this repo and environment, `envlock unlock` checks that `.envlock.toml` still matches them before touching disk (and refuses `--force` if paths diverged—inspect `.envlock.toml` and run `envlock trust --env <env>` if an authorized path change occurred; fresh clones or stateless CI runners without prior `trusted.toml` state proceed cleanly).
+2. `envlock` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input and wipes the passphrase from memory on drop).
+3. Decrypts `.env.enc` into a `zeroize::Zeroizing` memory buffer and writes `.env` atomically via `.env.envlock-tmp` (`create_new`, `sync_all`, `rename`, refusing symlinks) with `0600` (`rw-------`) permissions on Linux/macOS.
+4. You are ready to run your app!
 
-### Step 3 — (Optional) Install the pre-commit hook on your machine
+### Step 3 — Inspect or approve local trust on a fresh clone (`envlock trust`, 100% offline)
+
+When you clone an existing repository and want to audit or approve its `.envlock.toml` recipients and paths locally before your first `envlock lock`:
+
+```bash
+# Audit current .envlock.toml against local trusted.toml (exits 1 if unapproved changes exist):
+envlock trust --status
+
+# Review recipients & paths and approve them locally (prompts [y/N], or typed <alias> on KEY CHANGED):
+envlock trust
+
+# Revoke trust for a specific alias locally:
+envlock trust --revoke sarah
+```
+
+### Step 4 — (Optional) Install the pre-commit hook on your machine
 
 Git hooks aren't cloned automatically by Git. To get the same plaintext `.env` commit protection locally, run:
 
@@ -413,4 +435,6 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `git commit` blocked by `envlock` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, or a staged `.env*.enc` file lacks an `age` armor header (`-----BEGIN AGE ENCRYPTED FILE-----`). | Unstage it with `git reset HEAD -- <file>`, run `envlock lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. Run `envlock init --hook` to upgrade older hooks. |
 | `envlock check` exits `1` with drift | You added/removed a key in `.env` without updating `.env.example` (or vice versa). | Run `envlock lock` to sync `.env.example` from `.env`, or add the missing key to your local `.env`. |
 | `target returned N compatible public keys; ...` | You passed `--yes` to `envlock add` on a `@user` or `.pub` target with multiple keys. | Re-run interactively (`envlock add @user`) to pick specific indices (`1`, `1,2`, `all`), or pass `envlock add @user --yes --all-keys` to pin every compatible key intentionally. |
-| `aborted — untrusted recipient(s) in .envlock.toml were not approved` | `.envlock.toml` contains a newly added recipient or changed key whose `SHA256:...` fingerprint is not yet recorded in your local `<CONFIG_DIR>/envlock/trusted.toml` (e.g., pulled from a teammate's PR or run in a non-TTY shell). | 1) Inspect `git log -p .envlock.toml` and verify the printed `SHA256:...` fingerprint matches your teammate's expected key.<br>2) Run `envlock lock` interactively and type `y` once to approve and save to `trusted.toml` (or pass `envlock lock --yes` in trusted non-interactive scripts). |
+| `aborted — untrusted/new recipient(s) in .envlock.toml...` or `KEY CHANGED` | `.envlock.toml` contains a newly added recipient or a rotated/swapped key under an existing alias whose `SHA256:...` fingerprint is not approved in your local `<CONFIG_DIR>/envlock/trusted.toml` v2 (note: `--yes` never auto-approves `New` or `KEY CHANGED` fingerprints). | 1) Inspect `git log -p .envlock.toml` and verify the printed `SHA256:...` fingerprint (`was` vs `now`) with your teammate out-of-band.<br>2) Run `envlock lock` (or `envlock trust --env <env>`) interactively—type `y` for new recipients, or type the exact `<alias>` to confirm a `KEY CHANGED` rotation.<br>3) For trusted non-interactive pipelines, pass `--trust-fingerprint <SHA256:...>` to `envlock lock --yes`, or seed a fresh clone with `envlock trust --env <env> --yes` (for non-`KeyChanged` setups). |
+| `recipient(s) previously trusted ... were externally removed` | A previously trusted recipient alias was removed from `.envlock.toml` outside `envlock remove`, which could silently lock out a lead/CI key on re-encryption. | Inspect `git log -p .envlock.toml`. If intentional, confirm `[y/N]` interactively (or pass `--yes` to `envlock lock`) and consider `envlock trust --revoke <alias>`. |
+| `refusing to unlock ... because .envlock.toml paths diverged from locally pinned paths` | `.envlock.toml` changed `file` or `encrypted` paths relative to what was previously pinned in your local `trusted.toml` v2 (`envlock unlock --force` blocks silent path hijacking). | Inspect `git diff .envlock.toml` to verify the path change is legitimate, then run `envlock trust --env <env>` (or confirm interactively without `--force`). |

@@ -80,21 +80,42 @@ pub enum Commands {
         /// Acknowledge non-key-injection prompts (e.g. external recipient removal); never auto-trusts unknown/changed fingerprints (`FEAT-15`)
         #[arg(short, long)]
         yes: bool,
-        /// Explicitly trust specific new/rotated recipient SHA-256 fingerprint(s) non-interactively (`FEAT-15`)
-        #[arg(long = "trust-fingerprint")]
+        /// Explicitly trust specific new or rotated recipient SHA-256 fingerprint(s) non-interactively (`FEAT-15`)
+        #[arg(long = "trust-fingerprint", value_name = "SHA256:...")]
         trust_fingerprints: Vec<String>,
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
-        /// Strip prose comments from `.env.example` (retaining only `# ---` / `## ` section headers) (`FEAT-17`)
+        /// Strip prose comments from `.env.example` (retaining only `# ---` / `## ` section headers) (planned in `FEAT-17`)
         #[arg(long)]
         strip_comments: bool,
-        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (`FEAT-16`)
+        /// Write detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (planned in `FEAT-16`)
         #[arg(long)]
         sign: bool,
-        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (`FEAT-16`)
+        /// Optional explicit SSH signing key path when `--sign` / `sign = true` is active (planned in `FEAT-16`)
         #[arg(short, long)]
         identity: Option<PathBuf>,
+    },
+    /// Inspect, approve, or revoke out-of-repo local recipient and path trust (`FEAT-15`)
+    Trust {
+        /// Target environment name
+        #[arg(short, long, default_value = "dev")]
+        env: String,
+        /// Print current `.envlock.toml` vs `trusted.toml` audit table (exit 1 if unapproved changes exist)
+        #[arg(long)]
+        status: bool,
+        /// Revoke a recipient alias from local `trusted.toml` for `--env`
+        #[arg(long, value_name = "ALIAS")]
+        revoke: Option<String>,
+        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (planned in `FEAT-16`)
+        #[arg(long)]
+        require_signature: bool,
+        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (planned in `FEAT-16`)
+        #[arg(long = "allow-signer")]
+        allow_signers: Vec<String>,
+        /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -102,12 +123,12 @@ pub enum Commands {
         #[arg(short, long, default_value = "dev")]
         env: String,
         /// Explicit path to SSH or age private key
-        #[arg(short, long)]
+        #[arg(short, long, env = "ENVLOCK_IDENTITY", value_parser = IdentityPathParser)]
         identity: Option<PathBuf>,
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
-        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (`FEAT-16`)
+        /// Require `<encrypted>.sig` signed by one of these `SHA256:...` fingerprints (`ENVLOCK_ALLOWED_SIGNERS`) (planned in `FEAT-16`)
         #[arg(long = "verify-signer")]
         verify_signers: Vec<String>,
     },
@@ -119,27 +140,6 @@ pub enum Commands {
         /// Run in non-interactive CI mode
         #[arg(long)]
         ci: bool,
-    },
-    /// Inspect, approve, or revoke out-of-repo local recipient, path & signer trust (`FEAT-15`, `FEAT-16`)
-    Trust {
-        /// Target environment name
-        #[arg(short, long, default_value = "dev")]
-        env: String,
-        /// Print current `.envlock.toml` vs `trusted.toml` audit table (`exit 1` if unapproved changes exist)
-        #[arg(long)]
-        status: bool,
-        /// Revoke a recipient alias from local `trusted.toml` for `--env`
-        #[arg(long)]
-        revoke: Option<String>,
-        /// Require detached `<encrypted>.sig` verification on future `unlock` runs for `--env` (`FEAT-16`)
-        #[arg(long)]
-        require_signature: bool,
-        /// Add allowed signer alias(es) or `SHA256:...` fingerprint(s) for `--env` (`FEAT-16`)
-        #[arg(long = "allow-signer")]
-        allow_signers: Vec<String>,
-        /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
-        #[arg(short, long)]
-        yes: bool,
     },
 }
 ```
@@ -432,7 +432,51 @@ pub enum RecipientTrustDiff {
     },
     Removed { alias: String, old_fingerprint: String },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathChange {
+    pub field: &'static str, // "file" | "encrypted"
+    pub pinned: PathBuf,
+    pub current: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrustAuditReport {
+    pub diffs: Vec<RecipientTrustDiff>,
+    pub path_changes: Vec<PathChange>,
+    pub has_legacy_fingerprints: bool,
+    pub had_prior_record: bool,
+    pub pinned_file: Option<PathBuf>,
+    pub pinned_encrypted: Option<PathBuf>,
+    pub allowed_signers: BTreeSet<String>,
+    pub require_signature: bool,
+}
+
+impl TrustAuditReport {
+    pub fn has_recipient_changes(&self) -> bool { /* any diff != Unchanged */ }
+    pub fn has_unapproved_changes(&self) -> bool {
+        self.has_recipient_changes() || !self.path_changes.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrustStore {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub repos: BTreeMap<String, BTreeMap<String, EnvTrustRecord>>,
+}
 ```
+
+Key `src/trust.rs` API functions:
+* `resolve_config_dir` / `trust_store_path` / `canonical_repo_key` / `normalize_rel_path`
+* `load_trust_store` / `save_trust_store` (refusing symlinks on `<config_dir>/envlock` and `trusted.toml`; atomic `create_new` + `sync_all` + `rename` with `0o700` dir / `0o600` file on Unix)
+* `audit_env_trust(repo_root, env, current_recipients, current_paths, config_dir) -> Result<TrustAuditReport, TrustError>`
+* `check_pinned_paths(repo_root, env, current_paths, config_dir) -> Result<Vec<PathChange>, TrustError>`
+* `record_trusted_env(repo_root, env, recipients, paths, config_dir)` (persists full approved `(alias, fingerprint)` snapshot + normalized `(file, encrypted)` paths, clears `legacy_fingerprints`, preserves `allowed_signers` and `require_signature`)
+* `upsert_trusted_env(repo_root, env, recipients, paths, config_dir)` (incremental insert/update used by `init` and `add` without pruning existing trusted entries or overwriting diverging pinned paths)
+* `revoke_trusted_recipient` / `revoke_trusted_recipient_with_fingerprint(repo_root, alias, fingerprint, env_opt, config_dir)`
+* Backward-compatible wrappers: `find_untrusted_recipients`, `record_trusted_recipients`
 
 Example `version = 2` `<config_dir>/envlock/trusted.toml` (`0o600` on Unix, LF-only):
 
@@ -453,10 +497,15 @@ prod-server = "SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY"
 ### 8.2 Key Operations & Security Rules (`FEAT-15`)
 
 1. **Seamless `v1` -> `v2` Migration:** When `VersionProbe` sees `version == 1`, `from_toml_str` parses the legacy `BTreeMap<String, BTreeMap<String, BTreeSet<String>>>` into `EnvTrustRecord { legacy_fingerprints, .. }` with `version = 2`. An `(alias, fp)` matching `legacy_fingerprints` promotes cleanly into `recipients[alias] = fp` on the next `lock`/`trust` save without re-prompting, while a swapped key for a bound `recipients[alias]` immediately classifies as `KeyChanged`!
-2. **No Silent `--yes` Auto-Trust (`N4`):** `envlock lock --yes` **never** approves `New` or `KeyChanged` entries; automated pipelines must pass explicit `--trust-fingerprint <SHA256:...>` (repeatable) matching every new/rotated fingerprint.
-3. **Typed-Alias Rotation Gate (`N3`):** Interactive approval of `KeyChanged` requires typing `<alias>` verbatim so an unexpected key swap under `prod-server` cannot be rubber-stamped with `y`.
-4. **Revocation & Lockout Prevention (`N5`):** `envlock remove` calls `revoke_trusted_recipient` to delete `<alias>` from `recipients` (`--env` or `--all`); if an external commit removes a trusted `<alias>` from `.envlock.toml`, `lock` emits a `Removed` warning and requires `[y/N]` confirmation (or `--yes`) so leads cannot silently lock themselves out.
-5. **Directory-Scoped Isolation Preserved (`N9`):** `trusted.toml` remains keyed by `canonical_repo_key(repo_root)` (never `.git/config` `remote.origin.url`), while `envlock trust` provides one-command offline inspection and onboarding for fresh clones.
+2. **4-Gate `lock` Audit (`src/commands/lock.rs`):** After printing all recipients + `SHA256:...` fingerprints, `lock` evaluates `TrustAuditReport` across four sequential gates before writing `.env.enc`:
+   * **Gate 1 (`KeyChanged` / `N3`):** Prints red `KEY CHANGED` (`was` vs `now`); skipped only if `--trust-fingerprint <new_fp>` matches, otherwise requires typing `<alias>` verbatim (`--yes` never approves).
+   * **Gate 2 (`New` / `N4`):** Prints `warning:` on `stderr`; skipped only if `--trust-fingerprint <fp>` matches, otherwise prompts `[y/N]` (`--yes` never approves).
+   * **Gate 3 (`Removed` / `N5`):** Prints `warning:` (external removal / potential self-lockout) and prompts `[y/N]` unless `--yes` acknowledges.
+   * **Gate 4 (`PathChange` / `N1`):** Prints `warning:` if `(file, encrypted)` differ from `trusted.toml` and prompts `[y/N]` unless `--yes` acknowledges.
+   * After writing `.env.enc` and `.env.example`, calls `record_trusted_env` when `has_unapproved_changes()` or upgrading/seeding the record.
+3. **`unlock` Path-Pinning Guard (`src/commands/unlock.rs` / `N1`):** Calls `check_pinned_paths` before decryption or touching `paths.file`. If `(repo, env)` has prior pinned paths and `.envlock.toml` diverges, refuses when `--force` is passed (directing the user to inspect `.envlock.toml` and run `envlock trust --env <env>`) and prompts `[y/N]` interactively. Stateless runners with no prior record proceed without friction.
+4. **Revocation & `ssh-rsa` Warning (`src/commands/remove.rs`, `init.rs`, `add.rs` / `N5`, `N10`):** `envlock remove` calls `revoke_trusted_recipient_with_fingerprint` (`--env` or `--all`); `init` and `add` call `upsert_trusted_env` and emit a non-fatal `stderr` warning whenever pinning an `ssh-rsa` key (`RUSTSEC-2023-0071`).
+5. **Directory-Scoped Isolation & Offline `envlock trust` (`src/commands/trust.rs` / `N9`):** `trusted.toml` remains keyed by `canonical_repo_key(repo_root)` (never `.git/config` `remote.origin.url`). `run_in_with_io` rejects `--status` + `--revoke` together, revokes aliases via `revoke_trusted_recipient_with_fingerprint`, prints `[TRUSTED]`/`[NEW]`/`[KEY CHANGED]`/`[REMOVED]` and `PATH CHANGED` under `--status` (bailing if `has_unapproved_changes()`), and in default mode requires typed `<alias>` on `KeyChanged` (even with `--yes`) while allowing `--yes` to seed non-`KeyChanged` fresh clones.
 
 ---
 

@@ -2,6 +2,7 @@
 //! fingerprint audit display, local TOFU trust-store verification (`FEAT-11`),
 //! and lossless `.env.example` synchronization (`FEAT-07` / `TASK-07-01`).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -11,6 +12,7 @@ use owo_colors::OwoColorize;
 use zeroize::Zeroizing;
 
 use crate::config::EnvlockConfig;
+use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, trust};
 
 /// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
@@ -20,16 +22,28 @@ pub fn run(env: &str, yes: bool) -> Result<()> {
 
 /// Execute `envlock lock [--env <ENV>] [--yes] [--keep-inline-comments]` in the current working directory.
 pub fn run_with_options(env: &str, yes: bool, keep_inline_comments: bool) -> Result<()> {
+    run_with_trust_options(env, yes, &[], keep_inline_comments)
+}
+
+/// Execute `envlock lock [--env <ENV>] [--yes] [--trust-fingerprint <FP>...] [--keep-inline-comments]`
+/// in the current working directory.
+pub fn run_with_trust_options(
+    env: &str,
+    yes: bool,
+    trust_fingerprints: &[String],
+    keep_inline_comments: bool,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    run_in_with_io_and_options(
+    run_in_with_io_and_trust_options(
         &cwd,
         None,
         env,
         yes,
+        trust_fingerprints,
         keep_inline_comments,
         &mut reader,
         &mut stdout,
@@ -92,6 +106,34 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
     config_dir: Option<&Path>,
     env: &str,
     yes: bool,
+    keep_inline_comments: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_io_and_trust_options(
+        repo_root,
+        config_dir,
+        env,
+        yes,
+        &[],
+        keep_inline_comments,
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// trust-store `config_dir`, `--trust-fingerprint` allowlist, `--keep-inline-comments`
+/// option, and injected I/O streams.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    yes: bool,
+    trust_fingerprints: &[String],
     keep_inline_comments: bool,
     reader: &mut R,
     stdout: &mut W,
@@ -189,24 +231,129 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
         writeln!(stdout, "  - {alias} ({fingerprint})")?;
     }
 
-    let untrusted =
-        trust::find_untrusted_recipients(repo_root, env, &alias_fingerprints, config_dir)
-            .context("failed to verify recipients against local trust store")?;
-    if !untrusted.is_empty() {
+    let report = trust::audit_env_trust(
+        repo_root,
+        env,
+        &alias_fingerprints,
+        (&profile.file, &profile.encrypted),
+        config_dir,
+    )
+    .context("failed to verify recipients against local trust store")?;
+
+    let trusted_fp_set: BTreeSet<&str> = trust_fingerprints
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Gate 1: KeyChanged (`N3`, `N4`)
+    for diff in &report.diffs {
+        if let RecipientTrustDiff::KeyChanged {
+            alias,
+            old_fingerprint,
+            new_fingerprint,
+        } = diff
+        {
+            writeln!(
+                stderr,
+                "{} for recipient `{alias}` in environment `{env}`:\n  was: {old_fingerprint}\n  now: {new_fingerprint}",
+                "KEY CHANGED".red().bold()
+            )?;
+            if trusted_fp_set.contains(new_fingerprint.as_str()) {
+                continue;
+            }
+            if yes {
+                bail!(
+                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envlock trust --env {env}`)"
+                );
+            }
+            write!(
+                stdout,
+                "Type alias '{alias}' to confirm key change (anything else aborts): "
+            )?;
+            stdout.flush()?;
+
+            let mut answer = String::new();
+            let bytes_read = reader
+                .read_line(&mut answer)
+                .context("failed to read confirmation from stdin")?;
+            if bytes_read == 0 || answer.trim() != alias {
+                bail!("aborted — key change for `{alias}` was not confirmed");
+            }
+        }
+    }
+
+    // Gate 2: New (`N4`)
+    let unapproved_new: Vec<(&str, &str)> = report
+        .diffs
+        .iter()
+        .filter_map(|diff| match diff {
+            RecipientTrustDiff::New { alias, fingerprint }
+                if !trusted_fp_set.contains(fingerprint.as_str()) =>
+            {
+                Some((alias.as_str(), fingerprint.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    if !unapproved_new.is_empty() {
         writeln!(
             stderr,
-            "{} untrusted recipient(s) in `.envlock.toml` for environment `{env}`:",
+            "{} untrusted/new recipient(s) in `.envlock.toml` for environment `{env}`:",
             "warning:".yellow().bold()
         )?;
-        for entry in &untrusted {
-            writeln!(stderr, "  - {} ({})", entry.alias, entry.fingerprint)?;
+        for (alias, fingerprint) in &unapproved_new {
+            writeln!(stderr, "  - {alias} ({fingerprint})")?;
         }
+        if yes {
+            bail!(
+                "aborted — untrusted/new recipient(s) in `.envlock.toml` for environment `{env}`; `--yes` never auto-approves new fingerprints (pass `--trust-fingerprint <SHA256:...>` or run `envlock trust --env {env}`)"
+            );
+        }
+        write!(
+            stdout,
+            "Trust and encrypt to {} new recipient(s) for environment '{env}'? [y/N]: ",
+            unapproved_new.len()
+        )?;
+        stdout.flush()?;
 
+        let mut answer = String::new();
+        let bytes_read = reader
+            .read_line(&mut answer)
+            .context("failed to read confirmation from stdin")?;
+        let approved =
+            bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        if !approved {
+            bail!("aborted — new recipient(s) in `.envlock.toml` were not approved");
+        }
+    }
+
+    // Gate 3: Removed (`N5`)
+    let removed_entries: Vec<(&str, &str)> = report
+        .diffs
+        .iter()
+        .filter_map(|diff| match diff {
+            RecipientTrustDiff::Removed {
+                alias,
+                old_fingerprint,
+            } => Some((alias.as_str(), old_fingerprint.as_str())),
+            _ => None,
+        })
+        .collect();
+    if !removed_entries.is_empty() {
+        writeln!(
+            stderr,
+            "{} recipient(s) previously trusted for `{env}` were externally removed from `.envlock.toml` (check for potential self-lockout):",
+            "warning:".yellow().bold()
+        )?;
+        for (alias, old_fingerprint) in &removed_entries {
+            writeln!(stderr, "  - {alias} ({old_fingerprint})")?;
+        }
         if !yes {
             write!(
                 stdout,
-                "Trust and encrypt to {} new/changed recipient(s) for environment '{env}'? [y/N]: ",
-                untrusted.len()
+                "Proceed encrypting without these {} removed recipient(s)? [y/N]: ",
+                removed_entries.len()
             )?;
             stdout.flush()?;
 
@@ -218,7 +365,38 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
                 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
             if !approved {
                 bail!(
-                    "aborted — untrusted recipient(s) in `.envlock.toml` were not approved (pass `--yes` to approve non-interactively)"
+                    "aborted — external recipient removal in `.envlock.toml` was not confirmed (pass `--yes` to acknowledge)"
+                );
+            }
+        }
+    }
+
+    // Gate 4: PathChange (`N1`)
+    if !report.path_changes.is_empty() {
+        writeln!(
+            stderr,
+            "{} `.envlock.toml` paths for environment `{env}` differ from locally pinned paths:",
+            "warning:".yellow().bold()
+        )?;
+        for change in &report.path_changes {
+            writeln!(stderr, "  - {change}")?;
+        }
+        if !yes {
+            write!(
+                stdout,
+                "Accept changed paths in `.envlock.toml` for environment '{env}' and continue lock? [y/N]: "
+            )?;
+            stdout.flush()?;
+
+            let mut answer = String::new();
+            let bytes_read = reader
+                .read_line(&mut answer)
+                .context("failed to read confirmation from stdin")?;
+            let approved = bytes_read > 0
+                && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+            if !approved {
+                bail!(
+                    "aborted — changed paths in `.envlock.toml` were not confirmed (pass `--yes` to acknowledge)"
                 );
             }
         }
@@ -253,13 +431,20 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
         })?;
     }
 
-    if !untrusted.is_empty() {
-        let approved_fps: Vec<String> = untrusted
-            .iter()
-            .map(|entry| entry.fingerprint.clone())
-            .collect();
-        trust::record_trusted_recipients(repo_root, env, &approved_fps, config_dir)
-            .context("failed to persist approved recipient(s) in local trust store")?;
+    if report.has_unapproved_changes()
+        || !report.had_prior_record
+        || report.pinned_file.is_none()
+        || report.pinned_encrypted.is_none()
+        || report.has_legacy_fingerprints
+    {
+        trust::record_trusted_env(
+            repo_root,
+            env,
+            &alias_fingerprints,
+            (&profile.file, &profile.encrypted),
+            config_dir,
+        )
+        .context("failed to persist approved recipient(s) in local trust store")?;
     }
 
     writeln!(
@@ -593,5 +778,162 @@ mod tests {
             !stderr_str.contains("rotate token"),
             "stderr must never echo raw comment text: {stderr_str}"
         );
+    }
+
+    #[test]
+    fn lock_yes_refuses_new_and_key_changed_until_trust_fingerprint_or_alias_confirm() {
+        let (dir, cfg_dir, _alice_id) = setup_age_repo();
+        fs::write(dir.path().join(".env"), "API_KEY=secret\n").expect("write .env");
+
+        // Promote alice to v2 trust store first.
+        run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", false).expect("initial lock");
+
+        // Inject new recipient bob.
+        let bob_pub = age::x25519::Identity::generate().to_public().to_string();
+        let bob_fp = crypto::compute_fingerprint(&bob_pub).expect("fp");
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.upsert_recipient("dev", "bob", &bob_pub)
+            .expect("upsert");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        // --yes without --trust-fingerprint refuses New recipient.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_trust_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            true,
+            &[],
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut err,
+        )
+        .expect_err("--yes must refuse New recipient");
+
+        // --trust-fingerprint approves New recipient.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_trust_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            true,
+            std::slice::from_ref(&bob_fp),
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut err,
+        )
+        .expect("--trust-fingerprint approves New recipient");
+
+        // Swap bob's key under the same alias -> KeyChanged.
+        let bob2_pub = age::x25519::Identity::generate().to_public().to_string();
+        let bob2_fp = crypto::compute_fingerprint(&bob2_pub).expect("fp");
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.upsert_recipient("dev", "bob", &bob2_pub)
+            .expect("rotate");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        // --yes refuses KeyChanged, prints KEY CHANGED was/now.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_trust_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            true,
+            &[],
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut err,
+        )
+        .expect_err("--yes must refuse KeyChanged");
+        let err_str = String::from_utf8(err).expect("utf8");
+        assert!(err_str.contains("KEY CHANGED"));
+        assert!(err_str.contains(&bob_fp));
+        assert!(err_str.contains(&bob2_fp));
+
+        // Interactive 'y' is rejected for KeyChanged.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_trust_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &[],
+            false,
+            &mut Cursor::new(b"y\n"),
+            &mut out,
+            &mut err,
+        )
+        .expect_err("'y' must NOT approve KeyChanged");
+
+        // Typing alias 'bob' confirms KeyChanged.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io_and_trust_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &[],
+            false,
+            &mut Cursor::new(b"bob\n"),
+            &mut out,
+            &mut err,
+        )
+        .expect("typing alias confirms KeyChanged");
+    }
+
+    #[test]
+    fn lock_warns_on_external_removed_recipient_and_path_change() {
+        let (dir, cfg_dir, _alice_id) = setup_age_repo();
+        fs::write(dir.path().join(".env"), "API_KEY=secret\n").expect("write .env");
+
+        let bob_pub = age::x25519::Identity::generate().to_public().to_string();
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.upsert_recipient("dev", "bob", &bob_pub)
+            .expect("upsert");
+        cfg.save_to_dir(dir.path()).expect("save");
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("seed alice + bob");
+
+        // Externally remove bob from .envlock.toml without revoking trust.
+        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        cfg.remove_recipient("bob", "dev", false).expect("remove");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        // Interactive EOF aborts on Removed warning.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_io(
+            dir.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut err,
+        )
+        .expect_err("Removed must prompt and abort on EOF");
+        let err_str = String::from_utf8(err).expect("utf8");
+        assert!(err_str.contains("bob"));
+        assert!(err_str.contains("self-lockout"));
+
+        // --yes acknowledges Removed.
+        run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", true)
+            .expect("--yes acknowledges Removed");
     }
 }
