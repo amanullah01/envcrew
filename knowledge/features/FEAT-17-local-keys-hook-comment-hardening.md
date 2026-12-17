@@ -3,10 +3,10 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-17` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-17-local-keys-hook-comment-hardening` |
-| **PR Status** | `NOT_OPENED` |
+| **PR Status** | `OPEN` [#41](https://github.com/amanullah01/envlock/pull/41) |
 | **Required Test Cases** | `TC-17-01` .. `TC-17-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-16](./FEAT-16-sshsig-ciphertext-signing.md) |
 | **Blocks (Features)** | `v0.3.0 Release` |
@@ -34,23 +34,23 @@ Deliver **Feature F1 (`local_keys` `.env` exclusion)** and remediate **Findings 
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-17-01` | Add `local_keys` & `strict_example` config validation and `Zeroizing` parser split/merge (`config.rs`, `env_parser.rs`) | `TASK-16-03` (`FEAT-16`) | `TASK-17-02`, `TASK-17-04` | `NOT_STARTED` | [TASK-17-01-local-keys-strict-example-parser.md](../tasks/TASK-17-01-local-keys-strict-example-parser.md) |
-| `TASK-17-02` | Wire `local_keys` & `--strip-comments` into `lock` and `unlock` (`cli.rs`, `lock.rs`, `unlock.rs`) | `TASK-17-01` | `TASK-17-04` | `NOT_STARTED` | [TASK-17-02-wire-local-keys-lock-unlock.md](../tasks/TASK-17-02-wire-local-keys-lock-unlock.md) |
-| `TASK-17-03` | Harden `PRE_COMMIT_HOOK_BLOCK` for full `age` armor & value-free `.env*.example` (`git.rs`) | `TASK-16-03` (`FEAT-16`) | `TASK-17-04` | `NOT_STARTED` | [TASK-17-03-hook-full-armor-example-value-guard.md](../tasks/TASK-17-03-hook-full-armor-example-value-guard.md) |
-| `TASK-17-04` | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & Git PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `NOT_STARTED` | [TASK-17-04-test-docsync-pr.md](../tasks/TASK-17-04-test-docsync-pr.md) |
+| `TASK-17-01` | Add `local_keys` & `strict_example` config validation and `Zeroizing` parser split/merge (`config.rs`, `env_parser.rs`) | `TASK-16-03` (`FEAT-16`) | `TASK-17-02`, `TASK-17-04` | `COMPLETED` | [TASK-17-01-local-keys-strict-example-parser.md](../tasks/TASK-17-01-local-keys-strict-example-parser.md) |
+| `TASK-17-02` | Wire `local_keys` & `--strip-comments` into `lock` and `unlock` (`cli.rs`, `lock.rs`, `unlock.rs`) | `TASK-17-01` | `TASK-17-04` | `COMPLETED` | [TASK-17-02-wire-local-keys-lock-unlock.md](../tasks/TASK-17-02-wire-local-keys-lock-unlock.md) |
+| `TASK-17-03` | Harden `PRE_COMMIT_HOOK_BLOCK` for full `age` armor & value-free `.env*.example` (`git.rs`) | `TASK-16-03` (`FEAT-16`) | `TASK-17-04` | `COMPLETED` | [TASK-17-03-hook-full-armor-example-value-guard.md](../tasks/TASK-17-03-hook-full-armor-example-value-guard.md) |
+| `TASK-17-04` | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & Git PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `COMPLETED` | [TASK-17-04-test-docsync-pr.md](../tasks/TASK-17-04-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [ ] `local_keys` values never appear in `.env.enc`, remain as empty `KEY=` entries in `.env.example`, survive `envlock unlock` intact, never leak in errors/`Debug` (`INV-SEC-08`), and are rejected on `prod`/`production`/`prod-*`/`*-prod` profiles (`TC-17-01`).
-- [ ] Expanded credential prefixes, JWTs, and `scheme://user:pass@` URIs in kept comments emit line-number-only warnings, and `--strip-comments` / `strict_example = true` strips prose comments (`TC-17-02`).
-- [ ] Pre-commit hook blocks `BEGIN AGE...` + plaintext `*.enc` and `KEY=hunter2` in `*.example`, while passing valid `*.enc`, `*.enc.sig`, and `*.example` (`TC-17-03`).
-- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass across Linux, macOS, and Windows (`TC-17-04`).
+- [x] `local_keys` values never appear in `.env.enc`, remain as empty `KEY=` entries in `.env.example`, survive `envlock unlock` intact, never leak in errors/`Debug` (`INV-SEC-08`), and are rejected on `prod`/`production`/`prod-*`/`*-prod` profiles (`TC-17-01`).
+- [x] Expanded credential prefixes, JWTs, and `scheme://user:pass@` URIs in kept comments emit line-number-only warnings, and `--strip-comments` / `strict_example = true` strips prose comments (`TC-17-02`).
+- [x] Pre-commit hook blocks `BEGIN AGE...` + plaintext `*.enc` and `KEY=hunter2` in `*.example`, while passing valid `*.enc`, `*.enc.sig`, and `*.example` (`TC-17-03`).
+- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass across Linux, macOS, and Windows (`TC-17-04`).
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** Planned in Wave 8 (`NOT_STARTED`). Blocked on `FEAT-16`.
-* **PR Link:** `Pending`
+* **Current Checkpoint:** Implemented and passing locally (`2026-12-17`); multi-OS CI green; PR awaiting review.
+* **PR Link:** [#41](https://github.com/amanullah01/envlock/pull/41)

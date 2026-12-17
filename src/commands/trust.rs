@@ -336,6 +336,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         for pc in &report.path_changes {
             writeln!(stdout, "  {}: {pc}", "PATH CHANGED".red().bold())?;
         }
+        let removed_local_keys = report.removed_local_keys(&profile.local_keys);
+        for key in &removed_local_keys {
+            writeln!(
+                stdout,
+                "  [{}] {key} (the next lock would share your own value)",
+                "LOCAL KEY REMOVED".red().bold()
+            )?;
+        }
         if report.diffs.is_empty() {
             writeln!(stdout, "  (no recipients)")?;
         } else {
@@ -394,7 +402,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             }
         }
 
-        if report.has_unapproved_changes() {
+        if report.has_unapproved_changes() || !removed_local_keys.is_empty() {
             bail!(
                 "local trust store for environment `{env}` has unapproved changes (run `envlock trust --env {env}` to review and approve)"
             );
@@ -420,7 +428,9 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         writeln!(stdout, "    - {alias} ({fp})")?;
     }
 
+    let removed_local_keys = report.removed_local_keys(&profile.local_keys);
     if !report.has_unapproved_changes()
+        && removed_local_keys.is_empty()
         && report.had_prior_record
         && report.pinned_file.is_some()
         && report.pinned_encrypted.is_some()
@@ -487,6 +497,15 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    if !removed_local_keys.is_empty() {
+        writeln!(
+            stderr,
+            "{} no longer in `local_keys` for `{env}`: {}\n  after approval, `envlock lock` encrypts your own values for every recipient",
+            "warning:".yellow().bold(),
+            removed_local_keys.join(", ")
+        )?;
+    }
+
     for diff in &report.diffs {
         if let RecipientTrustDiff::KeyChanged {
             alias,
@@ -518,6 +537,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     let has_remaining_non_key_changed_changes = !new_diffs.is_empty()
         || !removed_diffs.is_empty()
         || !report.path_changes.is_empty()
+        || !removed_local_keys.is_empty()
         || !report.had_prior_record
         || report.pinned_file.is_none()
         || report.pinned_encrypted.is_none()
@@ -549,6 +569,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         config_dir,
     )
     .context("failed to record trusted environment in local trust store")?;
+    trust::remember_local_keys(
+        repo_root,
+        env,
+        &profile.local_keys,
+        &removed_local_keys,
+        config_dir,
+    )
+    .context("failed to record `local_keys` in local trust store")?;
 
     writeln!(
         stdout,

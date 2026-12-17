@@ -1430,3 +1430,365 @@ fn tc_15_02_unlock_pinned_paths_guard_vs_stateless_ci() {
                 .and(predicate::str::contains("not found").not()),
         );
 }
+
+/// Repository with one recipient and `edit` applied to its `dev` profile.
+struct DevRepo {
+    root: TempDir,
+    _keys: TempDir,
+    id: age::x25519::Identity,
+    key_path: PathBuf,
+}
+
+impl DevRepo {
+    fn new(edit: impl FnOnce(&mut EnvProfile)) -> Self {
+        let root = TempDir::new().expect("repo tempdir");
+        let keys = TempDir::new().expect("keys tempdir");
+        let id = age::x25519::Identity::generate();
+        let key_path = write_age_key(keys.path(), "alice.age", &id);
+        let mut cfg = EnvlockConfig::default();
+        cfg.upsert_recipient("dev", "alice", &id.to_public().to_string())
+            .expect("upsert recipient");
+        edit(cfg.env.get_mut("dev").expect("dev profile"));
+        cfg.save_to_dir(root.path()).expect("save .envlock.toml");
+        trust_all(root.path(), &cfg);
+        Self {
+            root,
+            _keys: keys,
+            id,
+            key_path,
+        }
+    }
+
+    fn with_local_keys() -> Self {
+        Self::new(|profile| {
+            profile.local_keys = vec!["DB_PASSWORD".into(), "MULTI_LOCAL".into()];
+        })
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.root.path().join(name), text).expect("write file");
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.root.path().join(name)).expect("read file")
+    }
+
+    fn lock(&self, args: &[&str]) -> assert_cmd::assert::Assert {
+        envlock_cmd(self.root.path())
+            .arg("lock")
+            .args(args)
+            .assert()
+    }
+
+    /// Runs without stdin, so any prompt aborts the command.
+    fn unlock(&self, args: &[&str]) -> assert_cmd::assert::Assert {
+        envlock_cmd(self.root.path())
+            .args(["unlock", "--identity"])
+            .arg(&self.key_path)
+            .args(args)
+            .assert()
+    }
+
+    fn check(&self) -> assert_cmd::assert::Assert {
+        envlock_cmd(self.root.path())
+            .args(["check", "--ci"])
+            .assert()
+    }
+
+    fn decrypted(&self) -> String {
+        let enc = fs::read(self.root.path().join(".env.enc")).expect("read .env.enc");
+        let plain = crypto::decrypt_bytes(&enc, &self.id).expect("decrypt");
+        String::from_utf8(plain.to_vec()).expect("utf-8")
+    }
+
+    /// Replaces `.env.enc` as a teammate's `git push` would.
+    fn push_shared(&self, text: &str) {
+        let recipient = self.id.to_public().to_string();
+        let enc = crypto::encrypt_armored(text.as_bytes(), &[recipient]).expect("encrypt");
+        self.write(".env.enc", &enc);
+    }
+}
+
+const LOCAL_KEYS_ENV: &str = "\
+# Database\n\
+export DB_PASSWORD='alice_pw'\n\
+# DB_PASSWORD=alice_old_pw\n\
+MULTI_LOCAL=\"alice_l1\n\
+API_KEY=alice_l2\" # alice_note\n\
+API_KEY=shared_1\n\
+URL=postgres://app:${DB_PASSWORD}@localhost\n";
+
+#[test]
+fn tc_17_01_local_keys_never_encrypted_and_survive_unlock() {
+    let repo = DevRepo::with_local_keys();
+    repo.write(".env", LOCAL_KEYS_ENV);
+
+    let out = repo.lock(&[]).success().get_output().clone();
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        printed.contains("DB_PASSWORD, MULTI_LOCAL"),
+        "excluded names are shown: {printed}"
+    );
+    assert!(!printed.contains("alice_"), "values leaked: {printed}");
+
+    assert_eq!(
+        repo.decrypted(),
+        "# Database\nAPI_KEY=shared_1\nURL=postgres://app:${DB_PASSWORD}@localhost\n"
+    );
+    assert_eq!(
+        repo.read(".env.example"),
+        "# Database\nexport DB_PASSWORD=\n# DB_PASSWORD=\nMULTI_LOCAL=\nAPI_KEY=\nURL=\n"
+    );
+    repo.check().success();
+
+    // Unchanged, and local-only edits: no prompt and no rewrite.
+    let edited = LOCAL_KEYS_ENV.replace("alice_pw", "alice_new_pw");
+    for text in [
+        LOCAL_KEYS_ENV.to_string(),
+        edited.replace('\n', "\r\n"),
+        edited.trim_end().to_string(),
+        edited,
+    ] {
+        repo.write(".env", &text);
+        repo.unlock(&[])
+            .success()
+            .stdout(predicate::str::contains("already up to date"));
+        assert_eq!(repo.read(".env"), text);
+    }
+
+    // A shared update still asks first, then keeps the local values in place.
+    repo.push_shared(&repo.decrypted().replace("shared_1", "shared_2"));
+    repo.unlock(&[])
+        .failure()
+        .stderr(predicate::str::contains("`local_keys` values are kept"));
+    assert!(repo.read(".env").contains("shared_1"));
+    repo.unlock(&["--force"]).success();
+    assert_eq!(
+        repo.read(".env"),
+        LOCAL_KEYS_ENV
+            .replace("alice_pw", "alice_new_pw")
+            .replace("shared_1", "shared_2")
+    );
+    repo.check().success();
+    #[cfg(unix)]
+    assert_eq!(file_mode(&repo.root.path().join(".env")), 0o600);
+}
+
+#[test]
+fn tc_17_01_fresh_clone_gets_empty_local_keys_and_a_note() {
+    let repo = DevRepo::with_local_keys();
+    // The locker has not set MULTI_LOCAL, yet everyone's key sets must match.
+    repo.write(".env", "API_KEY=shared\nDB_PASSWORD=alice_pw\n");
+    repo.lock(&[])
+        .success()
+        .stderr(predicate::str::contains("MULTI_LOCAL"));
+    assert_eq!(
+        repo.read(".env.example"),
+        "API_KEY=\nDB_PASSWORD=\nMULTI_LOCAL=\n"
+    );
+
+    fs::remove_file(repo.root.path().join(".env")).expect("remove .env");
+    repo.unlock(&[])
+        .success()
+        .stderr(predicate::str::contains("DB_PASSWORD, MULTI_LOCAL"));
+    assert_eq!(
+        repo.read(".env"),
+        "API_KEY=shared\nDB_PASSWORD=\nMULTI_LOCAL=\n"
+    );
+    repo.check().success();
+    repo.unlock(&[])
+        .success()
+        .stdout(predicate::str::contains("already up to date"));
+
+    // A key that is merely unset is added without an overwrite prompt.
+    repo.write(".env", "API_KEY=shared\nDB_PASSWORD=bob_pw");
+    repo.unlock(&[]).success();
+    assert_eq!(
+        repo.read(".env"),
+        "API_KEY=shared\nDB_PASSWORD=bob_pw\nMULTI_LOCAL=\n"
+    );
+}
+
+#[test]
+fn tc_17_01_unreadable_local_file_is_never_overwritten_or_leaked() {
+    let repo = DevRepo::with_local_keys();
+    repo.write(".env", LOCAL_KEYS_ENV);
+    repo.lock(&[]).success();
+    let before = repo.read(".env.enc");
+
+    let broken = "API_KEY=1\nDB_PASSWORD='alice_pw\n";
+    repo.write(".env", broken);
+    for out in [
+        repo.unlock(&["--force"]).failure(),
+        repo.lock(&[]).failure(),
+    ] {
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+        assert!(stderr.contains("line 2"), "{stderr}");
+        assert!(!stderr.contains("alice_pw"), "{stderr}");
+    }
+    assert_eq!(repo.read(".env"), broken);
+    assert_eq!(repo.read(".env.enc"), before);
+
+    fs::write(repo.root.path().join(".env"), b"DB_PASSWORD=\xff\xfe\n").expect("write binary");
+    repo.unlock(&["--force"])
+        .failure()
+        .stderr(predicate::str::contains("not valid UTF-8"));
+}
+
+#[test]
+fn tc_17_01_local_keys_on_prod_are_refused_before_any_write() {
+    let repo = TempDir::new().expect("repo");
+    let config = |env: &str| {
+        let key = age::x25519::Identity::generate().to_public().to_string();
+        let text = format!(
+            "version = 1\n[recipients]\na = \"{key}\"\n[env.{env}]\nfile = \".env.x\"\nencrypted = \".env.x.enc\"\nrecipients = [\"a\"]\nlocal_keys = [\"DB_PASSWORD\"]\n"
+        );
+        fs::write(repo.path().join(".envlock.toml"), &text).expect("write config");
+        trust_all(
+            repo.path(),
+            &EnvlockConfig::from_toml_str(&text).unwrap_or_default(),
+        );
+    };
+    fs::write(repo.path().join(".env.x"), "DB_PASSWORD=pw\nA=1\n").expect("write env");
+
+    config("prod");
+    envlock_cmd(repo.path())
+        .args(["lock", "--env", "prod"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("production"));
+    assert!(!repo.path().join(".env.x.enc").exists());
+
+    // No `example` path is configured here, so stripping cannot rely on one.
+    config("product-demo");
+    envlock_cmd(repo.path())
+        .args(["lock", "--env", "product-demo"])
+        .assert()
+        .success();
+    assert!(repo.path().join(".env.x.enc").exists());
+}
+
+#[test]
+fn tc_17_02_comment_warnings_and_strict_example_modes() {
+    let input = "\
+# --- Service ---\n\
+# OPENAI sk-proj-abc\n\
+# JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln\n\
+# postgres://u:p4ss@h/db\n\
+# prod db password is hunter2\n\
+## Keys\n\
+API_KEY=value_1 # was hunter2\n";
+    let secrets = ["sk-proj", "eyJ", "p4ss", "hunter2", "value_1"];
+
+    let repo = DevRepo::new(|_| {});
+    repo.write(".env", input);
+    let out = repo.lock(&[]).success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(stderr.contains("line(s) 2, 3, 4 "), "{stderr}");
+    for secret in secrets {
+        assert!(!stderr.contains(secret), "{stderr}");
+    }
+    assert!(repo.read(".env.example").contains("hunter2"));
+
+    let strict = DevRepo::new(|profile| profile.strict_example = true);
+    strict.write(".env", input);
+    for (repo, args) in [
+        (&repo, &["--strip-comments"][..]),
+        (&strict, &[][..]),
+        (&strict, &["--keep-inline-comments"][..]),
+    ] {
+        repo.lock(args)
+            .success()
+            .stderr(predicate::str::contains("credential pattern").not());
+        assert_eq!(
+            repo.read(".env.example"),
+            "# --- Service ---\n## Keys\nAPI_KEY=\n"
+        );
+        assert_eq!(repo.decrypted(), input, "only the example file changes");
+    }
+}
+
+// TC-17-01: a push that drops a key from `local_keys` must not make the next
+// `lock` encrypt the developer's own value unnoticed.
+#[test]
+fn tc_17_01_removed_local_key_needs_confirmation_before_lock() {
+    let repo = DevRepo::with_local_keys();
+    let set_local_keys = |keys: &[&str]| {
+        let mut cfg = EnvlockConfig::load_from_dir(repo.root.path()).expect("load");
+        cfg.env.get_mut("dev").expect("dev").local_keys =
+            keys.iter().map(|key| key.to_string()).collect();
+        cfg.save_to_dir(repo.root.path()).expect("save");
+    };
+    let trust = |args: &[&str]| {
+        envlock_cmd(repo.root.path())
+            .arg("trust")
+            .args(args)
+            .assert()
+    };
+
+    // This developer only ever ran `unlock`; that is enough to remember the list.
+    repo.push_shared("API_KEY=shared\n");
+    let mine = "API_KEY=shared\n# DB_PASSWORD=bob_old_pw\nMULTI_LOCAL=bob_pw\n";
+    repo.write(".env", mine);
+    repo.unlock(&["--force"]).success();
+    let before = repo.read(".env.enc");
+    let env_before = repo.read(".env");
+
+    set_local_keys(&[]);
+    for (args, answer) in [(&[][..], ""), (&[][..], "n\n"), (&["--yes"][..], "y\n")] {
+        let out = envlock_cmd(repo.root.path())
+            .arg("lock")
+            .args(args)
+            .write_stdin(answer)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("DB_PASSWORD, MULTI_LOCAL"));
+        let out = out.get_output();
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("bob_"));
+        }
+        assert_eq!(repo.read(".env.enc"), before);
+        assert_eq!(repo.read(".env"), env_before);
+    }
+    trust(&["--status"])
+        .code(1)
+        .stdout(predicate::str::contains("LOCAL KEY REMOVED"));
+
+    // Keeping one key and confirming the other shares only the confirmed one.
+    set_local_keys(&["DB_PASSWORD"]);
+    envlock_cmd(repo.root.path())
+        .arg("lock")
+        .write_stdin("y\n")
+        .assert()
+        .success();
+    assert_eq!(repo.decrypted(), "API_KEY=shared\nMULTI_LOCAL=bob_pw\n");
+    repo.lock(&["--yes"]).success();
+
+    // `envlock trust` approves the removal for scripts.
+    set_local_keys(&[]);
+    repo.lock(&["--yes"]).failure();
+    trust(&["--yes"]).success();
+    trust(&["--status"]).success();
+    repo.lock(&["--yes"]).success();
+}
+
+// A removed key with no local value exposes nothing, so `lock` does not ask,
+// but still remembers it in case a value is added later.
+#[test]
+fn tc_17_01_removed_local_key_without_value_is_still_remembered() {
+    let repo = DevRepo::with_local_keys();
+    repo.write(".env", "API_KEY=1\n");
+    repo.lock(&[]).success();
+    let mut cfg = EnvlockConfig::load_from_dir(repo.root.path()).expect("load");
+    cfg.env.get_mut("dev").expect("dev").local_keys.clear();
+    cfg.save_to_dir(repo.root.path()).expect("save");
+    repo.lock(&["--yes"]).success();
+    repo.write(".env", "API_KEY=1\nDB_PASSWORD=mine\n");
+    repo.lock(&["--yes"])
+        .failure()
+        .stderr(predicate::str::contains("DB_PASSWORD"));
+}

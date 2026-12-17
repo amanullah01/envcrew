@@ -702,3 +702,109 @@ fn tc_12_03_pre_commit_hook_blocks_bypass_vectors_and_allows_armored_enc() {
         String::from_utf8_lossy(&allowed_real.stderr)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn tc_17_03_hook_requires_full_age_armor_and_value_free_examples() {
+    let team = Team::generate();
+    let repo = TempDir::new().expect("repo tempdir");
+    let root = repo.path();
+    git(root, &["init", "-q"]);
+    team.envlock(root)
+        .args(["init", "--hook", "--name", "alice", "--yes", "--key"])
+        .arg(&team.alice_pub_path)
+        .assert()
+        .success();
+
+    let hook_accepts = |name: &str, content: &[u8]| {
+        fs::write(root.join(name), content).expect("write staged file");
+        git(root, &["add", name]);
+        let out = run_hook(root);
+        git(root, &["rm", "-q", "--cached", name]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("hunter2"), "hook leaked a value: {stderr}");
+        assert_eq!(
+            stderr.contains(name),
+            !out.status.success(),
+            "blocked files are named: {stderr}"
+        );
+        out.status.success()
+    };
+
+    // Real artifacts, including a payload long enough for many armor lines.
+    let long_env = format!("{}KEY=hunter2 # note\n", "# filler line\n".repeat(400));
+    fs::write(root.join(".env"), long_env).expect("write .env");
+    team.envlock(root)
+        .args(["lock", "--keep-inline-comments"])
+        .assert()
+        .success();
+    let enc = fs::read_to_string(root.join(".env.enc")).expect("read .env.enc");
+    let example = fs::read_to_string(root.join(".env.example")).expect("read example");
+    assert!(enc.lines().count() > 10 && example.contains("KEY= # note"));
+    assert!(hook_accepts(".env.enc", enc.as_bytes()));
+    assert!(hook_accepts(".env.example", example.as_bytes()));
+    assert!(hook_accepts(
+        ".env.enc",
+        enc.replace('\n', "\r\n").as_bytes()
+    ));
+    assert!(hook_accepts(".env.enc", format!("{enc}\n").as_bytes()));
+
+    let begin = "-----BEGIN AGE ENCRYPTED FILE-----";
+    let end = "-----END AGE ENCRYPTED FILE-----";
+    let truncated = enc.replace(end, "");
+    for bad in [
+        String::new(),
+        format!("{begin}\nDB_PASS=hunter2\n"),
+        format!("{begin}\nDB_PASS=hunter2\n{end}\n"),
+        format!("{begin}\nhunter2\n{end}\n"),
+        format!("{begin}\n{end}\n"),
+        format!("{enc}DB_PASS=hunter2\n"),
+        enc.replace(end, &format!("DB_PASS=hunter2\n{end}")),
+        format!("DB_PASS=hunter2\n{enc}"),
+        truncated,
+    ] {
+        assert!(!hook_accepts(".env.enc", bad.as_bytes()), "accepted: {bad}");
+    }
+
+    for good in [
+        "",
+        "KEY=\n",
+        "KEY=   \r\n",
+        "  export KEY = # note\n",
+        "KEY=\"\"\nOTHER='' # empty\n",
+        "# Example: A=b\n# https://example.com/?a=1\n\nKEY=",
+        "\u{FEFF}KEY=\n",
+    ] {
+        assert!(
+            hook_accepts(".env.example", good.as_bytes()),
+            "rejected: {good}"
+        );
+    }
+    for bad in [
+        "DB_PASS=hunter2\n",
+        "OK=\n  export DB_PASS = hunter2",
+        "DB_PASS=\"hunter2\"\r\n",
+        "DB_PASS='hunter2'\n",
+        "DB_PASS=\"\"hunter2\n",
+        "DB_PASS=#hunter2\n",
+        "MY-KEY=hunter2\n",
+        "db.password=hunter2\n",
+        "hunter2\n",
+        "\u{FEFF}DB_PASS=hunter2\n",
+    ] {
+        assert!(
+            !hook_accepts(".env.example", bad.as_bytes()),
+            "accepted: {bad}"
+        );
+        assert!(!hook_accepts(".env.prod.example", bad.as_bytes()));
+    }
+    // `:1:x` would be read as a merge stage without an explicit stage number.
+    fs::create_dir(root.join("1:x")).expect("mkdir");
+    assert!(!hook_accepts("1:x/.env.example", b"DB_PASS=hunter2\n"));
+    // UTF-16, as written by `>` in Windows PowerShell.
+    let utf16: Vec<u8> = "DB_PASS=hunter2\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert!(!hook_accepts(".env.example", &utf16));
+}
