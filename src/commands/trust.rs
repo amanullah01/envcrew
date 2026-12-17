@@ -20,11 +20,13 @@ pub struct SignerPolicyUpdate<'a> {
     pub require_signature: bool,
     /// Recipient aliases of the environment or `SHA256:...` fingerprints.
     pub allow_signers: &'a [String],
+    /// Turn the local signature policy off.
+    pub allow_unsigned: bool,
 }
 
 impl SignerPolicyUpdate<'_> {
     fn is_empty(&self) -> bool {
-        !self.require_signature && self.allow_signers.is_empty()
+        !self.require_signature && self.allow_signers.is_empty() && !self.allow_unsigned
     }
 }
 
@@ -108,11 +110,46 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
     }
     if status || revoke.is_some() {
         bail!(
-            "cannot combine `--require-signature` / `--allow-signer` with `--status` or `--revoke`"
+            "cannot combine `--require-signature`, `--allow-signer` or `--allow-unsigned` with `--status` or `--revoke`"
         );
     }
+    crate::config::validate_env_name(env)?;
+    if update.allow_unsigned {
+        if update.require_signature || !update.allow_signers.is_empty() {
+            bail!(
+                "cannot combine `--allow-unsigned` with `--require-signature` or `--allow-signer`"
+            );
+        }
+        let was_active = trust::clear_signer_policy(repo_root, env, config_dir)
+            .context("failed to update local trust store")?;
+        if was_active {
+            writeln!(
+                stdout,
+                "Signatures are no longer required for `{env}` on this machine."
+            )?;
+        } else {
+            writeln!(stdout, "No signature policy was set for `{env}`.")?;
+        }
+        return Ok(());
+    }
 
-    let signers = resolve_signers(repo_root, env, update.allow_signers)?;
+    let mut signers = resolve_signers(repo_root, env, update.allow_signers)?;
+    // Freeze today's recipients as the signers: approving a recipient later must
+    // not quietly let them sign.
+    if signers.is_empty()
+        && trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?
+            .allowed_signers
+            .is_empty()
+    {
+        let config = EnvlockConfig::load_from_dir(repo_root)?;
+        signers = signing::signing_capable(&config.resolve_env_recipient_keys(env)?)?;
+        if signers.is_empty() {
+            bail!(
+                "no recipient of `{env}` can sign (an `ssh-ed25519` key is needed); pass `--allow-signer <SHA256:...>`"
+            );
+        }
+    }
     run_in_with_io(
         repo_root, config_dir, env, false, None, yes, reader, stdout, stderr,
     )?;
@@ -153,7 +190,7 @@ fn resolve_signers(repo_root: &Path, env: &str, values: &[String]) -> Result<BTr
                     "signer `{value}` is not a recipient of environment `{env}` (pass a recipient alias or a `SHA256:...` fingerprint)"
                 );
             };
-            if !key.trim_start().starts_with("ssh-ed25519 ") {
+            if !signing::is_signing_key(key) {
                 bail!("recipient `{value}` cannot sign: only `ssh-ed25519` keys are supported");
             }
             Ok(crypto::compute_fingerprint(key)?)
@@ -222,7 +259,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if had_allowed_signers && policy.allowed_signers.is_empty() {
             writeln!(
                 stderr,
-                "{} no explicit allowed signer remains for `{env}`; signatures are still required and any trusted recipient may now sign (run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>` to restrict)",
+                "{} no allowed signer remains for `{env}`, so `envlock unlock` will refuse it until you run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`",
                 "warning:".yellow().bold()
             )?;
         }
@@ -300,7 +337,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if report.require_signature || !report.allowed_signers.is_empty() {
             writeln!(stdout, "  signature: required")?;
             if report.allowed_signers.is_empty() {
-                writeln!(stdout, "    - any trusted `ssh-ed25519` recipient")?;
+                writeln!(stdout, "    - no signer allowed (unlock is refused)")?;
             }
             for signer in &report.allowed_signers {
                 let alias = alias_fingerprints
@@ -473,6 +510,16 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         "trusted:".green().bold(),
         alias_fingerprints.len()
     )?;
+    let remaining = trust::load_signer_policy(repo_root, env, config_dir)
+        .context("failed to read local trust store")?
+        .allowed_signers;
+    for signer in report.allowed_signers.difference(&remaining) {
+        writeln!(
+            stderr,
+            "{} {signer} is no longer a recipient of `{env}` and may no longer sign (use `--allow-signer` to allow its replacement)",
+            "warning:".yellow().bold()
+        )?;
+    }
     Ok(())
 }
 

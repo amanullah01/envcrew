@@ -57,6 +57,8 @@ pub enum CryptoError {
     IdentityNotFound,
     #[error("explicit identity file `{}` not found or unreadable: {1}", .0.display())]
     ExplicitIdentityUnavailable(PathBuf, #[source] std::io::Error),
+    #[error("the private key setting contains key material, not a file path; save the key to a file and pass its path (only a bare `AGE-SECRET-KEY-1...` is accepted inline, via ENVLOCK_IDENTITY)")]
+    InlineKeyInPath,
     #[error("invalid private identity key: {0}")]
     InvalidIdentity(String),
     #[error("decryption failed: no matching identity or incorrect passphrase")]
@@ -357,6 +359,15 @@ pub fn resolve_identity_source_with(
 }
 
 fn verify_explicit_identity_file(path: &Path) -> Result<IdentitySource, CryptoError> {
+    // Errors below print the path, so a pasted key must never reach them (`INV-SEC-08`).
+    let text = path.to_string_lossy().to_ascii_uppercase();
+    if text.contains(['\n', '\r'])
+        || text.contains("-----BEGIN")
+        || text.contains("AGE-SECRET-KEY-")
+        || text.contains("AGE-PLUGIN-")
+    {
+        return Err(CryptoError::InlineKeyInPath);
+    }
     match fs::metadata(path) {
         Ok(meta) if meta.is_file() => Ok(IdentitySource::File(path.to_path_buf())),
         Ok(_) => Err(CryptoError::ExplicitIdentityUnavailable(

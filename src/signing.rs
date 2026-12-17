@@ -145,6 +145,20 @@ pub fn resolve_signing_key_path(
         .ok_or(SigningError::NoSigningKey)
 }
 
+/// Fingerprints of the `(alias, public_key)` recipients that are able to sign.
+pub fn signing_capable(recipients: &[(String, String)]) -> Result<BTreeSet<String>, CryptoError> {
+    recipients
+        .iter()
+        .filter(|(_, key)| is_signing_key(key))
+        .map(|(_, key)| crypto::compute_fingerprint(key))
+        .collect()
+}
+
+/// Whether a recipient public key is an `ssh-ed25519` key.
+pub fn is_signing_key(public_key: &str) -> bool {
+    public_key.split_whitespace().next() == Some("ssh-ed25519")
+}
+
 /// A decrypted `ssh-ed25519` key known to belong to an allowed recipient.
 pub struct CiphertextSigner {
     key: PrivateKey,

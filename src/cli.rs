@@ -114,6 +114,9 @@ pub enum Commands {
         /// Allow ciphertext signed by this recipient alias or `SHA256:...` fingerprint (repeatable)
         #[arg(long = "allow-signer", value_name = "ALIAS_OR_FP")]
         allow_signers: Vec<String>,
+        /// Stop requiring signatures for `--env` on this machine
+        #[arg(long)]
+        allow_unsigned: bool,
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
         #[arg(short, long)]
         yes: bool,
@@ -132,6 +135,9 @@ pub enum Commands {
         /// Require `<encrypted>.sig` from one of these signers (repeatable; overrides the comma-separated ENVLOCK_ALLOWED_SIGNERS)
         #[arg(long = "verify-signer", value_name = "SHA256:...")]
         verify_signers: Vec<String>,
+        /// Plaintext path `.envlock.toml` must use (needed with explicit signers when it is not the default `.env` / `.env.<ENV>`)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -354,12 +360,13 @@ mod tests {
                 revoke,
                 require_signature,
                 allow_signers,
+                allow_unsigned,
                 yes,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!status);
                 assert!(revoke.is_none());
-                assert!(!require_signature && allow_signers.is_empty());
+                assert!(!require_signature && allow_signers.is_empty() && !allow_unsigned);
                 assert!(!yes);
             }
             other => panic!("unexpected {other:?}"),
@@ -385,12 +392,13 @@ mod tests {
                 revoke,
                 require_signature,
                 allow_signers,
+                allow_unsigned,
                 yes,
             } => {
                 assert_eq!(env, "prod");
                 assert!(status);
                 assert_eq!(revoke.as_deref(), Some("alice"));
-                assert!(require_signature);
+                assert!(require_signature && !allow_unsigned);
                 assert_eq!(allow_signers, vec!["aman", "bob"]);
                 assert!(yes);
             }
@@ -414,11 +422,13 @@ mod tests {
                 identity,
                 force,
                 verify_signers,
+                file,
             } => {
                 assert_eq!(env, "dev");
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
                 assert!(force);
                 assert_eq!(verify_signers, vec!["SHA256:a"]);
+                assert!(file.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }

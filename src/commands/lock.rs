@@ -211,7 +211,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
 
     let mut recipient_keys = Vec::with_capacity(recipient_pairs.len());
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
-    for (alias, key) in recipient_pairs {
+    for (alias, key) in recipient_pairs.iter().cloned() {
         crypto::parse_recipient(&key).with_context(|| {
             format!("invalid pinned recipient key for `{alias}` in `.envlock.toml`")
         })?;
@@ -447,6 +447,13 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         for change in &report.path_changes {
             writeln!(stderr, "  - {change}")?;
         }
+        // A signature vouches for the content, so a script must not be able to
+        // sign whatever file a push points `.envlock.toml` at.
+        if yes && should_sign {
+            bail!(
+                "aborted — `--yes` never signs after a path change in `.envlock.toml`; review it and run `envlock trust --env {env}` first"
+            );
+        }
         if !yes {
             write!(
                 stdout,
@@ -497,6 +504,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         ));
     }
 
+    let signature_required = report.require_signature || !report.allowed_signers.is_empty();
     let signature = signer
         .as_ref()
         .map(|signer| signer.sign(env, armored.as_bytes()))
@@ -518,7 +526,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         })?;
     } else {
         remove_stale_signature(&signature_path, stderr)?;
-        if report.require_signature || !report.allowed_signers.is_empty() {
+        if signature_required {
             writeln!(
                 stderr,
                 "{} `{env}` was locked without a signature, but your local trust policy requires one; `envlock unlock` will refuse it (re-run with `--sign`)",
@@ -554,6 +562,13 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         )
         .context("failed to persist approved recipient(s) in local trust store")?;
     }
+    // Remember that this environment is signed, so a push that strips the
+    // signature is refused here instead of being silently accepted.
+    if signer.is_some() && !signature_required {
+        let signers = signing::signing_capable(&recipient_pairs)?;
+        trust::tighten_signer_policy(repo_root, env, true, &signers, config_dir)
+            .context("failed to record signer policy in local trust store")?;
+    }
 
     writeln!(
         stdout,
@@ -571,6 +586,15 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             "Signed `{env}` -> `{}` by {alias} ({fingerprint})",
             signature_path.display()
         )?;
+        let policy = trust::load_signer_policy(repo_root, env, config_dir)
+            .context("failed to read local trust store")?;
+        if !policy.allowed_signers.contains(fingerprint) {
+            writeln!(
+                stderr,
+                "{} {alias} is not an allowed signer in your local trust store, so `envlock unlock` will refuse this file here (run `envlock trust --env {env} --allow-signer {fingerprint}`)",
+                "warning:".yellow().bold()
+            )?;
+        }
         let rel_signature = signing::signature_path(&profile.encrypted);
         if git::root_gitignore_ignores(repo_root, &rel_signature)? {
             writeln!(

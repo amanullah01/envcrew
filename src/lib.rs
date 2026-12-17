@@ -57,6 +57,7 @@ pub fn run(cli: Cli) -> Result<()> {
             revoke,
             require_signature,
             allow_signers,
+            allow_unsigned,
             yes,
         } => commands::trust::run_with_signer_policy(
             &env,
@@ -66,6 +67,7 @@ pub fn run(cli: Cli) -> Result<()> {
             commands::trust::SignerPolicyUpdate {
                 require_signature,
                 allow_signers: &allow_signers,
+                allow_unsigned,
             },
         ),
         Commands::Unlock {
@@ -73,7 +75,14 @@ pub fn run(cli: Cli) -> Result<()> {
             identity,
             force,
             verify_signers,
-        } => commands::unlock::run_with_signers(&env, identity.as_deref(), force, &verify_signers),
+            file,
+        } => commands::unlock::run_with_signers(
+            &env,
+            identity.as_deref(),
+            force,
+            &verify_signers,
+            file.as_deref(),
+        ),
         Commands::Check { env, ci } => commands::check::run(env, ci),
     }
 }
