@@ -223,6 +223,7 @@ fn run_in_with_env(
     crypto::ensure_path_within_repo(repo_root, &paths.file)?;
     // Refuse writing decrypted plaintext secrets in a Git repo with an unsafe `.gitignore` (`INV-SEC-06`).
     git::verify_gitignore_protects_file(repo_root, &profile.file)?;
+    super::warn_if_tracked(&paths.file, &profile.file, stderr)?;
 
     // Verify locally pinned `(file, encrypted)` paths before reading ciphertext or touching `paths.file` (`FEAT-15` / `N1`).
     let path_changes = trust::check_pinned_paths(

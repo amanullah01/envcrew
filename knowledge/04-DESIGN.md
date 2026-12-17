@@ -569,6 +569,7 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **After a folder swap**, `trust` accepts new signers for that folder only as `SHA256:...` fingerprints, because its `.envlock.toml` is untrusted.
 * **Signing rights** are granted only by that snapshot or `--allow-signer`, never by approving a recipient later. Rotating out, removing or revoking a recipient key withdraws its rights.
 * **`lock --yes` never signs after a path change**, because a push could point `file` at attacker-written plaintext.
+* **Tracked plaintext:** `git pull` overwrites an ignored file that someone force-added, so `lock` refuses to sign while `file` is in the Git index, and refuses when the index cannot be read. `unlock` and unsigned `lock` only warn. `src/git_index.rs` parses index versions 2 to 4 (SHA-1, SHA-256, split index, `.git` files) without running `git` (`INV-SEC-04`), and compares paths case-insensitively.
 * **Expected output path:** signatures do not cover `file`. Without a pinned path, signing with `lock`, and `unlock` with explicit signers, accept only the default path or the one given with `--file`. Paths containing `\` are rejected.
 * **Keys given as paths:** an unreadable `ENVLOCK_IDENTITY` value is never printed, and `--identity` values that look like a key are hidden (`INV-SEC-08`).
 
@@ -578,5 +579,5 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies if the server can decrypt it.
 * **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
 * **Moved or copied clones** start without a policy, because records are keyed by canonical path.
-* **Committed plaintext:** if a push adds a tracked `.env.<env>`, `git pull` overwrites the ignored local copy and `lock --sign` signs it. Git does this before `envlock` runs; the CI guardrail and pre-commit hook block such commits.
+* **Plaintext committed and removed again:** the tracked-file check sees only the current index. If a push adds `.env.<env>` and a later one removes it, with a pull in between, the replaced values are not detected. The CI guardrail and pre-commit hook block such commits.
 * **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.

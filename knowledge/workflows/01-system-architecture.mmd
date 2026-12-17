@@ -16,7 +16,7 @@ flowchart TD
         Crypto["src/crypto.rs (age v1 Armor, SSH/age Key Validation & 0600 Writer)"]
         Signing["src/signing.rs (OpenSSH SSHSIG envlock-v1:<env> Signing, Wave 8)"]
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
-        GitGuard["src/git.rs (Hierarchical ignore Guard & LF Pre-Commit Hook)"]
+        GitGuard["src/git.rs & git_index.rs (Hierarchical ignore Guard, Tracked-File Check & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
         Trust["src/trust.rs (Alias-Bound Trust Store v2 & Signer Policy)"]
     end
