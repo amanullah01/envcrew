@@ -1227,6 +1227,17 @@ mod tests {
             Some("SHA256:abc")
         );
 
+        let win_key = r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpRepo";
+        let win_v1 = format!("version = 1\r\n\r\n[repos.{win_key:?}]\r\ndev = [{FP_ALICE:?}]\r\n");
+        let win_migrated = TrustStore::from_toml_str(&win_v1).expect("migrate Windows key v1");
+        assert!(win_migrated.repos[win_key]["dev"]
+            .legacy_fingerprints
+            .contains(FP_ALICE));
+        let win_roundtrip =
+            TrustStore::from_toml_str(&win_migrated.to_toml_string().expect("serialize win v2"))
+                .expect("reparse win v2");
+        assert_eq!(win_roundtrip, win_migrated);
+
         let future = TrustStore::from_toml_str("version = 99\n").expect_err("reject v99");
         assert!(matches!(
             future,
@@ -1328,9 +1339,8 @@ mod tests {
         let app_dir = cfg_dir.path().join("envlock");
         fs::create_dir_all(&app_dir).expect("mkdir envlock");
         let store_path = app_dir.join("trusted.toml");
-        let v1_toml = format!(
-            "version = 1\n\n[repos.\"{repo_key}\"]\ndev = [\"{FP_ALICE}\", \"{FP_BOB}\"]\n"
-        );
+        let v1_toml =
+            format!("version = 1\n\n[repos.{repo_key:?}]\ndev = [{FP_ALICE:?}, {FP_BOB:?}]\n");
         fs::write(&store_path, v1_toml).expect("write v1 trusted.toml");
 
         let loaded = load_trust_store(Some(cfg_dir.path())).expect("load v1 store");
@@ -1733,7 +1743,7 @@ mod tests {
         let repo_c = TempDir::new().expect("temp repo C");
         let repo_c_key = canonical_repo_key(repo_c.path()).expect("repo_c key");
         let store_path = trust_store_path(Some(cfg_dir.path())).expect("store path");
-        let v1 = format!("version = 1\n\n[repos.\"{repo_c_key}\"]\ndev = [\"{FP_BOB}\"]\n");
+        let v1 = format!("version = 1\n\n[repos.{repo_c_key:?}]\ndev = [{FP_BOB:?}]\n");
         fs::write(&store_path, v1).expect("write v1 store");
 
         assert!(revoke_trusted_recipient_with_fingerprint(
