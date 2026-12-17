@@ -553,7 +553,7 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
      * Else, when another recorded directory with a signature policy for `env` now resolves to this one: refuse (`redirected_signer_policy`). This runs first so a swapped folder cannot borrow another project's policy.
      * Else, when `trusted.toml` has `require_signature` or a non-empty `allowed_signers`: exactly `allowed_signers`. An empty list refuses everything.
      * Else, when `profile.sign == true` or `<encrypted>.sig` exists, and there are locally trusted recipients: those recipients, and the policy is pinned on success.
-     * Else, when another project in the same Git work tree has a policy for `env` and this one is not marked `allow_unsigned`: refuse (`work_tree_signer_policy`). Covers a committed symlink that is pointed at a new folder.
+     * Else, when another project in the same Git work tree has a policy for `env` and this one is not marked `allow_unsigned`: refuse (`work_tree_signer_policy`; submodules count as part of the enclosing repository). Covers a committed symlink that is pointed at a new folder.
      * Else, when signed: `ssh-ed25519` recipients from `.envlock.toml`, with a `stderr` warning; nothing is pinned.
      * Else no signature is required.
   2. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), parses `ssh_key::SshSig::from_pem(...)`, verifies `SshSig::verify` against `ciphertext` and `namespace = format!("envlock-v1:{env}")`, checks `allowed_signers.contains(&signer_fp)`, and aborts **before** `age` decryption or any touch to `paths.file` on failure.
@@ -566,6 +566,7 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **Signing order in `lock`:** the key is loaded after all trust gates and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
 * **Unsigned re-lock** deletes an outdated `<encrypted>.sig` and warns, since the pair would no longer verify.
 * **Policy pinning:** a successful `lock --sign`, or a verified `unlock` on a machine with trusted recipients, records `require_signature` and a snapshot of the trusted `ssh-ed25519` recipients, so a later push cannot strip the signature. `trust --require-signature` without `--allow-signer` takes the same snapshot. Only `trust --allow-unsigned` relaxes it, and records that choice. The snapshot is never retaken after revocation empties the list; `--allow-signer` is then required.
+* **After a folder swap**, `trust` accepts new signers for that folder only as `SHA256:...` fingerprints, because its `.envlock.toml` is untrusted.
 * **Signing rights** are granted only by that snapshot or `--allow-signer`, never by approving a recipient later. Rotating out, removing or revoking a recipient key withdraws its rights.
 * **`lock --yes` never signs after a path change**, because a push could point `file` at attacker-written plaintext.
 * **Expected output path:** signatures do not cover `file`. Without a pinned path, signing with `lock`, and `unlock` with explicit signers, accept only the default path or the one given with `--file`. Paths containing `\` are rejected.
@@ -578,4 +579,4 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
 * **Moved or copied clones** start without a policy, because records are keyed by canonical path.
 * **Committed plaintext:** if a push adds a tracked `.env.<env>`, `git pull` overwrites the ignored local copy and `lock --sign` signs it. Git does this before `envlock` runs; the CI guardrail and pre-commit hook block such commits.
-* **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project with its own policy. Deploy from the real folder.
+* **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.

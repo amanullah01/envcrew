@@ -672,8 +672,17 @@ fn tc_16_02_symlinked_project_folder_keeps_the_signature_policy() {
         .expect("read")
         .contains("evil"));
 
-    // After a deliberate move, the operator sets the policy at the new place.
+    // After a deliberate move, the operator sets the policy at the new place, but
+    // never from names or keys in the untrusted config.
+    for extra in [&[][..], &["--allow-signer", "aman"]] {
+        run(&["trust", "-e", "prod", "-y", "--require-signature"])
+            .args(extra)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("by fingerprint"));
+    }
     run(&["trust", "-e", "prod", "-y", "--require-signature"])
+        .args(["--allow-signer", &f.aman.fp])
         .assert()
         .success();
     unlock()
@@ -747,6 +756,15 @@ fn tc_16_02_retargeted_symlink_cannot_drop_or_borrow_a_policy() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("in the same Git repository"));
+
+    // A submodule has its own `.git` file but is still part of this repository.
+    let gitfile = root.path().join("v2/.git");
+    fs::write(&gitfile, "gitdir: ../.git/modules/v2\n").expect("submodule gitfile");
+    unlock("api")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("in the same Git repository"));
+    fs::remove_file(&gitfile).expect("rm gitfile");
 
     // An unsigned sibling project has a one-command way out.
     at("v2", &["trust", "-e", "prod", "--allow-unsigned"])

@@ -137,6 +137,23 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
         return Ok(());
     }
 
+    // If this folder replaced a signed one, its `.envlock.toml` is untrusted, so
+    // neither its aliases nor its recipients may choose the new signers.
+    if let Some(original) = trust::redirected_signer_policy(repo_root, env, config_dir)
+        .context("failed to check local trust store for moved projects")?
+    {
+        let only_fingerprints = !update.allow_signers.is_empty()
+            && update
+                .allow_signers
+                .iter()
+                .all(|value| value.trim().starts_with("SHA256:"));
+        if !only_fingerprints {
+            bail!(
+                "`{original}` requires signatures for `{env}` and now links to this directory; if you made this change, name each signer by fingerprint: `--allow-signer <SHA256:...>`"
+            );
+        }
+    }
+
     let mut signers = resolve_signers(repo_root, env, update.allow_signers)?;
     if signers.is_empty() {
         let policy = trust::load_signer_policy(repo_root, env, config_dir)

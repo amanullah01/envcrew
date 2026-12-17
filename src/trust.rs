@@ -645,10 +645,18 @@ pub fn work_tree_signer_policy(
     config_dir: Option<&Path>,
 ) -> Result<Option<String>, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let Some(work_tree) = Path::new(&repo_key)
-        .ancestors()
-        .find(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
-    else {
+    // A submodule has a `.git` file, and a push can add one, so keep climbing to
+    // the enclosing repository. Stop at the first real `.git` directory.
+    let mut outermost = None;
+    for dir in Path::new(&repo_key).ancestors() {
+        if let Ok(meta) = fs::symlink_metadata(dir.join(".git")) {
+            outermost = Some(dir);
+            if meta.is_dir() {
+                break;
+            }
+        }
+    }
+    let Some(work_tree) = outermost else {
         return Ok(None);
     };
     let store = load_trust_store(config_dir)?;

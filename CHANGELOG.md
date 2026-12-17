@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In a repository with several projects, once one requires signatures for an environment on your machine, `unlock` refuses that environment in projects with no signer policy. Run `envlock trust --env <ENV> --allow-unsigned` there if that is intended (`FEAT-16`).
 - `envlock init` adds `!.env.enc.sig` and `!.env.*.enc.sig` to `.gitignore`, and the pre-commit hook validates staged `.enc.sig` files. Re-run `envlock init --hook` in existing repositories.
 - Minimum supported Rust version is now `1.89`. The declared `1.80` was already out of date (locked dependencies needed `1.88`).
 

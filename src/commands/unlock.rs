@@ -479,7 +479,7 @@ fn effective_signers(
         .context("failed to check local trust store for moved projects")?
     {
         bail!(
-            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; if you made this change, run `envlock trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here"
+            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envlock trust --env {env} --require-signature --allow-signer <SHA256:...>` here"
         );
     }
 
