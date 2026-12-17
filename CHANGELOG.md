@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envlock unlock --verify-signer <SHA256:...>` and `ENVLOCK_ALLOWED_SIGNERS` (`FEAT-16`) require a signature from a listed key.
 - `envlock trust --require-signature` / `--allow-signer <ALIAS_OR_FP>` (`FEAT-16`) store the same policy outside the repository; `--status` shows it, `--revoke` also accepts a signer fingerprint, and `--allow-unsigned` turns it off. Signing or verifying an environment once sets this policy automatically on machines with local trust.
 - `--file <PATH>` on `envlock lock` and `envlock unlock` (`FEAT-16`) states the expected plaintext path. It is needed when signing, or unlocking with explicit signers, if `.envlock.toml` uses a non-default path and nothing is pinned locally.
-- `local_keys = [...]` on `[env.<name>]` (`FEAT-17`) lists per-developer variables. `envlock lock` never encrypts them and lists them empty in `.env.example`; `envlock unlock` keeps each developer's own values. Refused on production environments.
+- `local_keys = [...]` on `[env.<name>]` (`FEAT-17`) lists per-developer variables. `envlock lock` never encrypts them and lists them empty in `.env.example`; `envlock unlock` keeps each developer's own values. Refused on production environments. If a key is later removed from the list, `envlock lock` asks before encrypting your own value; `--yes` does not approve it, `envlock trust` does.
 - `envlock lock --strip-comments` and `strict_example = true` (`FEAT-17`) drop prose comments from `.env.example`, keeping only `# ---` and `## ` section headers.
 
 ### Changed

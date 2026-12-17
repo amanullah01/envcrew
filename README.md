@@ -346,7 +346,7 @@ Frameworks that read a single `.env` file (Laravel, plain `dotenv`) mix shared s
 * **`envlock unlock`** updates the shared values and keeps yours. A variable you have not set yet is added as `KEY=`, and a note names it.
 * **Not allowed on production environments** (any name with a `prod` or `production` part, such as `prod-eu` or `eu_prod`), where every machine needs the same values. `product-demo` is fine.
 
-After changing the list, run `envlock lock` and commit the result. If the encrypted file still has a value for a listed key, `unlock` warns and ignores it, or refuses when the file is signed. Everyone needs a version with `local_keys` support: older ones ignore the setting and encrypt all values. Review changes to the list in pull requests, because `lock` encrypts your own value as soon as a key is removed from it.
+After changing the list, run `envlock lock` and commit the result. If the encrypted file still has a value for a listed key, `unlock` warns and ignores it, or refuses when the file is signed. Everyone needs a version with `local_keys` support: older ones ignore the setting and encrypt all values. Your machine remembers the list: if a key is later removed from `local_keys` and your `.env` has a value for it, `lock` asks before sharing that value. `--yes` does not skip this; approve it with `envlock trust`.
 
 Adding a key to `local_keys` does not remove values already committed: older `.env.enc` versions in the Git history still contain them.
 

@@ -433,6 +433,9 @@ pub struct EnvTrustRecord {
     /// The operator chose to accept unsigned files here (`FEAT-16`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_unsigned: bool,
+    /// `local_keys` seen on this machine (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub local_keys: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,9 +467,11 @@ pub struct TrustAuditReport {
     pub pinned_encrypted: Option<PathBuf>,
     pub allowed_signers: BTreeSet<String>,
     pub require_signature: bool,
+    pub pinned_local_keys: BTreeSet<String>,
 }
 
 impl TrustAuditReport {
+    pub fn removed_local_keys(&self, current: &[String]) -> Vec<&str> { /* pinned but not current */ }
     pub fn has_recipient_changes(&self) -> bool { /* any diff != Unchanged */ }
     pub fn has_unapproved_changes(&self) -> bool {
         self.has_recipient_changes() || !self.path_changes.is_empty()

@@ -29,6 +29,6 @@ Execute the final Wave 7–8 verification gate (`TC-17-01`..`TC-17-04`), synchro
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Added the end-to-end tests; `fmt`, `clippy` and the full test suite pass on Linux; synced the living docs. After the `security-check` and `build-validator` gates: fixed signed values hidden through `local_keys`, leaks of multi-line and doubly commented-out values, ignored misspelled settings, hook gaps for non-identifier keys, and a needless overwrite prompt; each has a regression test. Open: `lock` does not ask before encrypting a key that was removed from `local_keys`.
+* **Completed Items:** Added the end-to-end tests; `fmt`, `clippy` and the full test suite pass on Linux; synced the living docs. After the `security-check` and `build-validator` gates: fixed signed values hidden through `local_keys`, leaks of multi-line and doubly commented-out values, ignored misspelled settings, hook gaps for non-identifier keys, and a needless overwrite prompt; each has a regression test. Then added, as approved by the maintainer: `trusted.toml` remembers `local_keys`, and `lock` asks before sharing a value whose key was removed from the list.
 * **Next Exact Resume Step:** Review and merge PR [#41](https://github.com/amanullah01/envlock/pull/41), then prepare the `v0.3.0` release.
 * **Last Updated:** `2026-12-17`

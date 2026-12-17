@@ -169,7 +169,7 @@ flowchart TD
     ScanComments --> AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
     AuditFP --> Trusted{"Audit vs trusted.toml v2"}
     Trusted -->|"All Trusted"| EncryptAge
-    Trusted -->|"New / KeyChanged / Removed"| ConfirmTrust{"--trust-fingerprint or Interactive Confirm (Type Alias on KeyChanged; --yes Never Auto-Trusts)?"}
+    Trusted -->|"KeyChanged / New / Removed / PathChange / Local Key Removed"| ConfirmTrust{"--trust-fingerprint or Interactive Confirm (Type Alias on KeyChanged; --yes Never Auto-Trusts)?"}
     ConfirmTrust -->|"No / EOF"| AbortLock["Exit 1: Nothing Written"]
     ConfirmTrust -->|"Approved"| EncryptAge["Encrypt Shared .env -> ASCII-Armored LF .env.enc (+ Optional SSHSIG .enc.sig)"]
     EncryptAge --> SyncExample["Write LF .env.example (Empty Values; Strip Prose if --strip-comments / strict_example)"]
