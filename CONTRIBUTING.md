@@ -2,6 +2,8 @@
 
 Thanks for helping improve `envlock`. This guide covers local setup, the branch and commit workflow, and what every Pull Request needs. AI agents and maintainers should also follow [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md).
 
+By taking part in this project you agree to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## Local Development Setup
 
 1. Install Rust `1.89+` via [rustup](https://rustup.rs/) with `rustfmt` and `clippy`:
@@ -69,6 +71,10 @@ Do not delete, weaken, or `#[ignore]` a test to make it pass. Fix the underlying
 - Never log, print, or interpolate plaintext secret values, including in `Debug` output and test failure messages.
 - Accept LF and CRLF input; always write LF. Use `Path`/`PathBuf` and `dirs`, and guard Unix-only code with `#[cfg(unix)]`.
 - New behavior needs unit tests in the module plus CLI tests under `tests/` that use `assert_cmd`, `tempfile`, and ephemeral keys. Tests must not touch your real `~/.ssh` or network.
+
+## Reporting Bugs and Requesting Features
+
+[Open an issue](https://github.com/amanullah01/envlock/issues/new/choose) and pick a template. Issues are public, so never paste real secret values, private keys, or a real `.env` file.
 
 ## Reporting Security Issues
 

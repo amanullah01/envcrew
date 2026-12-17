@@ -428,7 +428,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 ## Development & Architecture Documentation
 
 * **Complete User & Setup Guide:** [`docs/GUIDE.md`](./docs/GUIDE.md) *(SSH key setup, multiple keys, team workflows & troubleshooting)*
-* **Contributing Guide:** [`CONTRIBUTING.md`](./CONTRIBUTING.md) · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) · **Security Policy:** [`SECURITY.md`](./SECURITY.md)
+* **Contributing Guide:** [`CONTRIBUTING.md`](./CONTRIBUTING.md) · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) · **Security Policy:** [`SECURITY.md`](./SECURITY.md) · **Code of Conduct:** [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)
 * **Contributor & AI Agent Rules:** [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md)
 * **Master Feature & Task Progress Tracker:** [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md)
 * **Specifications & Design:**
