@@ -161,7 +161,9 @@ flowchart TD
     TrustAction -->|"Approve"| SeedClone["Confirm Fingerprints (Type Alias on KEY CHANGED) & Save trusted.toml v2"]
 
     Dispatch -->|"lock [--sign]"| LoadLockCfg["Load .envlock.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
-    LoadLockCfg --> CheckRecip{"Recipients > 0?"}
+    LoadLockCfg --> TrackedEnv{"Signing & plaintext .env tracked by Git?"}
+    TrackedEnv -->|"Yes"| RefuseTracked["Exit 1: Untrack, then envlock unlock Restores Last Locked Values"]
+    TrackedEnv -->|"No (Unsigned lock Only Warns)"| CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
     CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL, Strip local_keys (if set) & Scan Comments"]
     ScanComments --> AuditFP["Print Every Recipient Alias & SHA256 Fingerprint"]
@@ -174,7 +176,7 @@ flowchart TD
     SyncExample --> SaveTrust["Record Approved Alias -> Fingerprint & Pinned Paths in trusted.toml v2"]
     SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
-    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Pinned Paths"]
+    Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Warn if .env Is Tracked by Git, Pinned Paths"]
     VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVLOCK_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
     SigNeeded -->|"Yes"| CheckSig{"Valid .enc.sig for this env by an allowed signer?"}
     CheckSig -->|"No"| RefuseSig["Exit 1: Nothing Decrypted or Written"]
