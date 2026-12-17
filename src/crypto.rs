@@ -76,6 +76,9 @@ pub enum CryptoError {
 }
 
 /// A validated public key recipient permitted by `INV-SEC-02`.
+// `age` deprecates non-post-quantum keys. They are the only types allowed by
+// `INV-SEC-02`, and GitHub SSH keys have no post-quantum form.
+#[allow(deprecated)]
 #[derive(Clone)]
 pub enum ValidatedRecipient {
     /// Native `age` x25519 recipient (`age1...`).
@@ -119,6 +122,7 @@ impl fmt::Debug for ValidatedRecipient {
 ///
 /// Explicitly rejects `age1plugin*` (and any other `age` plugin recipient),
 /// `ecdsa-*`, `sk-*`, `ssh-dss`, empty/comment lines, and malformed strings.
+#[allow(deprecated)] // Same reason as `ValidatedRecipient`.
 pub fn parse_recipient(raw: &str) -> Result<ValidatedRecipient, CryptoError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -145,7 +149,11 @@ pub fn parse_recipient(raw: &str) -> Result<ValidatedRecipient, CryptoError> {
                 "age plugins are disabled for security".to_string(),
             ));
         }
-        let recipient = trimmed
+        // Bech32 allows all-uppercase text, but `age` parses lowercase only.
+        // Mixed case stays invalid.
+        let is_uppercase = !trimmed.contains(|c: char| c.is_ascii_lowercase());
+        let encoded = if is_uppercase { &lower } else { trimmed };
+        let recipient = encoded
             .parse::<age::x25519::Recipient>()
             .map_err(|err| CryptoError::InvalidRecipientFormat(err.to_string()))?;
         return Ok(ValidatedRecipient::Age(recipient));
@@ -460,12 +468,14 @@ where
 {
     match source {
         IdentitySource::InlineAgeKey(secret) => {
-            let identity = secret
-                .as_str()
-                .parse::<age::x25519::Identity>()
-                .map_err(|_| {
-                    CryptoError::InvalidIdentity("invalid inline `age` secret key".to_string())
-                })?;
+            // As for recipients, accept single-case text; `age` parses uppercase only.
+            let mut encoded = Zeroizing::new(secret.as_str().to_string());
+            if !encoded.contains(|c: char| c.is_ascii_uppercase()) {
+                encoded.make_ascii_uppercase();
+            }
+            let identity = encoded.parse::<age::x25519::Identity>().map_err(|_| {
+                CryptoError::InvalidIdentity("invalid inline `age` secret key".to_string())
+            })?;
             Ok(vec![Box::new(identity)])
         }
         IdentitySource::File(path) => {
@@ -528,7 +538,10 @@ where
         ));
     }
 
-    Ok(identities)
+    Ok(identities
+        .into_iter()
+        .map(|identity| identity as Box<dyn age::Identity>)
+        .collect())
 }
 
 /// Decrypt an `age` ciphertext (ASCII-armored or binary) using a single
@@ -681,6 +694,8 @@ fn normalize_lf(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use age::secrecy::ExposeSecret;
     use tempfile::TempDir;
@@ -876,6 +891,35 @@ mod tests {
         let fp_upper = compute_fingerprint(&upper).expect("upper fp");
         assert_eq!(fp_lower, fp_upper);
         assert!(fp_lower.starts_with("SHA256:"));
+    }
+
+    // `age` 0.13 accepts one letter case per key type; envlock keeps accepting
+    // both for pinned recipients and `ENVLOCK_IDENTITY`, but never mixed case.
+    #[test]
+    fn tc_04_02_single_case_age_keys_round_trip() {
+        let id = age::x25519::Identity::generate();
+        let upper = id.to_public().to_string().to_ascii_uppercase();
+        let ct = encrypt_armored(b"S=1", std::slice::from_ref(&upper)).expect("encrypt");
+        let secret = id.to_string().expose_secret().to_ascii_lowercase();
+        let source = IdentitySource::InlineAgeKey(InlineSecretKey(Zeroizing::new(secret)));
+        let loaded = load_identities(&source).expect("lowercase identity");
+        let plain = decrypt_bytes_with_identities(ct.as_bytes(), loaded.iter().map(|i| i.as_ref()))
+            .expect("decrypt");
+        assert_eq!(plain.as_slice(), b"S=1");
+
+        let mixed = format!("AGE1{}", upper[4..].to_ascii_lowercase());
+        assert!(parse_recipient(&mixed).is_err());
+    }
+
+    // Post-quantum recipients are outside the `INV-SEC-02` allowlist.
+    #[test]
+    fn tc_04_01_post_quantum_recipients_are_rejected() {
+        let recipient = age::pq::Identity::generate().to_public().to_string();
+        assert!(recipient.starts_with("age1pq1"), "{recipient}");
+        assert!(matches!(
+            parse_recipient(&recipient),
+            Err(CryptoError::UnsupportedKeyType(_))
+        ));
     }
 
     #[test]

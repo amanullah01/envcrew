@@ -3,6 +3,8 @@
 //! 100% offline: uses ephemeral `age` keys and isolated `TempDir` repositories
 //! with `ENVLOCK_CONFIG_DIR`.
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

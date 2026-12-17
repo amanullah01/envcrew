@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Updated `age` from `0.11` to `0.13`, which fixes timing advisory `RUSTSEC-2023-0071` (`CVE-2023-49092`, `ssh-rsa` decryption) and `RUSTSEC-2026-0620` (`curve25519-dalek`). Existing `.env*.enc` files keep working, and older envlock versions can read files written by this one.
 - `envlock lock` scrubs commented-out values that span several lines, such as private keys, and lines commented out twice (`# # KEY=value`). Earlier versions copied them into `.env.example` (`FEAT-17`).
 - The pre-commit hook checks that staged `.env*.enc` files are complete `age` armor, so plaintext after a valid first line is blocked (`FEAT-17`, finding `N7`).
 - `envlock lock` warns about more credential formats in comments kept in `.env.example`: OpenAI, Anthropic, Google, SendGrid, Slack, GitHub, npm, PyPI, Hugging Face, DigitalOcean, Stripe and AWS tokens, JWTs, and URIs containing a password (`FEAT-17`, finding `N8`).

@@ -22,7 +22,7 @@ This guide walks you through everything you need to start using `envlock` with y
 
 `envlock` uses your existing **SSH public/private key pair** (`ssh-ed25519` or `ssh-rsa`)—or a native [`age`](https://age-encryption.org/) key—so there is no account to create and no cloud vault to configure.
 
-> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `envlock init` and `envlock add` emit a non-fatal warning when pinning `ssh-rsa` due to upstream `rsa` timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support is planned for deprecation in `v1.0`)*.
+> **Supported key types:** `ssh-ed25519` (**recommended**), native `age1...` (**recommended for CI/servers**), and legacy `ssh-rsa` *(supported in `0.x`, though `envlock init` and `envlock add` emit a non-fatal warning when pinning `ssh-rsa` because envlock `0.2.x` and older are affected by timing advisory `RUSTSEC-2023-0071`, and `ssh-rsa` support is planned for deprecation in `v1.0`)*.
 > **Unsupported key types:** `ecdsa-*`, hardware security keys (`sk-*`), and `age1plugin...` keys are intentionally skipped/rejected for security.
 
 ### Step 1A — Check if you already have an SSH key

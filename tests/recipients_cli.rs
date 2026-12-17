@@ -6,6 +6,8 @@
 //! 100% offline: uses `github::parse_github_keys_body`, `.pub` files, inline
 //! keys, and ephemeral `age` + `ssh-keygen` keys inside isolated `TempDir`s.
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;

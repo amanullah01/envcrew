@@ -12,6 +12,8 @@
 //! `HOME` / `USERPROFILE` point at an empty temp dir and `ENVLOCK_IDENTITY` is
 //! removed so no developer machine key or config can leak into the tests.
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;

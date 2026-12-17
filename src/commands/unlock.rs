@@ -718,6 +718,8 @@ fn pin_signers(
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use crate::commands::lock;
     use age::secrecy::ExposeSecret;

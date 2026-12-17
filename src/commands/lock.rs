@@ -835,6 +835,8 @@ fn write_lf_atomic(target: &Path, contents: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use crate::config::ConfigError;
     use std::io::Cursor;

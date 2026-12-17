@@ -8,6 +8,8 @@
 //! * `INV-SEC-01` audited `age` crate with `ssh` + `armor` and pure-Rust `rustls` TLS,
 //! * no `unsafe` blocks.
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use age::secrecy::ExposeSecret;
 use assert_cmd::Command;
 use envlock::config::EnvlockConfig;
