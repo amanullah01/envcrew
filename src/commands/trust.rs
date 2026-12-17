@@ -586,6 +586,8 @@ fn resolve_alias_fingerprints(config: &EnvlockConfig, env: &str) -> Result<Vec<(
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use std::io::Cursor;
     use tempfile::TempDir;

@@ -1,6 +1,8 @@
 //! Black-box CLI tests for signed `lock` / verified `unlock` / signer policy
 //! (`FEAT-16` / `TC-16-02`). 100% offline with ephemeral keys.
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;

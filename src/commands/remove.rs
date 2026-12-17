@@ -114,6 +114,8 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use tempfile::TempDir;
 

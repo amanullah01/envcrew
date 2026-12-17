@@ -202,7 +202,7 @@ fn run_in_with_io<R: BufRead>(
 
     if raw_key.split_whitespace().next() == Some("ssh-rsa") {
         eprintln!(
-            "{} pinned an `ssh-rsa` key (age's `rsa` crate dependency carries advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "{} pinned an `ssh-rsa` key (envlock `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
             "warning:".yellow().bold()
         );
     }
@@ -468,6 +468,8 @@ fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&git::H
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)] // `age::x25519::Identity::generate`
+
     use super::*;
     use std::io::Cursor;
     use tempfile::TempDir;

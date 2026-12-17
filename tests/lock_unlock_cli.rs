@@ -1,6 +1,8 @@
 //! Black-box CLI & library acceptance tests for `envlock lock` and `envlock unlock`
 //! (`FEAT-07`: `TC-07-01`, `TC-07-02`, `TC-07-03`).
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;

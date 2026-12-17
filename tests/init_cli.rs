@@ -1,5 +1,7 @@
 //! Black-box CLI & cross-platform integration tests for `envlock init` (`TC-05-03`).
 
+#![allow(deprecated)] // `age::x25519::Identity::generate`
+
 use std::fs;
 use std::path::Path;
 use std::process::Command as StdCommand;

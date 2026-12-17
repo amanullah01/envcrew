@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Updated `age` from `0.11` to `0.13`, which fixes timing advisory `RUSTSEC-2023-0071` (`CVE-2023-49092`, `ssh-rsa` decryption) and `RUSTSEC-2026-0620` (`curve25519-dalek`). Existing `.env*.enc` files keep working, and older envlock versions can read files written by this one.
 - Forged `.env*.enc` files can now be refused before decryption (`FEAT-16`, finding `N2`). Signatures are bound to the environment name, so a signed `staging` file cannot be replayed as `prod`. Older files signed for the same environment still verify.
 - `envlock lock --yes` refuses to sign after a path change in `.envlock.toml` (`FEAT-16`).
 - A private key put in `ENVLOCK_IDENTITY` or `--identity` in place of a path, encoded or not, is no longer printed in the error message.
