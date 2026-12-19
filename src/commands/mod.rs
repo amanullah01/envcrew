@@ -79,3 +79,27 @@ fn warn_if_still_signer(
     }
     Ok(())
 }
+
+/// Refuse to bind an alias to a different key than the one this machine trusts
+/// for `env`. `.envcrew.toml` alone cannot show the change, since a push may have
+/// dropped the alias or already swapped its key. Call before any write.
+fn ensure_local_bindings_unchanged(
+    repo_root: &Path,
+    env: &str,
+    recipients: &[(String, String)],
+    config_dir: Option<&Path>,
+) -> Result<()> {
+    let records = trust_store::load_local_records(repo_root, config_dir)
+        .context("failed to read local trust store; nothing was changed")?;
+    let Some(record) = records.get(env) else {
+        return Ok(());
+    };
+    for (alias, fingerprint) in recipients {
+        if let Some(trusted) = record.recipients.get(alias).filter(|fp| *fp != fingerprint) {
+            bail!(
+                "KEY CHANGED: this machine trusts `{alias}` in `{env}` with {trusted}, but the new key is {fingerprint}; nothing was changed. If the new key is correct, run `envcrew trust --env {env} --revoke {alias}` and try again. Otherwise pass a different `--name`"
+            );
+        }
+    }
+    Ok(())
+}

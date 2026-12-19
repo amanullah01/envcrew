@@ -201,6 +201,8 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
         pinned.push((alias, candidate.fingerprint.clone()));
     }
 
+    super::ensure_local_bindings_unchanged(repo_root, env, &pinned, config_dir)?;
+
     // 6. Save config atomically (LF-normalized) and record approved fingerprints in local trust store.
     config.save_to_dir(repo_root)?;
     let profile = config.profile(env)?;

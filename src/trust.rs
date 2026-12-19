@@ -744,6 +744,17 @@ pub fn clear_signer_policy(
     Ok(was_active)
 }
 
+/// Load every local trust record of `repo_root`, keyed by environment. Unlike
+/// `.envcrew.toml`, this cannot be changed by a push.
+pub fn load_local_records(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+) -> Result<BTreeMap<String, EnvTrustRecord>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    Ok(store.repos.remove(&repo_key).unwrap_or_default())
+}
+
 /// Load the locally pinned signature policy for `(repo_root, env)`, or an
 /// empty policy when there is no trust record.
 pub fn load_signer_policy(

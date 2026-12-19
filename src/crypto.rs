@@ -164,7 +164,10 @@ pub fn parse_recipient(raw: &str) -> Result<ValidatedRecipient, CryptoError> {
         || first_token.starts_with("sk-")
         || first_token == "ssh-dss"
     {
-        return Err(CryptoError::UnsupportedSshKeyType(first_token.to_string()));
+        // Escaped because the key may come from an untrusted `.envcrew.toml`.
+        return Err(CryptoError::UnsupportedSshKeyType(
+            first_token.escape_debug().to_string(),
+        ));
     }
 
     if first_token == "ssh-ed25519" || first_token == "ssh-rsa" {

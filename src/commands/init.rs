@@ -194,6 +194,9 @@ fn run_in_with_io<R: BufRead>(
         }
     }
 
+    let binding = [(alias.clone(), fingerprint.clone())];
+    super::ensure_local_bindings_unchanged(repo_root, &env, &binding, config_dir)?;
+
     config
         .upsert_recipient(&env, &alias, raw_key.trim())
         .context("failed to register initializer recipient")?;
@@ -212,7 +215,7 @@ fn run_in_with_io<R: BufRead>(
     trust::upsert_trusted_env(
         repo_root,
         &env,
-        &[(alias.clone(), fingerprint.clone())],
+        &binding,
         (&profile.file, &profile.encrypted),
         config_dir,
     )

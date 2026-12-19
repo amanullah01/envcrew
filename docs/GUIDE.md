@@ -452,6 +452,8 @@ envcrew lock
 envcrew lock --env prod
 ```
 
+On another machine that still trusts the old key, `envcrew add` stops with `KEY CHANGED`. Check the new fingerprint, run `envcrew trust --env <ENV> --revoke sarah`, and try again.
+
 If they sign files, also run `envcrew trust --env <ENV> --allow-signer sarah`.
 
 ---
