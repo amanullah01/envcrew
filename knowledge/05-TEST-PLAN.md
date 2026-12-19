@@ -1,9 +1,9 @@
-# Master Test Plan & Automated Verification Matrix — `envlock` (v0.1 – v0.3)
+# Master Test Plan & Automated Verification Matrix — `envcrew` (v0.1 – v0.4)
 
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
-> **Total Tracked Test Cases:** `62` (`TC-01-01` – `TC-17-04`)
-> **Test Cases Passed:** `62 / 62` (`100%` — `TC-01-01`..`TC-17-04` `PASSED`)
+> **Total Tracked Test Cases:** `65` (`TC-01-01` – `TC-18-03`)
+> **Test Cases Passed:** `64 / 65` (`TC-18-03` runs on the `FEAT-18` PR)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -51,7 +51,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-01-01` | Unit (`cli.rs`) | `Cli::command()` | Run `clap` `debug_assert()` structural validation on `Cli` definition | Zero flag conflicts, duplicate shorts, or malformed `clap` attributes | `PASSED` |
 | `TC-01-02` | Unit (`cli.rs`) | Subcommand parsing | Parse `init`, `add`, `remove`, `lock`, `unlock`, `check` with default & custom `-e prod`, `--hook`, `--yes`, `--all`, `--identity`, `--force`, `--ci` | Struct fields match expected defaults (`env == "dev"`) and explicit flag overrides | `PASSED` |
-| `TC-01-03` | CLI (`assert_cmd`) | `envlock --help` & `--version` | Execute compiled binary with `--help`, `--version`, and invalid subcommand | `--help` / `--version` exit `0` with all 6 subcommands listed; invalid args exit `2` | `PASSED` |
+| `TC-01-03` | CLI (`assert_cmd`) | `envcrew --help` & `--version` | Execute compiled binary with `--help`, `--version`, and invalid subcommand | `--help` / `--version` exit `0` with all 6 subcommands listed; invalid args exit `2` | `PASSED` |
 | `TC-01-04` | Build / Audit | Pure-Rust compilation | Run `cargo check`, `cargo test`, `cargo clippy -- -D warnings` | Compiles cleanly with `rustls-tls` (zero OpenSSL C dependency) and zero `.unwrap()` in `src/` | `PASSED` |
 
 ---
@@ -60,10 +60,10 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-02-01` | Unit (`config.rs`) | `.envlock.toml` schema round-trip | Parse BRD §3.2 `.envlock.toml` (`version = 1`, `[recipients]`, `[env.dev]`, `[env.prod]`) and re-serialize twice | Both serialized strings are byte-for-byte identical (`BTreeMap` deterministic order) and contain zero `\r` bytes (LF only) | `PASSED` |
+| `TC-02-01` | Unit (`config.rs`) | `.envcrew.toml` schema round-trip | Parse BRD §3.2 `.envcrew.toml` (`version = 1`, `[recipients]`, `[env.dev]`, `[env.prod]`) and re-serialize twice | Both serialized strings are byte-for-byte identical (`BTreeMap` deterministic order) and contain zero `\r` bytes (LF only) | `PASSED` |
 | `TC-02-02` | Unit (`config.rs`) | Default env path conventions | Resolve `EnvProfile::for_env("dev")` vs `EnvProfile::for_env("prod")` | `dev` -> `.env`, `.env.enc`, `Some(.env.example)`; `prod` -> `.env.prod`, `.env.prod.enc`, `None` | `PASSED` |
 | `TC-02-03` | Unit (`config.rs`) | Recipient pin & removal mutations | Upsert recipients across `dev` and `prod`, remove from `dev` only, then remove with `--all` | Shared global `[recipients]` entry survives single-env removal if used by `prod`, and is pruned cleanly when unreferenced or `--all` is passed | `PASSED` |
-| `TC-02-04` | Unit (`config.rs`) | `ConfigError` validation | Load missing `.envlock.toml`, unsupported `version = 2`, `0` recipients in `[env.dev]`, and dangling recipient alias | Returns typed `ConfigError::{NotFound, UnsupportedVersion, NoRecipientsConfigured, UnknownRecipientAlias}` | `PASSED` |
+| `TC-02-04` | Unit (`config.rs`) | `ConfigError` validation | Load missing `.envcrew.toml`, unsupported `version = 2`, `0` recipients in `[env.dev]`, and dangling recipient alias | Returns typed `ConfigError::{NotFound, UnsupportedVersion, NoRecipientsConfigured, UnknownRecipientAlias}` | `PASSED` |
 
 ---
 
@@ -96,7 +96,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-05-01` | Unit (`git.rs`) | Idempotent `.gitignore` updater (`INV-SEC-06`) | Run `ensure_gitignore_patterns` on missing, partial, CRLF, and complete `.gitignore` files twice | All 6 patterns present once, custom user entries preserved, second run produces zero diff | `PASSED` |
 | `TC-05-02` | Unit (`git.rs`) | LF-normalized pre-commit hook (`--hook`) | Install hook into temp `.git/hooks/pre-commit` | File contains zero `\r` bytes (strict LF), includes `.env`/`.env.*` block logic (allowing `.enc`/`.example`), and has `0o755` mode on Unix | `PASSED` |
-| `TC-05-03` | CLI (`assert_cmd`) | `envlock init --hook` | Run `envlock init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envlock.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PASSED` |
+| `TC-05-03` | CLI (`assert_cmd`) | `envcrew init --hook` | Run `envcrew init --hook` with fake `HOME` containing `.ssh/id_ed25519.pub` (and re-run a second time) | Creates `.envcrew.toml` with pinned key in `[env.dev]`, updates `.gitignore`, installs hook, and is safe/idempotent on re-run | `PASSED` |
 
 ---
 
@@ -105,9 +105,9 @@
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-06-01` | Unit (`github.rs`) | GitHub `.keys` parser & handle validation | Parse payload containing `ssh-ed25519`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`, `ssh-rsa`; validate `@../evil` handles | Keeps `ed25519` & `rsa` with SHA-256 fingerprints, emits skip notices for `ecdsa`/`sk`, rejects malformed handles | `PASSED` |
-| `TC-06-02` | CLI (`assert_cmd`) | `envlock add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envlock.toml` + reminder to run `envlock lock`; declined confirmation leaves `.envlock.toml` untouched | `PASSED` |
-| `TC-06-03` | CLI (`assert_cmd`) | `envlock add` security rejection | Attempt `envlock add "age1plugin..." --yes` and `envlock add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envlock.toml` is not modified (`INV-SEC-02`) | `PASSED` |
-| `TC-06-04` | CLI (`assert_cmd`) | `envlock remove` & mandatory warning | Run `envlock remove teammate` and `envlock remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envlock lock` and (2) credential rotation | `PASSED` |
+| `TC-06-02` | CLI (`assert_cmd`) | `envcrew add` (`.pub` & raw keys + TOFU) | Add `.pub` file and inline `age1...` key with `--yes` and `--env prod --name prod-ci`; test declined `N` confirmation | Confirmed keys pinned in `.envcrew.toml` + reminder to run `envcrew lock`; declined confirmation leaves `.envcrew.toml` untouched | `PASSED` |
+| `TC-06-03` | CLI (`assert_cmd`) | `envcrew add` security rejection | Attempt `envcrew add "age1plugin..." --yes` and `envcrew add "ecdsa-sha2-nistp256 ..." --yes` | Exits `1` with actionable error; `.envcrew.toml` is not modified (`INV-SEC-02`) | `PASSED` |
+| `TC-06-04` | CLI (`assert_cmd`) | `envcrew remove` & mandatory warning | Run `envcrew remove teammate` and `envcrew remove teammate --all` | Alias removed from target/all envs; stdout/stderr prominently instructs BOTH (1) `envcrew lock` and (2) credential rotation | `PASSED` |
 
 ---
 
@@ -115,9 +115,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-07-01` | CLI (`assert_cmd`) | `envlock lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envlock lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PASSED` |
-| `TC-07-02` | CLI (`assert_cmd`) | `envlock unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVLOCK_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PASSED` |
-| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envlock unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PASSED` |
+| `TC-07-01` | CLI (`assert_cmd`) | `envcrew lock` offline encryption & `.env.example` sync | Create CRLF `.env` with comments & secrets -> run `envcrew lock` (and test failure when `recipients = []`) | Writes LF `.env.enc` + value-stripped LF `.env.example` offline; exits `1` cleanly when `0` recipients configured | `PASSED` |
+| `TC-07-02` | CLI (`assert_cmd`) | `envcrew unlock` across identity chain | Delete `.env` -> unlock using `--identity`, `ENVCREW_IDENTITY`, and temp `HOME/.ssh/id_ed25519` | Restores byte-for-byte identical `.env` across all identity sources; exits `1` cleanly for unauthorized key | `PASSED` |
+| `TC-07-03` | CLI (`assert_cmd`) | Overwrite protection (`--force`) & multi-env (`-e prod`) | Modify local `.env` -> run `envcrew unlock` without `--force` (aborts) vs with `--force` (overwrites + `0o600`); test `lock/unlock -e prod` | Modified `.env` is preserved when overwrite declined, overwritten with `0o600` under `--force`, and `.env.prod.enc` works independently | `PASSED` |
 
 ---
 
@@ -125,9 +125,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-08-01` | Unit (`diff.rs`) | Clean LF vs CRLF match | Compare LF `.env.example` against Windows CRLF `.env` containing identical keys | `DriftReport::is_clean() == true`; `envlock check --ci` exits `0` with zero false positives | `PASSED` |
-| `TC-08-02` | Unit & CLI | Missing & extra key drift (`INV-SEC-08`) | `.env` missing `STRIPE_KEY` and adding `LOCAL_DEBUG=top_secret_val` -> run `envlock check --ci` | Exits `1`; reports `- STRIPE_KEY` (missing) and `+ LOCAL_DEBUG` (extra); output **never** contains `top_secret_val` | `PASSED` |
-| `TC-08-03` | CLI (`assert_cmd`) | Named environment check (`--env prod`) | Run `envlock check --env prod --ci` against `.env.prod` and `.env.example` | Correctly validates target environment keys and returns `0` (in sync) or `1` (drift) | `PASSED` |
+| `TC-08-01` | Unit (`diff.rs`) | Clean LF vs CRLF match | Compare LF `.env.example` against Windows CRLF `.env` containing identical keys | `DriftReport::is_clean() == true`; `envcrew check --ci` exits `0` with zero false positives | `PASSED` |
+| `TC-08-02` | Unit & CLI | Missing & extra key drift (`INV-SEC-08`) | `.env` missing `STRIPE_KEY` and adding `LOCAL_DEBUG=top_secret_val` -> run `envcrew check --ci` | Exits `1`; reports `- STRIPE_KEY` (missing) and `+ LOCAL_DEBUG` (extra); output **never** contains `top_secret_val` | `PASSED` |
+| `TC-08-03` | CLI (`assert_cmd`) | Named environment check (`--env prod`) | Run `envcrew check --env prod --ci` against `.env.prod` and `.env.example` | Correctly validates target environment keys and returns `0` (in sync) or `1` (drift) | `PASSED` |
 
 ---
 
@@ -137,7 +137,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-09-01` | E2E (`cli_integration.rs`) | Full team lifecycle (`Alice` + `Bob`) | `init --hook` (Alice) -> `add` (Bob) -> `lock` -> delete `.env` -> `unlock` (Bob) -> `check --ci` | Bob decrypts identical `.env` (`0o600` on Unix), `.env.example` matches, `check --ci` exits `0` | `PASSED` |
 | `TC-09-02` | E2E (`cli_integration.rs`) | Access revocation lifecycle | `remove bob` -> verify rotation warning -> Alice updates secret & runs `lock` -> Bob runs `unlock` -> Alice runs `unlock` | Bob's `unlock` fails with unauthorized recipient error; Alice's `unlock` succeeds with updated secret | `PASSED` |
-| `TC-09-03` | E2E (`cli_integration.rs`) | Pre-commit hook enforcement | Initialize temporary `git init` repo -> `envlock init --hook` -> stage `.env` vs `.env.enc` + `.env.example` -> execute `.git/hooks/pre-commit` | Hook exits `1` blocking staged `.env`, and exits `0` allowing staged `.env.enc` & `.env.example` | `PASSED` |
+| `TC-09-03` | E2E (`cli_integration.rs`) | Pre-commit hook enforcement | Initialize temporary `git init` repo -> `envcrew init --hook` -> stage `.env` vs `.env.enc` + `.env.example` -> execute `.git/hooks/pre-commit` | Hook exits `1` blocking staged `.env`, and exits `0` allowing staged `.env.enc` & `.env.example` | `PASSED` |
 | `TC-09-04` | Static / Security Audit (`security_audit.rs`) | Codebase invariant scan (`INV-SEC-01..08`) | Automated scan across `src/` for `.unwrap()`, `.expect()`, `process::Command`, `reqwest` outside `github.rs`, and `cargo clippy -D warnings` | Zero violations across all 8 security invariants and zero panicking unwrap/expect calls in production `src/` | `PASSED` |
 | `TC-09-05` | Multi-OS GitHub CI | Cross-platform matrix (`ci.yml`) | Push PR & run `cargo test --all-targets --all-features` + `cargo build --release` on `ubuntu-latest`, `macos-latest`, and `windows-latest` | 100% of unit + E2E tests and release binary builds pass across Linux, macOS, and Windows | `PASSED` |
 
@@ -148,8 +148,8 @@
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-10-01` | Unit (`config.rs`) | Strict role filename validation | Validate `file = "scripts/setup.sh"`, `Makefile`, `.envrc`, `config/secrets.env`, `.husky/pre-commit`, and swapped `.enc` / `.example` roles vs `.env`, `.env.prod`, `apps/api/.env.staging` | Non-`.env*` or wrong-role filenames fail with `ConfigError::InvalidPath`; valid `.env` / `.env.<name>` / `.env*.enc` / `.env*.example` succeed | `PASSED` |
-| `TC-10-02` | Unit & CLI (`git.rs`, `lock`, `unlock`) | Git-repo `.gitignore` coverage guard | Inside a dir with `.git` but missing `.gitignore` (or missing `.env` / `.env.*`, or negating `!.env`), run `envlock lock` and `envlock unlock` | Both refuse to read/write plaintext secrets and instruct running `envlock init`; non-Git dirs and `envlock init`-guarded repos succeed | `PASSED` |
-| `TC-10-03` | E2E Security (`security_audit.rs`) | Arbitrary repo-file overwrite reproduction | Reproduce review Finding 2 (`file = "scripts/setup.sh"` or `example = "Makefile"`) and Finding 3 via black-box `envlock` CLI | CLI exits `1` refusing malicious `.envlock.toml`; `scripts/setup.sh` and `Makefile` remain untouched | `PASSED` |
+| `TC-10-02` | Unit & CLI (`git.rs`, `lock`, `unlock`) | Git-repo `.gitignore` coverage guard | Inside a dir with `.git` but missing `.gitignore` (or missing `.env` / `.env.*`, or negating `!.env`), run `envcrew lock` and `envcrew unlock` | Both refuse to read/write plaintext secrets and instruct running `envcrew init`; non-Git dirs and `envcrew init`-guarded repos succeed | `PASSED` |
+| `TC-10-03` | E2E Security (`security_audit.rs`) | Arbitrary repo-file overwrite reproduction | Reproduce review Finding 2 (`file = "scripts/setup.sh"` or `example = "Makefile"`) and Finding 3 via black-box `envcrew` CLI | CLI exits `1` refusing malicious `.envcrew.toml`; `scripts/setup.sh` and `Makefile` remain untouched | `PASSED` |
 
 ---
 
@@ -159,7 +159,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-11-01` | Unit (`trust.rs`) | Out-of-repo fingerprint trust store | Save/load trusted fingerprints per `(canonical_repo, env)` in temp `config_dir`; detect added key and swapped key under existing alias | Untrusted new/swapped fingerprints returned accurately; `trusted.toml` written atomically with `0o600` on Unix | `PASSED` |
 | `TC-11-02` | CLI (`lock`, `init`, `add`) | Trust seeding & `lock` fingerprint display | Run `init` -> `add` -> `lock` with isolated `XDG_CONFIG_HOME` / `APPDATA` | `lock` prints each recipient alias + `SHA256:...` fingerprint and succeeds without double-prompting already-added keys | `PASSED` |
-| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envlock.toml` adding `lead-laptop` key -> victim runs `envlock lock` (non-TTY / declined `n` / `--yes` without `--trust-fingerprint` vs accepted `y` / `--trust-fingerprint <fp>`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) under non-TTY, declined `n`, and `--yes` without `--trust-fingerprint`, succeeding only when approved interactively or via `--trust-fingerprint <fp>` (and typed `<alias>` on `KeyChanged`); an alias containing terminal escapes is rejected at load | `PASSED` |
+| `TC-11-03` | E2E Security (`security_audit.rs`) | Silent recipient injection reproduction | Attacker edits `.envcrew.toml` adding `lead-laptop` key -> victim runs `envcrew lock` (non-TTY / declined `n` / `--yes` without `--trust-fingerprint` vs accepted `y` / `--trust-fingerprint <fp>`) | `lock` warns about unapproved `lead-laptop` fingerprint and aborts (`exit 1`) under non-TTY, declined `n`, and `--yes` without `--trust-fingerprint`, succeeding only when approved interactively or via `--trust-fingerprint <fp>` (and typed `<alias>` on `KeyChanged`); an alias containing terminal escapes is rejected at load | `PASSED` |
 
 ---
 
@@ -177,8 +177,8 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-13-01` | Unit & CLI (`add`) | Multi-key selection & `--all-keys` guard | `envlock add` on multi-key source: interactive `[1]`, `1,2`, `all`, `n`, and `--yes` without vs with `--all-keys` | Interactive default pins key `[1]`; `--yes` without `--all-keys` refuses multi-key over-pinning; `--yes --all-keys` pins all | `PASSED` |
-| `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envlock-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envlock-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PASSED` |
+| `TC-13-01` | Unit & CLI (`add`) | Multi-key selection & `--all-keys` guard | `envcrew add` on multi-key source: interactive `[1]`, `1,2`, `all`, `n`, and `--yes` without vs with `--all-keys` | Interactive default pins key `[1]`; `--yes` without `--all-keys` refuses multi-key over-pinning; `--yes --all-keys` pins all | `PASSED` |
+| `TC-13-02` | Unit (`crypto.rs`) | Atomic `.envcrew-tmp` `0o600` writer & `Zeroizing` | Write new & overwrite existing `0o644` secret file, test symlink refusal, verify zero leftover `.envcrew-tmp` files | Target replaced atomically with `0o600` on Unix; symlinks refused; plaintext/passphrase wrapped in `Zeroizing` | `PASSED` |
 | `TC-13-03` | Static Audit (`security_audit.rs`) | CI & release workflow supply-chain audit | Inspect `ci.yml`, `release.yml`, and `dependabot.yml` | `release.yml` uses top-level `contents: read`, no `rust-cache`, provenance attestation, SHA-pinned actions, and `ci.yml` runs `cargo audit` + case-insensitive `.env` check | `PASSED` |
 | `TC-13-04` | Multi-OS GitHub CI | Full Wave 5–6 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-13-04` pass across all 3 OS targets | `PASSED` |
 
@@ -194,13 +194,13 @@
 
 ---
 
-### 3.15 `FEAT-15` — Alias-Bound Trust Store v2, `envlock trust` & Key-Swap/Lockout Guards ([FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md))
+### 3.15 `FEAT-15` — Alias-Bound Trust Store v2, `envcrew trust` & Key-Swap/Lockout Guards ([FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md))
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-15-01` | Unit (`trust.rs`) | Schema `v2` alias binding, `v1` migration & revocation (`N3`, `N5`) | Load legacy `version = 1` `trusted.toml`, audit `New` vs `KeyChanged` vs `Removed` & `PathChange`, and call `revoke_trusted_recipient` | `v1` migrates seamlessly; diffs classify `New`, `KeyChanged { old, new }`, `Removed`, and `PathChange` accurately; `0o600` atomic writes preserved | `PASSED` |
 | `TC-15-02` | CLI (`lock`, `remove`, `unlock`) | `--yes` guard, typed-alias swap prompt, lockout & path-pin check (`N1`, `N3`, `N4`, `N5`) | Test `lock --yes` on untrusted key vs `--trust-fingerprint`; `KeyChanged` typed-alias prompt; external alias removal warning; `remove` revoking trust; `unlock --force` on mutated `file` path | `--yes` refuses untrusted/swapped keys; `--trust-fingerprint` approves exact key; `KeyChanged` requires `<alias>`; removal prevents silent lockout; `unlock --force` blocks mutated path | `PASSED` |
-| `TC-15-03` | CLI (`trust`, `init`, `add`) | Offline `envlock trust` & `ssh-rsa` warning (`N9`, `N10`) | Run `envlock trust --status`, `envlock trust`, and `envlock trust --revoke` on fresh clone; pin `ssh-rsa` key in `init` and `add` | `trust` reports & seeds local trust offline without `remote.origin.url` coupling; `init`/`add` print `stderr` `ssh-rsa` warning recommending `ssh-ed25519` / `age1...` | `PASSED` |
+| `TC-15-03` | CLI (`trust`, `init`, `add`) | Offline `envcrew trust` & `ssh-rsa` warning (`N9`, `N10`) | Run `envcrew trust --status`, `envcrew trust`, and `envcrew trust --revoke` on fresh clone; pin `ssh-rsa` key in `init` and `add` | `trust` reports & seeds local trust offline without `remote.origin.url` coupling; `init`/`add` print `stderr` `ssh-rsa` warning recommending `ssh-ed25519` / `age1...` | `PASSED` |
 | `TC-15-04` | E2E Security (`security_audit.rs`) | Key-swap, `--yes` injection & self-lockout reproduction (`N3`, `N4`, `N5`) | Reproduce `prod-server` key swap, scripted `lock --yes` with injected recipient, external lead removal from `prod`, and re-injected ex-teammate key after `remove` | All four attacks are caught and blocked before writing `.env*.enc` | `PASSED` |
 
 ---
@@ -209,9 +209,9 @@
 
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TC-16-01` | Unit (`signing.rs`, `tests/signing_ssh.rs`) | Pure-Rust `SSHSIG` (`envlock-v1:<env>`) sign & verify (`N2`) | Sign ciphertext with unencrypted & passphrase-protected `ssh-ed25519` keys; test tampered ciphertext, untrusted signer, and `staging` -> `prod` cross-env replay | Valid signer passes and returns `SHA256:...`; tampered payload, wrong signer, and cross-env replay fail with typed `SigningError` | `PASSED` |
-| `TC-16-02` | CLI (`tests/signing_cli.rs`: `lock`, `unlock`, `trust`, `git`) | Opt-in `--sign`, stateless/stateful `unlock` verification & `.enc.sig` gitignore (`N2`) | Test `lock --sign` / `sign = true`, `unlock --verify-signer` / `ENVLOCK_ALLOWED_SIGNERS`, `trust --require-signature --allow-signer`, and `init --hook` `.gitignore` / hook `.enc.sig` handling; pull a force-added plaintext `.env.prod`, then sign, recover with `unlock`, and pull its removal (also unit tests in `git_index.rs`) | Signed environments verify cleanly; `.enc.sig` is un-ignored and passes hook; default unsigned `lock` remains zero-private-key; plaintext tracked by Git is never signed and `unlock` restores the last locked values | `PASSED` |
-| `TC-16-03` | E2E Security (`security_audit.rs`) | Forged `.env.prod.enc` replacement reproduction (`N2`) | Teammate `sarah` pushes (a) unsigned `.env.prod.enc`, (b) `.env.prod.enc` signed by `sarah`, (c) `.envlock.toml` edited to `sign = false` with `.sig` deleted, and (d) replayed `aman` `staging` `.sig` | `prod-server` `envlock unlock --env prod --force` rejects all four attacks before modifying `.env.prod` | `PASSED` |
+| `TC-16-01` | Unit (`signing.rs`, `tests/signing_ssh.rs`) | Pure-Rust `SSHSIG` (`envcrew-v1:<env>`) sign & verify (`N2`) | Sign ciphertext with unencrypted & passphrase-protected `ssh-ed25519` keys; test tampered ciphertext, untrusted signer, and `staging` -> `prod` cross-env replay | Valid signer passes and returns `SHA256:...`; tampered payload, wrong signer, and cross-env replay fail with typed `SigningError` | `PASSED` |
+| `TC-16-02` | CLI (`tests/signing_cli.rs`: `lock`, `unlock`, `trust`, `git`) | Opt-in `--sign`, stateless/stateful `unlock` verification & `.enc.sig` gitignore (`N2`) | Test `lock --sign` / `sign = true`, `unlock --verify-signer` / `ENVCREW_ALLOWED_SIGNERS`, `trust --require-signature --allow-signer`, and `init --hook` `.gitignore` / hook `.enc.sig` handling; pull a force-added plaintext `.env.prod`, then sign, recover with `unlock`, and pull its removal (also unit tests in `git_index.rs`) | Signed environments verify cleanly; `.enc.sig` is un-ignored and passes hook; default unsigned `lock` remains zero-private-key; plaintext tracked by Git is never signed and `unlock` restores the last locked values | `PASSED` |
+| `TC-16-03` | E2E Security (`security_audit.rs`) | Forged `.env.prod.enc` replacement reproduction (`N2`) | Teammate `sarah` pushes (a) unsigned `.env.prod.enc`, (b) `.env.prod.enc` signed by `sarah`, (c) `.envcrew.toml` edited to `sign = false` with `.sig` deleted, and (d) replayed `aman` `staging` `.sig` | `prod-server` `envcrew unlock --env prod --force` rejects all four attacks before modifying `.env.prod` | `PASSED` |
 
 ---
 
@@ -223,3 +223,13 @@
 | `TC-17-02` | Unit & CLI (`env_parser`, `lock`) | Expanded secret prefixes, JWT/URI scan & `--strip-comments` (`N8`) | Lock `.env` with `# OPENAI sk-proj-abc`, `# JWT eyJhbGciOi...`, `# postgres://u:p@h/db`, and `# prod db password is hunter2` under default vs `--strip-comments` / `strict_example = true` | Prefixes, JWT, and URI emit line-number-only warnings (`INV-SEC-08`); `--strip-comments` / `strict_example` drops prose comments (`hunter2` absent from `.env.example`) while keeping `# ---` / `## ` headers | `PASSED` |
 | `TC-17-03` | E2E (`cli_integration.rs` & `security_audit.rs`) | Pre-commit hook full `age` armor & empty `.env.example` check (`N7`) | Stage `*.enc` with `BEGIN AGE...` + plaintext tail, and `*.example` with `DB_PASS=hunter2` vs valid `*.enc`, `*.enc.sig`, and `KEY= # note` `*.example`; execute `.git/hooks/pre-commit` | Hook exits `1` blocking partial-armor `*.enc` and non-empty `*.example`, and exits `0` for valid `*.enc`, `*.enc.sig`, and empty-value `*.example` | `PASSED` |
 | `TC-17-04` | Multi-OS GitHub CI | Full Wave 1–8 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features`, and `cargo build --release` across Linux, macOS, and Windows | 100% of `TC-01-01`..`TC-17-04` (62 test cases) pass across all 3 OS targets | `PASSED` |
+
+---
+
+### 3.18 `FEAT-18` — Project Rename to `envcrew` ([FEAT-18](./features/FEAT-18-rename-envcrew.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-18-01` | CLI (`rename_guard.rs`) | Old config message | Run `init`, `add`, `remove`, `lock`, `unlock`, `check` and `trust` in a folder with only `.envlock.toml`; repeat with both config files | With only the old file: exit `1`, upgrade link shown, old file unchanged, no `.envcrew.toml` created. With both: the old file is ignored | `PASSED` |
+| `TC-18-02` | Static Audit (`rename_guard.rs`) | No leftover old name | Scan every source, test, doc and workflow file for `envlock` in any case | Only files on the explicit allowlist (history, upgrade steps, this feature) contain it | `PASSED` |
+| `TC-18-03` | Multi-OS GitHub CI | Full Wave 1–9 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features` and `cargo build --release` on Linux, macOS and Windows | `TC-01-01`..`TC-18-03` pass on all 3 OS targets | `PENDING` |

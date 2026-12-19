@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        envlock has fixed limits that keep it safe: no cloud service, no telemetry, no custom cryptography, no plugins, and no network access outside `envlock add @user`. Requests that need one of these changed are unlikely to be accepted. See the [Security Model](https://github.com/amanullah01/envlock#security-model).
+        envcrew has fixed limits that keep it safe: no cloud service, no telemetry, no custom cryptography, no plugins, and no network access outside `envcrew add @user`. Requests that need one of these changed are unlikely to be accepted. See the [Security Model](https://github.com/amanullah01/envcrew#security-model).
 
         **This issue is public.** Do not include real secret values.
   - type: textarea
@@ -17,8 +17,8 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: What would you like envlock to do?
-      description: Example commands, flags or `.envlock.toml` settings are helpful.
+      label: What would you like envcrew to do?
+      description: Example commands, flags or `.envcrew.toml` settings are helpful.
     validations:
       required: true
   - type: textarea

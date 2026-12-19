@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Run comprehensive feature tests for `envlock lock` and `envlock unlock` across `dev` and named environments (`--env prod`), sync `knowledge/` documents, and create the Git PR targeting `main`.
+Run comprehensive feature tests for `envcrew lock` and `envcrew unlock` across `dev` and named environments (`--env prod`), sync `knowledge/` documents, and create the Git PR targeting `main`.
 
 ## 2. Implementation & Gate Checklist
 
-- [x] Test round-trip `lock` -> `unlock` for `dev` and `prod` (`--env prod`), `ENVLOCK_IDENTITY`, `--identity`, `--force`, and `0`-recipient error handling.
+- [x] Test round-trip `lock` -> `unlock` for `dev` and `prod` (`--env prod`), `ENVCREW_IDENTITY`, `--identity`, `--force`, and `0`-recipient error handling.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
-- [x] Sync `README.md` (`FEAT-07` status & `envlock lock`/`unlock` usage), `FEAT-07`, `TASK-07-01..03`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
+- [x] Sync `README.md` (`FEAT-07` status & `envcrew lock`/`unlock` usage), `FEAT-07`, `TASK-07-01..03`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
 - [ ] Push `feat/FEAT-07-lock-unlock-commands` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria

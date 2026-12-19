@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Prevent malicious or misconfigured `.envlock.toml` files from overwriting arbitrary repository scripts or source files during `unlock` or `lock` (`Finding 2 [High]`) and guarantee all plaintext target filenames conform to `.env` / `.env.<suffix>` patterns covered by `.gitignore` and Git hooks (`Finding 3 [Medium]`).
+Prevent malicious or misconfigured `.envcrew.toml` files from overwriting arbitrary repository scripts or source files during `unlock` or `lock` (`Finding 2 [High]`) and guarantee all plaintext target filenames conform to `.env` / `.env.<suffix>` patterns covered by `.gitignore` and Git hooks (`Finding 3 [Medium]`).
 
 ## 2. Implementation Checklist
 
 - [x] Create branch `feat/FEAT-10-config-role-paths-gitignore-guard` from `main`.
-- [x] Add role-specific basename validation in `EnvlockConfig::validate()` (`src/config.rs`):
-  - `file` basename (lowercased): must equal `.env` or start with `.env.` (with non-empty suffix), and must **not** end with `.enc`, `.example`, `.tmp`, or `.envlock-tmp`.
+- [x] Add role-specific basename validation in `EnvcrewConfig::validate()` (`src/config.rs`):
+  - `file` basename (lowercased): must equal `.env` or start with `.env.` (with non-empty suffix), and must **not** end with `.enc`, `.example`, `.tmp`, or `.envcrew-tmp`.
   - `encrypted` basename (lowercased): must start with `.env.` and end with `.enc` (e.g., `.env.enc`, `.env.prod.enc`).
   - `example` basename (lowercased): must start with `.env.` and end with `.example` (e.g., `.env.example`, `.env.prod.example`).
 - [x] Add unit tests in `src/config.rs` covering arbitrary scripts (`scripts/setup.sh`, `Makefile`, `.envrc`, `.husky/pre-commit`, `config/secrets.env`), role swaps, and valid subdirectory env paths (`apps/api/.env`, `apps/api/.env.prod`).

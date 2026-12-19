@@ -1,16 +1,16 @@
 //! Local out-of-repo recipient, path & signer trust store (`FEAT-11`, `FEAT-15`).
 //!
 //! Remediates silent recipient injection, key-swap attacks, and path tampering
-//! in `.envlock.toml` by persisting user-approved `alias -> SHA256:...`
+//! in `.envcrew.toml` by persisting user-approved `alias -> SHA256:...`
 //! recipient bindings, pinned `(file, encrypted)` relative paths, and signer
-//! policies outside Git control at `<config_dir>/envlock/trusted.toml`, keyed
+//! policies outside Git control at `<config_dir>/envcrew/trusted.toml`, keyed
 //! by canonical repository root path and environment name.
 //!
 //! Security invariants enforced in this module:
 //! - `INV-SEC-03`: Zero network I/O; validates pinned alias-bound recipient
-//!   fingerprints against out-of-repo local TOFU state before `envlock lock`.
+//!   fingerprints against out-of-repo local TOFU state before `envcrew lock`.
 //! - `INV-SEC-04`: Zero shelling out to external binaries.
-//! - `INV-SEC-05`: Creates `<config_dir>/envlock` with `0o700` and writes
+//! - `INV-SEC-05`: Creates `<config_dir>/envcrew` with `0o700` and writes
 //!   `trusted.toml` atomically via a `create_new(true)` sibling temp file with
 //!   `0o600` permissions on Unix (`#[cfg(unix)]`), refusing symlinks.
 //! - `INV-SEC-07`: Zero telemetry.
@@ -28,14 +28,14 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Environment variable overriding the base configuration directory for
-/// `trusted.toml` (`<ENVLOCK_CONFIG_DIR>/envlock/trusted.toml`).
-pub const ENVLOCK_CONFIG_DIR_VAR: &str = "ENVLOCK_CONFIG_DIR";
+/// `trusted.toml` (`<ENVCREW_CONFIG_DIR>/envcrew/trusted.toml`).
+pub const ENVCREW_CONFIG_DIR_VAR: &str = "ENVCREW_CONFIG_DIR";
 
 /// Current schema version for `trusted.toml`.
 pub const CURRENT_TRUST_STORE_VERSION: u32 = 2;
 
-/// Subdirectory inside the user config directory owned by `envlock`.
-const ENVLOCK_APP_DIR_NAME: &str = "envlock";
+/// Subdirectory inside the user config directory owned by `envcrew`.
+const ENVCREW_APP_DIR_NAME: &str = "envcrew";
 
 /// File name of the local recipient fingerprint trust store.
 const TRUST_STORE_FILE_NAME: &str = "trusted.toml";
@@ -48,13 +48,13 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Error)]
 pub enum TrustError {
     #[error(
-        "could not determine user configuration directory (set `{ENVLOCK_CONFIG_DIR_VAR}` or `XDG_CONFIG_HOME`)"
+        "could not determine user configuration directory (set `{ENVCREW_CONFIG_DIR_VAR}` or `XDG_CONFIG_HOME`)"
     )]
     NoConfigDir,
     #[error("refusing to access trust store through symlink `{}`", .0.display())]
     SymlinkDetected(PathBuf),
     #[error(
-        "unsupported `trusted.toml` version {found} (this envlock supports version {expected})"
+        "unsupported `trusted.toml` version {found} (this envcrew supports version {expected})"
     )]
     UnsupportedVersion { found: u32, expected: u32 },
     #[error(
@@ -73,7 +73,7 @@ pub enum TrustError {
     Io(#[from] std::io::Error),
 }
 
-/// A recipient configured in `.envlock.toml` whose `SHA256:...` fingerprint has
+/// A recipient configured in `.envcrew.toml` whose `SHA256:...` fingerprint has
 /// not yet been approved in the local trust store for `(repo, env)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UntrustedRecipient {
@@ -125,7 +125,7 @@ impl EnvTrustRecord {
     }
 }
 
-/// Classification of a recipient entry in `.envlock.toml` vs local `trusted.toml`.
+/// Classification of a recipient entry in `.envcrew.toml` vs local `trusted.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipientTrustDiff {
     Unchanged {
@@ -147,7 +147,7 @@ pub enum RecipientTrustDiff {
     },
 }
 
-/// Difference between a pinned path in `trusted.toml` and `.envlock.toml`.
+/// Difference between a pinned path in `trusted.toml` and `.envcrew.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathChange {
     pub field: &'static str,
@@ -167,7 +167,7 @@ impl fmt::Display for PathChange {
     }
 }
 
-/// Audit summary comparing `.envlock.toml` recipients and paths against local
+/// Audit summary comparing `.envcrew.toml` recipients and paths against local
 /// `trusted.toml` state for one `(repo, env)`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrustAuditReport {
@@ -184,7 +184,7 @@ pub struct TrustAuditReport {
 }
 
 impl TrustAuditReport {
-    /// Remembered local keys that `.envlock.toml` no longer lists, sorted.
+    /// Remembered local keys that `.envcrew.toml` no longer lists, sorted.
     pub fn removed_local_keys(&self, current: &[String]) -> Vec<&str> {
         self.pinned_local_keys
             .iter()
@@ -206,7 +206,7 @@ impl TrustAuditReport {
     }
 }
 
-/// Deterministic schema for `<config_dir>/envlock/trusted.toml`.
+/// Deterministic schema for `<config_dir>/envcrew/trusted.toml`.
 ///
 /// Maps `canonical_repo_key -> env_name -> EnvTrustRecord`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -312,12 +312,12 @@ impl TrustStore {
     }
 }
 
-/// Resolve the base user configuration directory for `envlock`'s local trust
-/// store (`<resolved>/envlock/trusted.toml`).
+/// Resolve the base user configuration directory for `envcrew`'s local trust
+/// store (`<resolved>/envcrew/trusted.toml`).
 ///
 /// Priority order:
 /// 1. `explicit` (`Some(path)`) when passed directly by callers or tests.
-/// 2. `ENVLOCK_CONFIG_DIR` environment variable when set and non-empty.
+/// 2. `ENVCREW_CONFIG_DIR` environment variable when set and non-empty.
 /// 3. On Unix (`#[cfg(unix)]`), `XDG_CONFIG_HOME` when set and non-empty
 ///    (keeping CLI behavior consistent across Linux and macOS), else
 ///    [`dirs::config_dir`]. On non-Unix targets, [`dirs::config_dir`].
@@ -330,7 +330,7 @@ pub fn resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf, TrustError
         return Ok(dir.to_path_buf());
     }
 
-    let env_override = std::env::var_os(ENVLOCK_CONFIG_DIR_VAR);
+    let env_override = std::env::var_os(ENVCREW_CONFIG_DIR_VAR);
     #[cfg(unix)]
     let xdg_override = std::env::var_os("XDG_CONFIG_HOME");
     #[cfg(not(unix))]
@@ -356,10 +356,10 @@ fn resolve_config_dir_from_sources(
     Err(TrustError::NoConfigDir)
 }
 
-/// Resolve `<config_dir>/envlock/trusted.toml`.
+/// Resolve `<config_dir>/envcrew/trusted.toml`.
 pub fn trust_store_path(config_dir: Option<&Path>) -> Result<PathBuf, TrustError> {
     let base = resolve_config_dir(config_dir)?;
-    Ok(base.join(ENVLOCK_APP_DIR_NAME).join(TRUST_STORE_FILE_NAME))
+    Ok(base.join(ENVCREW_APP_DIR_NAME).join(TRUST_STORE_FILE_NAME))
 }
 
 /// Canonicalize `repo_root` into a normalized deterministic UTF-8 map key for
@@ -407,11 +407,11 @@ pub fn normalize_rel_path(path: &Path) -> PathBuf {
     PathBuf::from(segments.join("/"))
 }
 
-/// Load `<config_dir>/envlock/trusted.toml`, returning `None` when the file does
-/// not exist yet while refusing symlinks on `<config_dir>/envlock` and `trusted.toml`.
+/// Load `<config_dir>/envcrew/trusted.toml`, returning `None` when the file does
+/// not exist yet while refusing symlinks on `<config_dir>/envcrew` and `trusted.toml`.
 fn load_existing_trust_store(config_dir: Option<&Path>) -> Result<Option<TrustStore>, TrustError> {
     let base_dir = resolve_config_dir(config_dir)?;
-    let app_dir = base_dir.join(ENVLOCK_APP_DIR_NAME);
+    let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
     let store_path = app_dir.join(TRUST_STORE_FILE_NAME);
 
     reject_if_symlink(&app_dir)?;
@@ -428,25 +428,25 @@ fn load_existing_trust_store(config_dir: Option<&Path>) -> Result<Option<TrustSt
     TrustStore::from_toml_str(&text).map(Some)
 }
 
-/// Load `<config_dir>/envlock/trusted.toml`, returning an empty version-2
+/// Load `<config_dir>/envcrew/trusted.toml`, returning an empty version-2
 /// [`TrustStore`] when the file does not exist yet.
 ///
-/// Refuses symlinks on both `<config_dir>/envlock` and `trusted.toml`.
+/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`.
 pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError> {
     Ok(load_existing_trust_store(config_dir)?.unwrap_or_default())
 }
 
-/// Atomically write `store` to `<config_dir>/envlock/trusted.toml` with LF
+/// Atomically write `store` to `<config_dir>/envcrew/trusted.toml` with LF
 /// line endings and `0o600` permissions on Unix (`#[cfg(unix)]`).
 ///
-/// Refuses symlinks on both `<config_dir>/envlock` and `trusted.toml`.
+/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`.
 pub fn save_trust_store(
     store: &TrustStore,
     config_dir: Option<&Path>,
 ) -> Result<PathBuf, TrustError> {
     let serialized = store.to_toml_string()?;
     let base_dir = resolve_config_dir(config_dir)?;
-    let app_dir = base_dir.join(ENVLOCK_APP_DIR_NAME);
+    let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
     let store_path = app_dir.join(TRUST_STORE_FILE_NAME);
 
     ensure_app_dir(&base_dir, &app_dir)?;
@@ -500,8 +500,8 @@ fn diff_pinned_paths(record: &EnvTrustRecord, current_paths: (&Path, &Path)) -> 
     changes
 }
 
-/// Audit `.envlock.toml` `current_recipients` and `current_paths` `(file, encrypted)`
-/// against `<config_dir>/envlock/trusted.toml` for `(canonical_repo_key(repo_root), env)`.
+/// Audit `.envcrew.toml` `current_recipients` and `current_paths` `(file, encrypted)`
+/// against `<config_dir>/envcrew/trusted.toml` for `(canonical_repo_key(repo_root), env)`.
 ///
 /// Classifies recipients (preserving `current_recipients` order, followed by
 /// alphabetically sorted `Removed` aliases) into [`RecipientTrustDiff`], detects
@@ -1074,7 +1074,7 @@ pub fn find_untrusted_recipients(
 }
 
 /// Record `fingerprints` (`SHA256:...`) as locally trusted for
-/// `(canonical_repo_key(repo_root), env)` in `<config_dir>/envlock/trusted.toml`.
+/// `(canonical_repo_key(repo_root), env)` in `<config_dir>/envcrew/trusted.toml`.
 ///
 /// Backward-compatible helper recording unaliased fingerprints into
 /// `legacy_fingerprints` when alias bindings are not supplied.
@@ -1183,7 +1183,7 @@ fn open_unique_temp_file(app_dir: &Path) -> Result<(PathBuf, fs::File), TrustErr
     let pid = std::process::id();
     for _ in 0..32 {
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = app_dir.join(format!(".{TRUST_STORE_FILE_NAME}.envlock-tmp-{pid}-{seq}"));
+        let candidate = app_dir.join(format!(".{TRUST_STORE_FILE_NAME}.envcrew-tmp-{pid}-{seq}"));
         match create_new_private_file(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -1293,7 +1293,7 @@ mod tests {
         .expect("record alice trust");
         assert_eq!(
             saved_path,
-            cfg_dir.path().join("envlock").join("trusted.toml")
+            cfg_dir.path().join("envcrew").join("trusted.toml")
         );
         assert!(saved_path.is_file());
 
@@ -1392,14 +1392,14 @@ mod tests {
         );
         assert!(raw_bytes.ends_with(b"\n"));
 
-        for entry in fs::read_dir(cfg_dir.path().join("envlock")).expect("read envlock dir") {
+        for entry in fs::read_dir(cfg_dir.path().join("envcrew")).expect("read envcrew dir") {
             let name = entry
                 .expect("dir entry")
                 .file_name()
                 .to_string_lossy()
                 .into_owned();
             assert!(
-                !name.contains("envlock-tmp"),
+                !name.contains("envcrew-tmp"),
                 "leftover temp file found: {name}"
             );
         }
@@ -1409,12 +1409,12 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
 
-            let dir_mode = fs::metadata(cfg_dir.path().join("envlock"))
+            let dir_mode = fs::metadata(cfg_dir.path().join("envcrew"))
                 .expect("dir metadata")
                 .permissions()
                 .mode()
                 & 0o777;
-            assert_eq!(dir_mode, 0o700, "envlock config dir must be 0o700");
+            assert_eq!(dir_mode, 0o700, "envcrew config dir must be 0o700");
 
             let file_mode = fs::metadata(&saved_path)
                 .expect("file metadata")
@@ -1453,15 +1453,15 @@ mod tests {
             Err(TrustError::NoConfigDir)
         ));
 
-        // Priority: ENVLOCK_CONFIG_DIR > XDG_CONFIG_HOME > platform default > NoConfigDir.
+        // Priority: ENVCREW_CONFIG_DIR > XDG_CONFIG_HOME > platform default > NoConfigDir.
         assert_eq!(
             resolve_config_dir_from_sources(
-                Some(OsString::from("/custom/envlock-cfg")),
+                Some(OsString::from("/custom/envcrew-cfg")),
                 Some(OsString::from("/xdg/cfg")),
                 Some(PathBuf::from("/default/cfg")),
             )
             .expect("env override"),
-            PathBuf::from("/custom/envlock-cfg")
+            PathBuf::from("/custom/envcrew-cfg")
         );
         assert_eq!(
             resolve_config_dir_from_sources(
@@ -1579,22 +1579,22 @@ mod tests {
 
         let path = record_trusted_recipients(repo.path(), "dev", &[], Some(cfg_dir.path()))
             .expect("empty fingerprints");
-        assert_eq!(path, cfg_dir.path().join("envlock").join("trusted.toml"));
+        assert_eq!(path, cfg_dir.path().join("envcrew").join("trusted.toml"));
         assert!(!path.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn rejects_symlinked_trusted_toml_and_symlinked_envlock_dir() {
+    fn rejects_symlinked_trusted_toml_and_symlinked_envcrew_dir() {
         use std::os::unix::fs::symlink;
 
         let cfg_dir = TempDir::new().expect("temp config dir");
         let outside = TempDir::new().expect("outside dir");
         let repo = TempDir::new().expect("temp repo");
 
-        // Case 1: `<cfg>/envlock/trusted.toml` is a symlink to an outside file.
-        let app_dir = cfg_dir.path().join("envlock");
-        fs::create_dir_all(&app_dir).expect("mkdir envlock");
+        // Case 1: `<cfg>/envcrew/trusted.toml` is a symlink to an outside file.
+        let app_dir = cfg_dir.path().join("envcrew");
+        fs::create_dir_all(&app_dir).expect("mkdir envcrew");
         let target_file = outside.path().join("victim.toml");
         fs::write(&target_file, "version = 1\n").expect("write target");
         let store_link = app_dir.join("trusted.toml");
@@ -1622,9 +1622,9 @@ mod tests {
             "version = 1\n"
         );
 
-        // Case 2: `<cfg>/envlock` directory itself is a symlink.
+        // Case 2: `<cfg>/envcrew` directory itself is a symlink.
         let cfg_dir_2 = TempDir::new().expect("temp config dir 2");
-        let dir_link = cfg_dir_2.path().join("envlock");
+        let dir_link = cfg_dir_2.path().join("envcrew");
         symlink(outside.path(), &dir_link).expect("create dir symlink");
 
         assert!(matches!(
@@ -1643,8 +1643,8 @@ mod tests {
         let repo = TempDir::new().expect("temp repo");
         let repo_key = canonical_repo_key(repo.path()).expect("repo key");
 
-        let app_dir = cfg_dir.path().join("envlock");
-        fs::create_dir_all(&app_dir).expect("mkdir envlock");
+        let app_dir = cfg_dir.path().join("envcrew");
+        fs::create_dir_all(&app_dir).expect("mkdir envcrew");
         let store_path = app_dir.join("trusted.toml");
         let v1_toml =
             format!("version = 1\n\n[repos.{repo_key:?}]\ndev = [{FP_ALICE:?}, {FP_BOB:?}]\n");
@@ -2121,7 +2121,7 @@ mod tests {
         assert_eq!(rec.pinned_file, Some(PathBuf::from(".env")));
         assert_eq!(rec.pinned_encrypted, Some(PathBuf::from(".env.enc")));
 
-        // Diverging paths in `.envlock.toml` are still flagged by check_pinned_paths.
+        // Diverging paths in `.envcrew.toml` are still flagged by check_pinned_paths.
         let path_changes =
             check_pinned_paths(repo.path(), "dev", diverging_paths, Some(cfg_dir.path()))
                 .expect("check diverging paths");

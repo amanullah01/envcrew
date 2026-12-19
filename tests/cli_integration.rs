@@ -9,7 +9,7 @@
 //! * **Bob**   — native `age1...` x25519 key (teammate, `add`).
 //! * **Carol** — `ssh-rsa` key generated with `ssh-keygen` (second teammate, `add` via `.pub`).
 //!
-//! `HOME` / `USERPROFILE` point at an empty temp dir and `ENVLOCK_IDENTITY` is
+//! `HOME` / `USERPROFILE` point at an empty temp dir and `ENVCREW_IDENTITY` is
 //! removed so no developer machine key or config can leak into the tests.
 
 #![allow(deprecated)] // `age::x25519::Identity::generate`
@@ -20,8 +20,8 @@ use std::process::Command as StdCommand;
 
 use age::secrecy::ExposeSecret;
 use assert_cmd::Command;
-use envlock::config::EnvlockConfig;
-use envlock::crypto;
+use envcrew::config::EnvcrewConfig;
+use envcrew::crypto;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
@@ -96,16 +96,16 @@ impl Team {
         }
     }
 
-    /// `envlock` binary rooted at `repo` with an isolated, empty home directory.
-    fn envlock(&self, repo: &Path) -> Command {
-        let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+    /// `envcrew` binary rooted at `repo` with an isolated, empty home directory.
+    fn envcrew(&self, repo: &Path) -> Command {
+        let mut cmd = Command::cargo_bin("envcrew").expect("envcrew binary built");
         cmd.current_dir(repo)
-            .env_remove(crypto::ENVLOCK_IDENTITY_VAR)
+            .env_remove(crypto::ENVCREW_IDENTITY_VAR)
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
             // `XDG_CONFIG_HOME` is ignored on Windows; this isolates every OS.
-            .env("ENVLOCK_CONFIG_DIR", self.home.path().join(".config"))
+            .env("ENVCREW_CONFIG_DIR", self.home.path().join(".config"))
             .env("NO_COLOR", "1");
         cmd
     }
@@ -171,7 +171,7 @@ fn bootstrap_locked_repo(team: &Team) -> TempDir {
     let repo = TempDir::new().expect("repo tempdir");
     fs::create_dir_all(repo.path().join(".git")).expect("create .git");
 
-    team.envlock(repo.path())
+    team.envcrew(repo.path())
         .args([
             "init",
             "--hook",
@@ -185,7 +185,7 @@ fn bootstrap_locked_repo(team: &Team) -> TempDir {
         .success()
         .stdout(predicate::str::contains("alice").and(predicate::str::contains("pre-commit hook")));
 
-    team.envlock(repo.path())
+    team.envcrew(repo.path())
         .args(["add", &team.bob_pub, "--name", "bob", "--yes"])
         .assert()
         .success()
@@ -194,7 +194,7 @@ fn bootstrap_locked_repo(team: &Team) -> TempDir {
     fs::write(repo.path().join(".env"), RAW_ENV_CRLF).expect("write CRLF .env");
 
     let lock = team
-        .envlock(repo.path())
+        .envcrew(repo.path())
         .arg("lock")
         .assert()
         .success()
@@ -224,7 +224,7 @@ fn tc_09_01_full_team_lifecycle_init_add_lock_unlock_check() {
     #[cfg(unix)]
     assert_eq!(file_mode(&root.join(".git/hooks/pre-commit")), 0o755);
 
-    let cfg = EnvlockConfig::load_from_dir(root).expect("load .envlock.toml");
+    let cfg = EnvcrewConfig::load_from_dir(root).expect("load .envcrew.toml");
     let pinned: Vec<String> = cfg
         .resolve_env_recipient_keys("dev")
         .expect("dev recipients")
@@ -250,7 +250,7 @@ fn tc_09_01_full_team_lifecycle_init_add_lock_unlock_check() {
     // Simulate Bob cloning the repo: no plaintext `.env` on disk.
     fs::remove_file(root.join(".env")).expect("delete .env");
 
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "--identity", path_arg(&team.bob_priv)])
         .assert()
         .success()
@@ -266,14 +266,14 @@ fn tc_09_01_full_team_lifecycle_init_add_lock_unlock_check() {
     );
 
     // Alice (ssh-ed25519) can decrypt the same ciphertext; identical file -> no prompt.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "-i", path_arg(&team.alice_priv)])
         .assert()
         .success()
         .stdout(predicate::str::contains("already up to date"));
 
     // Drift check is clean in CI mode.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["check", "--ci"])
         .assert()
         .success()
@@ -298,7 +298,7 @@ fn tc_09_01_drift_detected_in_ci_without_leaking_values() {
     fs::write(root.join(".env"), &env).expect("append key");
 
     let assert = team
-        .envlock(root)
+        .envcrew(root)
         .args(["check", "--ci"])
         .assert()
         .code(1)
@@ -318,8 +318,8 @@ fn tc_09_01_drift_detected_in_ci_without_leaking_values() {
     assert_no_plaintext("check output", &combined);
 
     // Re-locking syncs `.env.example`, which clears the drift.
-    team.envlock(root).arg("lock").assert().success();
-    team.envlock(root)
+    team.envcrew(root).arg("lock").assert().success();
+    team.envcrew(root)
         .args(["check", "--ci"])
         .assert()
         .success();
@@ -334,7 +334,7 @@ fn tc_09_02_access_revocation_lifecycle() {
     let root = repo.path();
 
     // Carol (ssh-rsa via `.pub` path) joins, everyone is re-encrypted.
-    team.envlock(root)
+    team.envcrew(root)
         .args([
             "add",
             path_arg(&team.carol_pub_path),
@@ -345,7 +345,7 @@ fn tc_09_02_access_revocation_lifecycle() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Pinned recipient `carol`"));
-    team.envlock(root)
+    team.envcrew(root)
         .arg("lock")
         .assert()
         .success()
@@ -353,17 +353,17 @@ fn tc_09_02_access_revocation_lifecycle() {
     let historical_enc = fs::read(root.join(".env.enc")).expect("read historical .env.enc");
 
     // Revoke Bob: mandatory rotation warning on stderr.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["remove", "bob"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Removed recipient `bob`"))
         .stderr(
             predicate::str::contains("SECURITY WARNING")
-                .and(predicate::str::contains("envlock lock"))
+                .and(predicate::str::contains("envcrew lock"))
                 .and(predicate::str::contains("Rotate")),
         );
-    let cfg_text = fs::read_to_string(EnvlockConfig::path_in(root)).expect("read config");
+    let cfg_text = fs::read_to_string(EnvcrewConfig::path_in(root)).expect("read config");
     assert!(
         !cfg_text.contains(&team.bob_pub),
         "Bob's key must be unpinned"
@@ -374,7 +374,7 @@ fn tc_09_02_access_revocation_lifecycle() {
         .expect("utf8")
         .replace("sk_live_e2e_secret_value", "sk_live_rotated_after_bob");
     fs::write(root.join(".env"), rotated.as_bytes()).expect("write rotated .env");
-    team.envlock(root)
+    team.envcrew(root)
         .arg("lock")
         .assert()
         .success()
@@ -382,7 +382,7 @@ fn tc_09_02_access_revocation_lifecycle() {
     fs::remove_file(root.join(".env")).expect("delete .env");
 
     // Bob can no longer decrypt; no plaintext file is created.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "-i", path_arg(&team.bob_priv)])
         .assert()
         .code(1)
@@ -393,7 +393,7 @@ fn tc_09_02_access_revocation_lifecycle() {
     );
 
     // Alice and Carol still decrypt the rotated secret.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "-i", path_arg(&team.alice_priv)])
         .assert()
         .success();
@@ -403,7 +403,7 @@ fn tc_09_02_access_revocation_lifecycle() {
     );
     fs::remove_file(root.join(".env")).expect("delete .env");
 
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "-i", path_arg(&team.carol_priv)])
         .assert()
         .success();
@@ -430,7 +430,7 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
     let dev_example = fs::read(root.join(".env.example")).expect("read dev example");
 
     // Only Alice gets prod access.
-    team.envlock(root)
+    team.envcrew(root)
         .args([
             "add",
             path_arg(&team.alice_pub_path),
@@ -442,12 +442,12 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("envlock lock --env prod"));
+        .stdout(predicate::str::contains("envcrew lock --env prod"));
 
     let prod_env = b"PROD_DB_PASSWORD=prod_only_secret_9911\nREPLICAS=3\n";
     fs::write(root.join(".env.prod"), prod_env).expect("write .env.prod");
 
-    team.envlock(root)
+    team.envcrew(root)
         .args(["lock", "--env", "prod"])
         .assert()
         .success()
@@ -469,7 +469,7 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
     fs::remove_file(root.join(".env.prod")).expect("delete .env.prod");
 
     // Bob (dev-only recipient) cannot decrypt prod.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "--env", "prod", "-i", path_arg(&team.bob_priv)])
         .assert()
         .code(1)
@@ -477,7 +477,7 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
     assert!(!root.join(".env.prod").exists());
 
     // Alice decrypts prod bit-exactly with 0600.
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "--env", "prod", "-i", path_arg(&team.alice_priv)])
         .assert()
         .success()
@@ -491,7 +491,7 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
 
     // Bob still decrypts dev.
     fs::remove_file(root.join(".env")).expect("delete dev .env");
-    team.envlock(root)
+    team.envcrew(root)
         .args(["unlock", "-i", path_arg(&team.bob_priv)])
         .assert()
         .success();
@@ -528,7 +528,7 @@ fn tc_09_03_pre_commit_hook_blocks_plaintext_and_allows_encrypted_artifacts() {
     let root = repo.path();
     git(root, &["init", "-q"]);
 
-    team.envlock(root)
+    team.envcrew(root)
         .args([
             "init",
             "--hook",
@@ -542,7 +542,7 @@ fn tc_09_03_pre_commit_hook_blocks_plaintext_and_allows_encrypted_artifacts() {
         .success();
 
     fs::write(root.join(".env"), RAW_ENV_CRLF).expect("write .env");
-    team.envlock(root).arg("lock").assert().success();
+    team.envcrew(root).arg("lock").assert().success();
 
     // `.gitignore` keeps plaintext out of a normal `git add`.
     let ignored = StdCommand::new("git")
@@ -563,7 +563,7 @@ fn tc_09_03_pre_commit_hook_blocks_plaintext_and_allows_encrypted_artifacts() {
     );
     assert_no_plaintext("hook stderr", &stderr);
 
-    // Unstage `.env`; stage `.env.enc` + `.env.example` + `.envlock.toml` -> allowed.
+    // Unstage `.env`; stage `.env.enc` + `.env.example` + `.envcrew.toml` -> allowed.
     git(root, &["reset", "-q", "HEAD", "--", ".env"]);
     git(
         root,
@@ -571,7 +571,7 @@ fn tc_09_03_pre_commit_hook_blocks_plaintext_and_allows_encrypted_artifacts() {
             "add",
             ".env.enc",
             ".env.example",
-            ".envlock.toml",
+            ".envcrew.toml",
             ".gitignore",
         ],
     );
@@ -593,7 +593,7 @@ fn tc_12_03_pre_commit_hook_blocks_bypass_vectors_and_allows_armored_enc() {
     git(root, &["config", "user.email", "test@example.com"]);
     git(root, &["config", "user.name", "Tester"]);
 
-    team.envlock(root)
+    team.envcrew(root)
         .args([
             "init",
             "--hook",
@@ -608,7 +608,7 @@ fn tc_12_03_pre_commit_hook_blocks_bypass_vectors_and_allows_armored_enc() {
 
     // Baseline commit so `git mv` and staged renames operate against HEAD.
     fs::write(root.join("plain.txt"), "API_KEY=renamed_secret_value\n").expect("write plain.txt");
-    git(root, &["add", "plain.txt", ".gitignore", ".envlock.toml"]);
+    git(root, &["add", "plain.txt", ".gitignore", ".envcrew.toml"]);
     git(root, &["commit", "-q", "-m", "initial commit"]);
 
     // 1. Non-ASCII path `servicé/.env` -> blocked (exit 1).
@@ -693,9 +693,9 @@ fn tc_12_03_pre_commit_hook_blocks_bypass_vectors_and_allows_armored_enc() {
     );
     git(root, &["reset", "-q", "HEAD", "--", ".env.enc"]);
 
-    // 5. Real `envlock lock` armored `.env.enc` + `.env.example` -> allowed (exit 0).
+    // 5. Real `envcrew lock` armored `.env.enc` + `.env.example` -> allowed (exit 0).
     fs::write(root.join(".env"), RAW_ENV_CRLF).expect("write .env");
-    team.envlock(root).arg("lock").assert().success();
+    team.envcrew(root).arg("lock").assert().success();
     git(root, &["add", ".env.enc", ".env.example"]);
     let allowed_real = run_hook(root);
     assert!(
@@ -712,7 +712,7 @@ fn tc_17_03_hook_requires_full_age_armor_and_value_free_examples() {
     let repo = TempDir::new().expect("repo tempdir");
     let root = repo.path();
     git(root, &["init", "-q"]);
-    team.envlock(root)
+    team.envcrew(root)
         .args(["init", "--hook", "--name", "alice", "--yes", "--key"])
         .arg(&team.alice_pub_path)
         .assert()
@@ -736,7 +736,7 @@ fn tc_17_03_hook_requires_full_age_armor_and_value_free_examples() {
     // Real artifacts, including a payload long enough for many armor lines.
     let long_env = format!("{}KEY=hunter2 # note\n", "# filler line\n".repeat(400));
     fs::write(root.join(".env"), long_env).expect("write .env");
-    team.envlock(root)
+    team.envcrew(root)
         .args(["lock", "--keep-inline-comments"])
         .assert()
         .success();

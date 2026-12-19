@@ -1,4 +1,4 @@
-# `TASK-05-03` — Wire `envlock init` Command Handler with Local SSH Key Auto-Detection
+# `TASK-05-03` — Wire `envcrew init` Command Handler with Local SSH Key Auto-Detection
 
 | Field | Value |
 | :--- | :--- |
@@ -13,18 +13,18 @@
 
 ## 1. Objective
 
-Implement the `envlock init` subcommand orchestrating local SSH `.pub` auto-detection (`<HOME>/.ssh/id_ed25519.pub` -> `<HOME>/.ssh/id_rsa.pub` via `dirs::home_dir()`, or explicit `--key` / interactive prompt), creating `.envlock.toml` with the initial recipient in `[env.<env>]`, updating `.gitignore`, and optionally installing the `pre-commit` hook (`--hook`).
+Implement the `envcrew init` subcommand orchestrating local SSH `.pub` auto-detection (`<HOME>/.ssh/id_ed25519.pub` -> `<HOME>/.ssh/id_rsa.pub` via `dirs::home_dir()`, or explicit `--key` / interactive prompt), creating `.envcrew.toml` with the initial recipient in `[env.<env>]`, updating `.gitignore`, and optionally installing the `pre-commit` hook (`--hook`).
 
 ## 2. Implementation Checklist
 
 - [x] Implement local public key discovery helper using `dirs::home_dir()` (never hardcoding `~` or `/`).
 - [x] Validate key via `crypto::parse_recipient` and display SHA-256 fingerprint.
-- [x] Write `.envlock.toml` safely (preserving existing config if adding a new `--env` or reporting idempotently if already initialized).
+- [x] Write `.envcrew.toml` safely (preserving existing config if adding a new `--env` or reporting idempotently if already initialized).
 - [x] Run `.gitignore` guard and optional `--hook` installer, printing clear next steps.
 
 ## 3. Verification Criteria
 
-- [x] `envlock init --hook --key <temp_pub_key> --name alice --yes` initializes `.envlock.toml`, `.gitignore`, and `.git/hooks/pre-commit` in one step.
+- [x] `envcrew init --hook --key <temp_pub_key> --name alice --yes` initializes `.envcrew.toml`, `.gitignore`, and `.git/hooks/pre-commit` in one step.
 
 ## 4. Saved Progress & Session Handoff Log
 

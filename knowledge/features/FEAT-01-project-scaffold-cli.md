@@ -16,7 +16,7 @@
 
 ## 1. Objective & Scope
 
-Bootstrap the `envlock` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `src/main.rs`, and clean module stubs) with all required cross-platform dependencies (`clap`, `age`, `serde`, `toml`, `reqwest` with `rustls-tls`, `similar`, `owo-colors`, `anyhow`, `thiserror`, `dirs`, `rpassword`, `sha2`, `base64`, plus dev-dependencies `tempfile`, `assert_cmd`, `predicates`). Wire up all 6 CLI subcommands (`init`, `add`, `remove`, `lock`, `unlock`, `check`) with `--help`, `--version`, `-e/--env <NAME>`, and structured exit-code handling.
+Bootstrap the `envcrew` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `src/main.rs`, and clean module stubs) with all required cross-platform dependencies (`clap`, `age`, `serde`, `toml`, `reqwest` with `rustls-tls`, `similar`, `owo-colors`, `anyhow`, `thiserror`, `dirs`, `rpassword`, `sha2`, `base64`, plus dev-dependencies `tempfile`, `assert_cmd`, `predicates`). Wire up all 6 CLI subcommands (`init`, `add`, `remove`, `lock`, `unlock`, `check`) with `--help`, `--version`, `-e/--env <NAME>`, and structured exit-code handling.
 
 ---
 
@@ -44,4 +44,4 @@ Bootstrap the `envlock` Rust crate (`Cargo.toml`, `src/lib.rs`, `src/cli.rs`, `s
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** Complete. Merged to `main` via PR #1; all TC-01-01..04 PASSED.
-* **PR Link:** https://github.com/amanullah01/envlock/pull/1
+* **PR Link:** https://github.com/amanullah01/envcrew/pull/1

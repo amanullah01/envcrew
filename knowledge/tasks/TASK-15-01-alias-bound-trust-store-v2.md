@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Upgrade `<config_dir>/envlock/trusted.toml` (`src/trust.rs`) to schema `version = 2` binding `alias -> SHA256:...` fingerprints, pinned `(file, encrypted)` relative paths (`N1` server defense-in-depth), and signer policy fields per `(canonical_repo_key, env)`, while seamlessly migrating legacy `version = 1` flat fingerprint sets (`N3`, `N5`).
+Upgrade `<config_dir>/envcrew/trusted.toml` (`src/trust.rs`) to schema `version = 2` binding `alias -> SHA256:...` fingerprints, pinned `(file, encrypted)` relative paths (`N1` server defense-in-depth), and signer policy fields per `(canonical_repo_key, env)`, while seamlessly migrating legacy `version = 1` flat fingerprint sets (`N3`, `N5`).
 
 ## 2. Implementation Checklist
 

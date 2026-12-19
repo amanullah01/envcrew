@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `Balanced Coding` *(e.g., Gemini Pro / Claude Sonnet)* |
 | **Git Branch** | `feat/FEAT-10-config-role-paths-gitignore-guard` |
-| **PR Status** | `MERGED` ([#17](https://github.com/amanullah01/envlock/pull/17)) |
+| **PR Status** | `MERGED` ([#17](https://github.com/amanullah01/envcrew/pull/17)) |
 | **Required Test Cases** | `TC-10-01` .. `TC-10-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-09](./FEAT-09-e2e-quality-release-docs.md) (`v0.1.0` baseline) |
 | **Blocks (Features)** | [FEAT-11](./FEAT-11-local-recipient-trust-store.md), [FEAT-12](./FEAT-12-comment-scrubbing-hook-hardening.md) |
@@ -17,11 +17,11 @@
 ## 1. Objective & Scope
 
 Remediate **Finding 2 (High)** and **Finding 3 (Medium)** from the `v0.1.0` security review:
-1. **Strict `.envlock.toml` File-Role Naming (`src/config.rs`):** Reject arbitrary target filenames (e.g., `file = "scripts/setup.sh"`, `example = "Makefile"`, `file = "config/secrets.env"`) in `EnvlockConfig::validate()`. Require case-insensitively:
-   - `profile.file`: basename must be `.env` or `.env.<suffix>` and must not end with `.enc`, `.example`, `.tmp`, or `.envlock-tmp`.
+1. **Strict `.envcrew.toml` File-Role Naming (`src/config.rs`):** Reject arbitrary target filenames (e.g., `file = "scripts/setup.sh"`, `example = "Makefile"`, `file = "config/secrets.env"`) in `EnvcrewConfig::validate()`. Require case-insensitively:
+   - `profile.file`: basename must be `.env` or `.env.<suffix>` and must not end with `.enc`, `.example`, `.tmp`, or `.envcrew-tmp`.
    - `profile.encrypted`: basename must start with `.env` and end with `.enc` (`e.g. .env.enc`, `.env.prod.enc`).
    - `profile.example`: basename must start with `.env` and end with `.example` (`e.g. .env.example`, `.env.prod.example`).
-2. **Runtime `.gitignore` Secret-Coverage Guard (`src/git.rs`, `lock`, `unlock`, `check`):** Whenever operating inside a Git repository (`.git` exists at `repo_root`), verify `.gitignore` covers `.env` and `.env.*` (without negating plaintext files) before `lock` or `unlock` reads/writes plaintext secrets—instructing the user to run `envlock init` if missing, while keeping non-Git standalone directories working seamlessly.
+2. **Runtime `.gitignore` Secret-Coverage Guard (`src/git.rs`, `lock`, `unlock`, `check`):** Whenever operating inside a Git repository (`.git` exists at `repo_root`), verify `.gitignore` covers `.env` and `.env.*` (without negating plaintext files) before `lock` or `unlock` reads/writes plaintext secrets—instructing the user to run `envcrew init` if missing, while keeping non-Git standalone directories working seamlessly.
 
 ---
 
@@ -37,8 +37,8 @@ Remediate **Finding 2 (High)** and **Finding 3 (Medium)** from the `v0.1.0` secu
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [x] `EnvlockConfig::from_toml_str` rejects `scripts/setup.sh`, `Makefile`, `config/secrets.env`, `.envrc`, `.husky/pre-commit`, and role-swapped `.enc` / `.example` paths while allowing `.env`, `.env.prod`, and `apps/api/.env.staging`.
-- [x] `envlock lock` and `envlock unlock` refuse to proceed inside a Git repository (`.git` present) if `.gitignore` is missing `.env` or `.env.*` patterns, directing the user to `envlock init`.
+- [x] `EnvcrewConfig::from_toml_str` rejects `scripts/setup.sh`, `Makefile`, `config/secrets.env`, `.envrc`, `.husky/pre-commit`, and role-swapped `.enc` / `.example` paths while allowing `.env`, `.env.prod`, and `apps/api/.env.staging`.
+- [x] `envcrew lock` and `envcrew unlock` refuse to proceed inside a Git repository (`.git` present) if `.gitignore` is missing `.env` or `.env.*` patterns, directing the user to `envcrew init`.
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features` all pass with zero warnings.
 
 ---
@@ -46,4 +46,4 @@ Remediate **Finding 2 (High)** and **Finding 3 (Medium)** from the `v0.1.0` secu
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** Merged to `main` via PR #17 (`TASK-10-01..03`, `TC-10-01..03`, all 5 multi-OS CI checks green).
-* **PR Link:** [#17](https://github.com/amanullah01/envlock/pull/17) (merged)
+* **PR Link:** [#17](https://github.com/amanullah01/envcrew/pull/17) (merged)

@@ -1,8 +1,8 @@
 flowchart TD
-    Start["Developer runs envlock <subcommand> [-e <env>]"] --> Dispatch{"Select Subcommand"}
+    Start["Developer runs envcrew <subcommand> [-e <env>]"] --> Dispatch{"Select Subcommand"}
 
     %% INIT FLOW
-    Dispatch -->|"init [--hook]"| InitCheck{"Does .envlock.toml exist?"}
+    Dispatch -->|"init [--hook]"| InitCheck{"Does .envcrew.toml exist?"}
     InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
     InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config & Check Guardrails"]
     DetectKey --> ValidateInitKey["Validate Public Key & Pin in [recipients] + [env.dev]"]
@@ -30,27 +30,27 @@ flowchart TD
     MultiGate -->|"Yes"| AbortMulti["Exit 1: Require Interactive Selection or --yes --all-keys"]
     MultiGate -->|"No"| ConfirmAdd{"Select [1] / 1,2 / all or Confirm --all-keys?"}
     ConfirmAdd -->|"No / Cancel"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
-    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envlock.toml & [env.<env>]"]
+    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envcrew.toml & [env.<env>]"]
     PinKey --> SeedAddTrust["Record Fingerprint(s) in trusted.toml"]
-    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
+    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envcrew lock"]
 
     %% REMOVE FLOW
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
     RemoveAlias --> RevokeTrust["Revoke Alias from Out-of-Repo trusted.toml"]
-    RevokeTrust --> SaveRemove["Save Deterministic .envlock.toml"]
+    RevokeTrust --> SaveRemove["Save Deterministic .envcrew.toml"]
     SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
 
     %% TRUST FLOW (Wave 7–8)
-    Dispatch -->|"trust [--status|--revoke <alias>] [-y]"| LoadTrust["Load .envlock.toml & trusted.toml v2 (100% Offline)"]
+    Dispatch -->|"trust [--status|--revoke <alias>] [-y]"| LoadTrust["Load .envcrew.toml & trusted.toml v2 (100% Offline)"]
     LoadTrust --> TrustAction{"--status / --revoke / Approve?"}
     TrustAction -->|"--status"| PrintTrustTable["Print TRUSTED / NEW / KEY CHANGED / REMOVED & PATH CHANGED (Exit 0 or 1)"]
     TrustAction -->|"--revoke <alias>"| RevokeOne["Revoke Alias from trusted.toml for --env & Exit 0"]
     TrustAction -->|"Approve"| SeedClone["Type Alias on KEY CHANGED; [y/N] or --yes for New/Removed/Paths & Save trusted.toml v2"]
 
     %% LOCK FLOW
-    Dispatch -->|"lock [--trust-fingerprint <fp>] [--sign [--identity <key>]]"| LoadLockCfg["Load .envlock.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
+    Dispatch -->|"lock [--trust-fingerprint <fp>] [--sign [--identity <key>]]"| LoadLockCfg["Load .envcrew.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
     LoadLockCfg --> TrackedEnv{"Signing & plaintext .env tracked by Git?"}
-    TrackedEnv -->|"Yes"| RefuseTracked["Exit 1: Untrack, then envlock unlock Restores Last Locked Values"]
+    TrackedEnv -->|"Yes"| RefuseTracked["Exit 1: Untrack, then envcrew unlock Restores Last Locked Values"]
     TrackedEnv -->|"No (Unsigned lock Only Warns)"| CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
     CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL, Strip local_keys (if set) & Scan Comments"]
@@ -66,18 +66,18 @@ flowchart TD
 
     %% UNLOCK FLOW
     Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Warn if .env Is Tracked by Git, Pinned Paths (Refuse --force on Drift)"]
-    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVLOCK_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
+    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVCREW_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
     SigNeeded -->|"Yes"| CheckSig{"Valid .enc.sig for this env by an allowed signer?"}
     CheckSig -->|"No"| RefuseSig["Exit 1: Nothing Decrypted or Written"]
     CheckSig -->|"Yes (Pin Policy if Local Trust Exists)"| FindIdentity
-    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVCREW_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]
     RPassword --> DecryptMem
     DecryptMem -->|"Zeroizing + Merge local_keys"| DiffExisting{"Does .env exist & differ from merged output?"}
     DiffExisting -->|"Yes & no --force"| ConfirmOverwrite["Warn & Prompt Overwrite Confirmation"]
-    DiffExisting -->|"No or --force"| Write600["Atomic .envlock-tmp -> .env (0600 on Unix, Symlink Safe)"]
+    DiffExisting -->|"No or --force"| Write600["Atomic .envcrew-tmp -> .env (0600 on Unix, Symlink Safe)"]
     ConfirmOverwrite -->|"Confirmed"| Write600
     ConfirmOverwrite -->|"Declined"| UnlockAbort["Exit 1: Aborted Overwrite"]
     Write600 --> UnlockDone["Exit 0: Unlocked Safely (Zeroized on Drop)"]

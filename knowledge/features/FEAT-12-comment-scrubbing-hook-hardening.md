@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
 | **Git Branch** | `feat/FEAT-12-comment-scrubbing-hook-hardening` |
-| **PR Status** | `MERGED` [#19](https://github.com/amanullah01/envlock/pull/19) |
+| **PR Status** | `MERGED` [#19](https://github.com/amanullah01/envcrew/pull/19) |
 | **Required Test Cases** | `TC-12-01` .. `TC-12-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-10](./FEAT-10-config-role-paths-gitignore-guard.md) |
 | **Blocks (Features)** | [FEAT-13](./FEAT-13-key-selection-atomic-io-supply-chain.md) |
@@ -19,7 +19,7 @@
 Remediate **Finding 4 (Medium)** and **Finding 5 (Low–Medium)** from the `v0.1.0` security review:
 1. **Commented-Secret & Inline-Comment Sanitization (`src/env_parser.rs`, `lock`):**
    - Scrub commented-out variable assignments (`# OLD_KEY=sk_live_...`, `# export OLD_KEY=secret`) to `# OLD_KEY=` / `# export OLD_KEY=` in `.env.example`.
-   - Strip inline comments on `KEY=VALUE # comment` lines by default in `.env.example` so historical values in inline notes never leak, with an explicit `envlock lock --keep-inline-comments` opt-in flag.
+   - Strip inline comments on `KEY=VALUE # comment` lines by default in `.env.example` so historical values in inline notes never leak, with an explicit `envcrew lock --keep-inline-comments` opt-in flag.
    - Emit secret-safe line-number-only warnings (`INV-SEC-08`) when kept full-line comments match high-confidence credential prefixes (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `-----BEGIN `, etc.).
 2. **Pre-Commit Hook Hardening (`src/git.rs`):**
    - Pass `-c core.quotePath=false` and `--diff-filter=ACMR` to `git diff --cached` so non-ASCII folder names and file renames cannot bypass the hook.
@@ -49,4 +49,4 @@ Remediate **Finding 4 (Medium)** and **Finding 5 (Low–Medium)** from the `v0.1
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** All tasks (`TASK-12-01..03`), `TC-12-01..03` tests, living docs, and `fmt`/`clippy`/`test` checks completed; merged to `main` via PR #19.
-* **PR Link:** [#19](https://github.com/amanullah01/envlock/pull/19)
+* **PR Link:** [#19](https://github.com/amanullah01/envcrew/pull/19)

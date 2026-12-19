@@ -8,8 +8,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use envlock::crypto;
-use envlock::signing::{resolve_signing_key_path, verify_detached, CiphertextSigner, SigningError};
+use envcrew::crypto;
+use envcrew::signing::{resolve_signing_key_path, verify_detached, CiphertextSigner, SigningError};
 use ssh_key::SshSig;
 use std::process::Command;
 use tempfile::TempDir;
@@ -128,7 +128,7 @@ fn tc_16_01_interoperates_with_openssh_ssh_keygen() {
     let message = dir.path().join("msg");
     fs::write(&message, CIPHERTEXT).expect("write message");
     let status = Command::new("ssh-keygen")
-        .args(["-q", "-Y", "sign", "-n", "envlock-v1:prod", "-f"])
+        .args(["-q", "-Y", "sign", "-n", "envcrew-v1:prod", "-f"])
         .arg(&path)
         .arg(&message)
         .status()

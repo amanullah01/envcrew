@@ -17,8 +17,8 @@
 ## 1. Objective & Scope
 
 Implement the core cryptographic CLI workflows:
-1. `envlock lock [--env <ENV>]`: Resolve pinned recipients strictly offline from `.envlock.toml` (fail cleanly if `0` recipients), encrypt `.env` (or `.env.<env>`) into LF-normalized ASCII-armored `.env.enc`, and automatically synchronize a lossless, LF-normalized, value-stripped `.env.example`.
-2. `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]`: Discover the user's private key via the 5-step priority hierarchy, prompt securely via `rpassword` if encrypted, warn before overwriting modified local `.env` unless `--force` is passed, and write decrypted `.env` with `0o600` Unix permissions.
+1. `envcrew lock [--env <ENV>]`: Resolve pinned recipients strictly offline from `.envcrew.toml` (fail cleanly if `0` recipients), encrypt `.env` (or `.env.<env>`) into LF-normalized ASCII-armored `.env.enc`, and automatically synchronize a lossless, LF-normalized, value-stripped `.env.example`.
+2. `envcrew unlock [--env <ENV>] [--identity <PATH>] [--force]`: Discover the user's private key via the 5-step priority hierarchy, prompt securely via `rpassword` if encrypted, warn before overwriting modified local `.env` unless `--force` is passed, and write decrypted `.env` with `0o600` Unix permissions.
 
 ---
 
@@ -26,17 +26,17 @@ Implement the core cryptographic CLI workflows:
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-07-01` | Implement `envlock lock` command (offline pinned-key encryption & `.env.example` auto-sync) | `TASK-02-04`, `TASK-03-03`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-01-lock-command-handler.md](../tasks/TASK-07-01-lock-command-handler.md) |
-| `TASK-07-02` | Implement `envlock unlock` command (identity chain, overwrite guard, `--force`, `0o600`) | `TASK-02-04`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-02-unlock-command-handler.md](../tasks/TASK-07-02-unlock-command-handler.md) |
+| `TASK-07-01` | Implement `envcrew lock` command (offline pinned-key encryption & `.env.example` auto-sync) | `TASK-02-04`, `TASK-03-03`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-01-lock-command-handler.md](../tasks/TASK-07-01-lock-command-handler.md) |
+| `TASK-07-02` | Implement `envcrew unlock` command (identity chain, overwrite guard, `--force`, `0o600`) | `TASK-02-04`, `TASK-04-04` | `TASK-07-03` | `COMPLETED` | [TASK-07-02-unlock-command-handler.md](../tasks/TASK-07-02-unlock-command-handler.md) |
 | `TASK-07-03` | Feature tests for `lock`/`unlock` across `dev` & named envs, doc sync & Git PR (`FEAT-07`) | `TASK-07-01`, `TASK-07-02` | `FEAT-09` | `COMPLETED` | [TASK-07-03-test-docsync-pr.md](../tasks/TASK-07-03-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [x] `envlock lock` fails cleanly with actionable message when `0` recipients are configured.
-- [x] `envlock lock` makes zero network requests (`INV-SEC-03`), writes LF-only ASCII-armored `.env.enc`, and syncs LF-only `.env.example` without secret values.
-- [x] `envlock unlock` decrypts bit-for-bit identical `.env` content across all 5 identity resolution paths (`--identity`, `ENVLOCK_IDENTITY`, `~/.ssh/id_ed25519`, `id_rsa`, `config/envlock/key.txt`), protects modified local `.env` unless `--force`, and enforces `0o600` on Unix.
+- [x] `envcrew lock` fails cleanly with actionable message when `0` recipients are configured.
+- [x] `envcrew lock` makes zero network requests (`INV-SEC-03`), writes LF-only ASCII-armored `.env.enc`, and syncs LF-only `.env.example` without secret values.
+- [x] `envcrew unlock` decrypts bit-for-bit identical `.env` content across all 5 identity resolution paths (`--identity`, `ENVCREW_IDENTITY`, `~/.ssh/id_ed25519`, `id_rsa`, `config/envcrew/key.txt`), protects modified local `.env` unless `--force`, and enforces `0o600` on Unix.
 - [x] Multi-environment workflows (`--env prod` -> `.env.prod` / `.env.prod.enc`) pass full tests.
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 

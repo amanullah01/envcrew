@@ -1,9 +1,9 @@
-//! `envlock remove` command handler (`FEAT-06`, `TC-06-04`).
+//! `envcrew remove` command handler (`FEAT-06`, `TC-06-04`).
 //!
 //! Removes a recipient alias from one environment (or `--all` environments) in
-//! `.envlock.toml`, prints confirmation to `stdout`, and always prints the
+//! `.envcrew.toml`, prints confirmation to `stdout`, and always prints the
 //! mandatory high-visibility security warning to `stderr` covering both
-//! immediate re-encryption (`envlock lock`) and secret rotation (`RSK-01`).
+//! immediate re-encryption (`envcrew lock`) and secret rotation (`RSK-01`).
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvlockConfig;
+use crate::config::EnvcrewConfig;
 use crate::{crypto, trust};
 
 /// Entrypoint called by CLI dispatch (`src/lib.rs`).
@@ -21,14 +21,14 @@ pub fn run(alias: String, env: String, all: bool) -> Result<()> {
     run_in(&repo_root, &alias, &env, all)
 }
 
-/// Execute `envlock remove` rooted at `repo_root` using process `stdout` and `stderr`.
+/// Execute `envcrew remove` rooted at `repo_root` using process `stdout` and `stderr`.
 pub fn run_in(repo_root: &Path, alias: &str, env: &str, all: bool) -> Result<()> {
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
     run_in_with_io(repo_root, alias, env, all, &mut stdout, &mut stderr)
 }
 
-/// Deterministic, testable implementation of `envlock remove` accepting injected output writers.
+/// Deterministic, testable implementation of `envcrew remove` accepting injected output writers.
 pub fn run_in_with_io<W: Write, E: Write>(
     repo_root: &Path,
     alias: &str,
@@ -40,7 +40,7 @@ pub fn run_in_with_io<W: Write, E: Write>(
     run_in_with_config_and_io(repo_root, None, alias, env, all, stdout, stderr)
 }
 
-/// Deterministic, testable implementation of `envlock remove` accepting an explicit
+/// Deterministic, testable implementation of `envcrew remove` accepting an explicit
 /// trust-store `config_dir` and injected output writers.
 pub fn run_in_with_config_and_io<W: Write, E: Write>(
     repo_root: &Path,
@@ -51,7 +51,7 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    let mut config = EnvlockConfig::load_from_dir(repo_root)?;
+    let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
     let removed_fp = config
         .recipients
         .get(alias)
@@ -82,9 +82,9 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     }
 
     let lock_cmd = if all || env == "dev" {
-        "envlock lock".to_string()
+        "envcrew lock".to_string()
     } else {
-        format!("envlock lock --env {env}")
+        format!("envcrew lock --env {env}")
     };
 
     writeln!(stderr)?;
@@ -92,7 +92,7 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         stderr,
         "{} {}",
         "SECURITY WARNING:".red().bold(),
-        format!("`{alias}` was removed from `.envlock.toml`, but existing encrypted files and Git history still contain prior secrets.")
+        format!("`{alias}` was removed from `.envcrew.toml`, but existing encrypted files and Git history still contain prior secrets.")
             .yellow()
             .bold()
     )?;
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn remove_updates_config_and_emits_mandatory_warnings() {
         let dir = TempDir::new().expect("tempdir");
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("dev", "alice", "age1alice")
             .expect("upsert");
         cfg.upsert_recipient("dev", "bob", "age1bob")
@@ -136,7 +136,7 @@ mod tests {
         run_in_with_io(dir.path(), "bob", "dev", false, &mut out, &mut err)
             .expect("remove single env");
 
-        let after_single = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let after_single = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert!(!after_single.env["dev"]
             .recipients
             .contains(&"bob".to_string()));
@@ -145,7 +145,7 @@ mod tests {
         let stdout_str = String::from_utf8(out).expect("utf8");
         let stderr_str = String::from_utf8(err).expect("utf8");
         assert!(stdout_str.contains("bob"));
-        assert!(stderr_str.contains("envlock lock"));
+        assert!(stderr_str.contains("envcrew lock"));
         assert!(stderr_str.to_ascii_lowercase().contains("rotate"));
         assert!(stderr_str.contains("Git history"));
 
@@ -154,7 +154,7 @@ mod tests {
         run_in_with_io(dir.path(), "bob", "dev", true, &mut out_all, &mut err_all)
             .expect("remove --all");
 
-        let after_all = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let after_all = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert!(!after_all.recipients.contains_key("bob"));
         assert!(!after_all.env["prod"]
             .recipients
@@ -170,7 +170,7 @@ mod tests {
         let alice_fp = crypto::compute_fingerprint(&alice).expect("fp");
         let bob_fp = crypto::compute_fingerprint(&bob).expect("fp");
 
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("dev", "alice", &alice)
             .expect("upsert");
         cfg.upsert_recipient("dev", "bob", &bob).expect("upsert");

@@ -1,4 +1,4 @@
-# `TASK-13-02` — Harden `write_secret_file` (Atomic `.envlock-tmp`, `0o600`) & `zeroize::Zeroizing` Buffers
+# `TASK-13-02` — Harden `write_secret_file` (Atomic `.envcrew-tmp`, `0o600`) & `zeroize::Zeroizing` Buffers
 
 | Field | Value |
 | :--- | :--- |
@@ -18,16 +18,16 @@ Harden local secret file writing against crash-truncation and symlink races, and
 ## 2. Implementation Checklist
 
 - [x] Add `zeroize = "1"` to `Cargo.toml` (already present in `Cargo.lock`).
-- [x] Update `crypto::write_secret_file` to write to `<filename>.envlock-tmp` (which matches `.env.*` in `.gitignore`) using `OpenOptions::new().write(true).create_new(true)` (`0o600` on Unix; `O_CREAT | O_EXCL` never follows symlinks), `sync_all()`, and `fs::rename`, while keeping symlink rejection on `path`.
+- [x] Update `crypto::write_secret_file` to write to `<filename>.envcrew-tmp` (which matches `.env.*` in `.gitignore`) using `OpenOptions::new().write(true).create_new(true)` (`0o600` on Unix; `O_CREAT | O_EXCL` never follows symlinks), `sync_all()`, and `fs::rename`, while keeping symlink rejection on `path`.
 - [x] Wrap decrypted plaintext buffers (`Zeroizing<Vec<u8>>`) and interactive passphrase buffers (`Zeroizing<String>`) across `crypto.rs`, `lock.rs`, and `unlock.rs`.
 
 ## 3. Verification Criteria
 
-- [x] `TC-13-02` confirms atomic `0o600` replacement, symlink refusal, zero leftover `.envlock-tmp` files, and clean compilation across Unix and Windows without `unsafe`.
+- [x] `TC-13-02` confirms atomic `0o600` replacement, symlink refusal, zero leftover `.envcrew-tmp` files, and clean compilation across Unix and Windows without `unsafe`.
 
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Added `zeroize = "1"` in `Cargo.toml`/`Cargo.lock`; implemented atomic symlink-safe `.envlock-tmp` `write_secret_file` (`create_new`, `0o600`, `sync_all`, `rename`) and `Zeroizing` plaintext/key/passphrase wrappers across `src/crypto.rs`, `src/commands/lock.rs`, and `src/commands/unlock.rs` plus `TC-13-02` unit tests.
+* **Completed Items:** Added `zeroize = "1"` in `Cargo.toml`/`Cargo.lock`; implemented atomic symlink-safe `.envcrew-tmp` `write_secret_file` (`create_new`, `0o600`, `sync_all`, `rename`) and `Zeroizing` plaintext/key/passphrase wrappers across `src/crypto.rs`, `src/commands/lock.rs`, and `src/commands/unlock.rs` plus `TC-13-02` unit tests.
 * **Next Exact Resume Step:** Proceed to `TASK-13-03` / `TASK-13-04`.
 * **Last Updated:** `2026-12-15`

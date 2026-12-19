@@ -1,4 +1,4 @@
-# `FEAT-08` — Environment Drift Checker (`envlock check`)
+# `FEAT-08` — Environment Drift Checker (`envcrew check`)
 
 | Field | Value |
 | :--- | :--- |
@@ -16,7 +16,7 @@
 
 ## 1. Objective & Scope
 
-Implement `src/diff.rs` and the `envlock check [--env <ENV>] [--ci]` subcommand to detect key drift between `.env.example` and `.env` across mixed LF and CRLF files without false positives. Render crisp Git-style colored terminal diffs (`similar` + `owo-colors`) showing missing keys in **red** (`- KEY`) and extra keys in **yellow** (`+ KEY`)—never printing secret values (`INV-SEC-08`). Exit `0` when in sync and `1` when drift is detected for CI/CD enforcement.
+Implement `src/diff.rs` and the `envcrew check [--env <ENV>] [--ci]` subcommand to detect key drift between `.env.example` and `.env` across mixed LF and CRLF files without false positives. Render crisp Git-style colored terminal diffs (`similar` + `owo-colors`) showing missing keys in **red** (`- KEY`) and extra keys in **yellow** (`+ KEY`)—never printing secret values (`INV-SEC-08`). Exit `0` when in sync and `1` when drift is detected for CI/CD enforcement.
 
 ---
 
@@ -25,7 +25,7 @@ Implement `src/diff.rs` and the `envlock check [--env <ENV>] [--ci]` subcommand 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-08-01` | Implement key-set drift analyzer and colored Git-style diff formatter (`src/diff.rs`) | `TASK-02-04`, `TASK-03-03` | `TASK-08-02` | `COMPLETED` | [TASK-08-01-drift-diff-engine.md](../tasks/TASK-08-01-drift-diff-engine.md) |
-| `TASK-08-02` | Wire `envlock check [--env <ENV>] [--ci]` with deterministic exit codes (`0` / `1`) | `TASK-08-01` | `TASK-08-03` | `COMPLETED` | [TASK-08-02-check-command-ci.md](../tasks/TASK-08-02-check-command-ci.md) |
+| `TASK-08-02` | Wire `envcrew check [--env <ENV>] [--ci]` with deterministic exit codes (`0` / `1`) | `TASK-08-01` | `TASK-08-03` | `COMPLETED` | [TASK-08-02-check-command-ci.md](../tasks/TASK-08-02-check-command-ci.md) |
 | `TASK-08-03` | Unit & CLI tests for missing/extra keys, CRLF parity & `--ci`, doc sync & PR (`FEAT-08`) | `TASK-08-02` | `FEAT-09` | `COMPLETED` | [TASK-08-03-test-docsync-pr.md](../tasks/TASK-08-03-test-docsync-pr.md) |
 
 ---

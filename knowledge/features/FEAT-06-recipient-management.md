@@ -16,7 +16,7 @@
 
 ## 1. Objective & Scope
 
-Implement `src/github.rs` (the **only** network-capable module in `envlock` — `INV-SEC-03`, `INV-SEC-07`) using `reqwest` (`blocking` + `rustls-tls`) to fetch `https://github.com/<username>.keys`, filter for `age`-compatible SSH keys (`ssh-ed25519` and `ssh-rsa`), skip `ecdsa-*` / `sk-*` with informative notices, and compute SHA-256 fingerprints. Wire `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` (supporting `@username`, `.pub` file paths, and inline `ssh-*`/`age1...` keys with TOFU confirmation and key pinning in `.envlock.toml`) and `envlock remove <ALIAS> [--env <ENV>] [--all]` (with the mandatory yellow/red re-lock and secret-rotation security warning).
+Implement `src/github.rs` (the **only** network-capable module in `envcrew` — `INV-SEC-03`, `INV-SEC-07`) using `reqwest` (`blocking` + `rustls-tls`) to fetch `https://github.com/<username>.keys`, filter for `age`-compatible SSH keys (`ssh-ed25519` and `ssh-rsa`), skip `ecdsa-*` / `sk-*` with informative notices, and compute SHA-256 fingerprints. Wire `envcrew add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` (supporting `@username`, `.pub` file paths, and inline `ssh-*`/`age1...` keys with TOFU confirmation and key pinning in `.envcrew.toml`) and `envcrew remove <ALIAS> [--env <ENV>] [--all]` (with the mandatory yellow/red re-lock and secret-rotation security warning).
 
 ---
 
@@ -25,8 +25,8 @@ Implement `src/github.rs` (the **only** network-capable module in `envlock` — 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-06-01` | Implement pure-Rust `rustls` GitHub key fetcher, filter & fingerprint display (`src/github.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-06-02` | `COMPLETED` | [TASK-06-01-github-keys-fetcher.md](../tasks/TASK-06-01-github-keys-fetcher.md) |
-| `TASK-06-02` | Implement `envlock add` handler (`@username`, `.pub`, raw key, TOFU prompt, `--yes`, `--name`) | `TASK-06-01` | `TASK-06-04` | `COMPLETED` | [TASK-06-02-add-command-tofu.md](../tasks/TASK-06-02-add-command-tofu.md) |
-| `TASK-06-03` | Implement `envlock remove` handler (`--env`, `--all`) with mandatory security warning | `TASK-02-04` | `TASK-06-04` | `COMPLETED` | [TASK-06-03-remove-command-warnings.md](../tasks/TASK-06-03-remove-command-warnings.md) |
+| `TASK-06-02` | Implement `envcrew add` handler (`@username`, `.pub`, raw key, TOFU prompt, `--yes`, `--name`) | `TASK-06-01` | `TASK-06-04` | `COMPLETED` | [TASK-06-02-add-command-tofu.md](../tasks/TASK-06-02-add-command-tofu.md) |
+| `TASK-06-03` | Implement `envcrew remove` handler (`--env`, `--all`) with mandatory security warning | `TASK-02-04` | `TASK-06-04` | `COMPLETED` | [TASK-06-03-remove-command-warnings.md](../tasks/TASK-06-03-remove-command-warnings.md) |
 | `TASK-06-04` | Unit & CLI tests for `github.rs`, `add`, and `remove`, doc sync & Git PR (`FEAT-06`) | `TASK-06-02`, `TASK-06-03` | `FEAT-09` | `COMPLETED` | [TASK-06-04-test-docsync-pr.md](../tasks/TASK-06-04-test-docsync-pr.md) |
 
 ---
@@ -35,8 +35,8 @@ Implement `src/github.rs` (the **only** network-capable module in `envlock` — 
 
 - [x] GitHub key parser unit tests verify `ssh-ed25519` and `ssh-rsa` acceptance and emit clear skip notices for `ecdsa-*` and `sk-*` keys.
 - [x] GitHub username validation rejects malformed / path-traversal handles (e.g., `../`, query strings).
-- [x] `envlock add` pins exact key strings into `.envlock.toml` `[recipients]` + `[env.<ENV>].recipients` and prints reminder to run `envlock lock`.
-- [x] `envlock remove` removes recipient cleanly (`--env` and `--all`) and always outputs the mandatory two-part warning (re-`lock` + rotate historical credentials).
+- [x] `envcrew add` pins exact key strings into `.envcrew.toml` `[recipients]` + `[env.<ENV>].recipients` and prints reminder to run `envcrew lock`.
+- [x] `envcrew remove` removes recipient cleanly (`--env` and `--all`) and always outputs the mandatory two-part warning (re-`lock` + rotate historical credentials).
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 
 ---

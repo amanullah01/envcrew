@@ -1,4 +1,4 @@
-# `TASK-06-03` — Implement `envlock remove` Handler with Mandatory Security Rotation Warning
+# `TASK-06-03` — Implement `envcrew remove` Handler with Mandatory Security Rotation Warning
 
 | Field | Value |
 | :--- | :--- |
@@ -13,16 +13,16 @@
 
 ## 1. Objective
 
-Implement `envlock remove <ALIAS> [--env <ENV>] [--all]` to revoke a recipient from `.envlock.toml` and emit the mandatory, prominent yellow/red security warning (`owo-colors`) instructing immediate `envlock lock` re-encryption and rotation of previously exposed credentials.
+Implement `envcrew remove <ALIAS> [--env <ENV>] [--all]` to revoke a recipient from `.envcrew.toml` and emit the mandatory, prominent yellow/red security warning (`owo-colors`) instructing immediate `envcrew lock` re-encryption and rotation of previously exposed credentials.
 
 ## 2. Implementation Checklist
 
-- [x] Invoke `config.remove_recipient(&alias, &env, all)` and save deterministic `.envlock.toml`.
-- [x] Render prominent yellow/red warning banner covering both (1) `envlock lock` re-encryption and (2) secret rotation due to historical Git commits.
+- [x] Invoke `config.remove_recipient(&alias, &env, all)` and save deterministic `.envcrew.toml`.
+- [x] Render prominent yellow/red warning banner covering both (1) `envcrew lock` re-encryption and (2) secret rotation due to historical Git commits.
 
 ## 3. Verification Criteria
 
-- [x] CLI test confirms `<ALIAS>` is removed from `.envlock.toml` and output contains both re-lock and credential-rotation instructions.
+- [x] CLI test confirms `<ALIAS>` is removed from `.envcrew.toml` and output contains both re-lock and credential-rotation instructions.
 
 ## 4. Saved Progress & Session Handoff Log
 

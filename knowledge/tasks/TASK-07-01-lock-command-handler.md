@@ -1,4 +1,4 @@
-# `TASK-07-01` — Implement `envlock lock` Command (Offline Encryption & `.env.example` Auto-Sync)
+# `TASK-07-01` — Implement `envcrew lock` Command (Offline Encryption & `.env.example` Auto-Sync)
 
 | Field | Value |
 | :--- | :--- |
@@ -13,18 +13,18 @@
 
 ## 1. Objective
 
-Implement `envlock lock [--env <ENV>]` strictly offline (`INV-SEC-03`): resolve pinned recipient keys from `.envlock.toml` (fail cleanly if `0` recipients), encrypt plaintext `.env` (or `.env.<env>`) into LF-normalized ASCII-armored `.env.enc`, and auto-sync value-stripped `.env.example` with LF line endings.
+Implement `envcrew lock [--env <ENV>]` strictly offline (`INV-SEC-03`): resolve pinned recipient keys from `.envcrew.toml` (fail cleanly if `0` recipients), encrypt plaintext `.env` (or `.env.<env>`) into LF-normalized ASCII-armored `.env.enc`, and auto-sync value-stripped `.env.example` with LF line endings.
 
 ## 2. Implementation Checklist
 
 - [x] Create branch `feat/FEAT-07-lock-unlock-commands` from `main` (after `FEAT-02`, `FEAT-03`, and `FEAT-04` PRs are merged).
-- [x] Load `.envlock.toml`, resolve target `[env.<ENV>]` paths and pinned recipient keys (aborting on `0` recipients).
+- [x] Load `.envcrew.toml`, resolve target `[env.<ENV>]` paths and pinned recipient keys (aborting on `0` recipients).
 - [x] Read plaintext `.env` bytes and encrypt via `crypto::encrypt_armored` -> write LF `.env.enc`.
 - [x] When `profile.example` is `Some(example_path)`, call `env_parser::generate_example` and write LF `.env.example`.
 
 ## 3. Verification Criteria
 
-- [x] `envlock lock` produces `.env.enc` + value-free LF `.env.example` offline and exits `1` cleanly when `recipients = []`.
+- [x] `envcrew lock` produces `.env.enc` + value-free LF `.env.example` offline and exits `1` cleanly when `recipients = []`.
 
 ## 4. Saved Progress & Session Handoff Log
 

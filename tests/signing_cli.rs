@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
-use envlock::config::EnvlockConfig;
-use envlock::signing::ENVLOCK_ALLOWED_SIGNERS_VAR;
-use envlock::{crypto, trust};
+use envcrew::config::EnvcrewConfig;
+use envcrew::signing::ENVCREW_ALLOWED_SIGNERS_VAR;
+use envcrew::{crypto, trust};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
@@ -51,7 +51,7 @@ impl Fixture {
         let home = TempDir::new().expect("home");
         let aman = keygen(home.path(), "aman");
         let bob = keygen(home.path(), "bob");
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("prod", "aman", &aman.public)
             .expect("aman");
         cfg.upsert_recipient("prod", "bob", &bob.public)
@@ -72,14 +72,14 @@ impl Fixture {
     }
 
     fn cmd_with_cfg(&self, args: &[&str], cfg: &str) -> Command {
-        let mut cmd = Command::cargo_bin("envlock").expect("binary");
+        let mut cmd = Command::cargo_bin("envcrew").expect("binary");
         cmd.current_dir(self.repo.path())
             .env("NO_COLOR", "1")
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
-            .env_remove(crypto::ENVLOCK_IDENTITY_VAR)
-            .env_remove(ENVLOCK_ALLOWED_SIGNERS_VAR)
-            .env(trust::ENVLOCK_CONFIG_DIR_VAR, self.home.path().join(cfg))
+            .env_remove(crypto::ENVCREW_IDENTITY_VAR)
+            .env_remove(ENVCREW_ALLOWED_SIGNERS_VAR)
+            .env(trust::ENVCREW_CONFIG_DIR_VAR, self.home.path().join(cfg))
             .args(args);
         cmd
     }
@@ -110,9 +110,9 @@ impl Fixture {
 #[test]
 fn tc_16_02_unsigned_lock_never_needs_a_private_key() {
     let f = Fixture::new();
-    // No `~/.ssh/id_ed25519`, and an unusable ENVLOCK_IDENTITY that must never be read.
+    // No `~/.ssh/id_ed25519`, and an unusable ENVCREW_IDENTITY that must never be read.
     f.cmd(&["lock", "-e", "prod"])
-        .env(crypto::ENVLOCK_IDENTITY_VAR, "/nonexistent/key")
+        .env(crypto::ENVCREW_IDENTITY_VAR, "/nonexistent/key")
         .assert()
         .success()
         .stdout(predicate::str::contains("Signed").not());
@@ -152,12 +152,12 @@ fn tc_16_02_lock_sign_via_flag_config_env_and_home_key() {
         .stderr(predicate::str::contains("removed outdated signature"));
     assert!(!sig.exists());
 
-    // `sign = true` signs without the flag, via ENVLOCK_IDENTITY.
-    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+    // `sign = true` signs without the flag, via ENVCREW_IDENTITY.
+    let mut cfg = EnvcrewConfig::load_from_dir(f.repo.path()).expect("load");
     cfg.env.get_mut("prod").expect("prod").sign = true;
     cfg.save_to_dir(f.repo.path()).expect("save");
     f.cmd(&["lock", "-e", "prod"])
-        .env(crypto::ENVLOCK_IDENTITY_VAR, &f.bob.path)
+        .env(crypto::ENVCREW_IDENTITY_VAR, &f.bob.path)
         .assert()
         .success()
         .stdout(predicate::str::contains("by bob"));
@@ -199,14 +199,14 @@ fn tc_16_02_stateless_verify_signer_flag_and_env_var() {
         .success();
     f.unlock("fresh", &[])
         .env(
-            ENVLOCK_ALLOWED_SIGNERS_VAR,
+            ENVCREW_ALLOWED_SIGNERS_VAR,
             format!("{}, {}", f.bob.fp, f.aman.fp),
         )
         .assert()
         .success();
     // The flag overrides the environment variable.
     f.unlock("fresh", &["--verify-signer", &f.bob.fp])
-        .env(ENVLOCK_ALLOWED_SIGNERS_VAR, &f.aman.fp)
+        .env(ENVCREW_ALLOWED_SIGNERS_VAR, &f.aman.fp)
         .assert()
         .code(1)
         .stderr(predicate::str::contains("not an allowed signer"));
@@ -217,12 +217,12 @@ fn tc_16_02_stateless_verify_signer_flag_and_env_var() {
         .stderr(predicate::str::contains("invalid signer fingerprint"));
     for bad in [",", "SHA256:short"] {
         f.unlock("fresh", &[])
-            .env(ENVLOCK_ALLOWED_SIGNERS_VAR, bad)
+            .env(ENVCREW_ALLOWED_SIGNERS_VAR, bad)
             .assert()
             .code(1);
     }
     f.unlock("fresh", &[])
-        .env(ENVLOCK_ALLOWED_SIGNERS_VAR, "")
+        .env(ENVCREW_ALLOWED_SIGNERS_VAR, "")
         .assert()
         .code(1)
         .stderr(predicate::str::contains("set but empty"));
@@ -325,7 +325,7 @@ fn tc_16_02_trust_policy_allow_status_and_revoke() {
 fn tc_16_02_allow_signer_rejects_keys_that_cannot_sign() {
     let f = Fixture::new();
     let age = age::x25519::Identity::generate().to_public().to_string();
-    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+    let mut cfg = EnvcrewConfig::load_from_dir(f.repo.path()).expect("load");
     cfg.upsert_recipient("prod", "ci", &age).expect("ci");
     cfg.save_to_dir(f.repo.path()).expect("save");
     f.cmd(&["trust", "-e", "prod", "-y", "--allow-signer", "ci"])
@@ -349,7 +349,7 @@ fn tc_16_02_lock_warns_when_old_gitignore_hides_the_signature() {
         .success()
         .stderr(predicate::str::contains("is ignored by `.gitignore`"));
 
-    envlock::git::ensure_gitignore_patterns(f.repo.path()).expect("upgrade patterns");
+    envcrew::git::ensure_gitignore_patterns(f.repo.path()).expect("upgrade patterns");
     f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
         .arg(&f.aman.path)
         .assert()
@@ -432,9 +432,9 @@ fn tc_16_02_git_tracks_signature_and_hook_validates_its_armor() {
     }
 }
 
-/// Rewrite `.envlock.toml` the way a hostile or careless push would.
-fn edit_config(f: &Fixture, edit: impl FnOnce(&mut EnvlockConfig)) {
-    let mut cfg = EnvlockConfig::load_from_dir(f.repo.path()).expect("load");
+/// Rewrite `.envcrew.toml` the way a hostile or careless push would.
+fn edit_config(f: &Fixture, edit: impl FnOnce(&mut EnvcrewConfig)) {
+    let mut cfg = EnvcrewConfig::load_from_dir(f.repo.path()).expect("load");
     edit(&mut cfg);
     cfg.save_to_dir(f.repo.path()).expect("save");
 }
@@ -621,7 +621,7 @@ fn tc_16_02_pasted_private_keys_are_never_printed() {
             &["unlock", "-e", "prod"],
         ] {
             f.cmd(args)
-                .env(crypto::ENVLOCK_IDENTITY_VAR, value)
+                .env(crypto::ENVCREW_IDENTITY_VAR, value)
                 .assert()
                 .code(1)
                 .stderr(
@@ -645,7 +645,7 @@ fn tc_16_02_symlinked_project_folder_keeps_the_signature_policy() {
     let project = f.home.path().join("services-api");
     let moved = f.home.path().join("services-api2");
     fs::create_dir(&project).expect("mkdir");
-    for name in [".envlock.toml", ".env.prod"] {
+    for name in [".envcrew.toml", ".env.prod"] {
         fs::copy(f.file(name), project.join(name)).expect("copy");
     }
     let run = |args: &[&str]| {
@@ -714,7 +714,7 @@ fn add_project(f: &Fixture, root: &Path, name: &str) {
     let dir = root.join(name);
     fs::create_dir(&dir).expect("mkdir project");
     fs::write(dir.join(".gitignore"), ".env\n.env.*\n!.env.*.enc\n").expect("gitignore");
-    for file in [".envlock.toml", ".env.prod"] {
+    for file in [".envcrew.toml", ".env.prod"] {
         fs::copy(f.file(file), dir.join(file)).expect("copy");
     }
 }
@@ -896,7 +896,7 @@ fn tc_16_02_encoded_keys_are_hidden_but_odd_key_file_names_work() {
         &["lock", "-e", "prod", "--sign"],
     ] {
         f.cmd(args)
-            .env(crypto::ENVLOCK_IDENTITY_VAR, &encoded)
+            .env(crypto::ENVCREW_IDENTITY_VAR, &encoded)
             .assert()
             .code(1)
             .stderr(predicate::str::contains(&encoded[..40]).not());
@@ -947,8 +947,8 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
     let f = Fixture::new();
     let repo = f.repo.path();
     git_ok(repo, &["init", "-q"]);
-    envlock::git::ensure_gitignore_patterns(repo).expect("gitignore");
-    git_ok(repo, &["add", ".gitignore", ".envlock.toml"]);
+    envcrew::git::ensure_gitignore_patterns(repo).expect("gitignore");
+    git_ok(repo, &["add", ".gitignore", ".envcrew.toml"]);
     f.lock_signed();
     let before = fs::read(f.file(".env.prod.enc")).expect("read");
     let sign = || {
@@ -963,7 +963,7 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
     git_ok(repo, &["commit", "-q", "-m", "innocent change"]);
     sign().assert().code(1).stderr(
         predicate::str::contains("is tracked by Git")
-            .and(predicate::str::contains("`envlock unlock --env prod`"))
+            .and(predicate::str::contains("`envcrew unlock --env prod`"))
             .and(predicate::str::contains("evil").not()),
     );
     assert_eq!(fs::read(f.file(".env.prod.enc")).expect("read"), before);
@@ -1005,8 +1005,8 @@ fn tc_16_02_pulled_plaintext_is_never_signed() {
     let f = Fixture::new();
     let origin = f.repo.path();
     git_ok(origin, &["init", "-q"]);
-    envlock::git::ensure_gitignore_patterns(origin).expect("gitignore");
-    git_ok(origin, &["add", ".gitignore", ".envlock.toml"]);
+    envcrew::git::ensure_gitignore_patterns(origin).expect("gitignore");
+    git_ok(origin, &["add", ".gitignore", ".envcrew.toml"]);
     git_ok(origin, &["commit", "-q", "-m", "setup"]);
 
     let holder = TempDir::new().expect("clone holder");
@@ -1050,7 +1050,7 @@ fn tc_16_02_pulled_plaintext_is_never_signed() {
 
 #[test]
 fn tc_16_02_git_index_formats_are_understood() {
-    use envlock::git_index::is_tracked;
+    use envcrew::git_index::is_tracked;
     let names = [
         "a/b/.env.prod",
         "a/b/.env.staging",

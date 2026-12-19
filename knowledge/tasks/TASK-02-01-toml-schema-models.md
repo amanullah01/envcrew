@@ -1,4 +1,4 @@
-# `TASK-02-01` — Define `.envlock.toml` Serde Models & Deterministic `BTreeMap` Layout
+# `TASK-02-01` — Define `.envcrew.toml` Serde Models & Deterministic `BTreeMap` Layout
 
 | Field | Value |
 | :--- | :--- |
@@ -13,12 +13,12 @@
 
 ## 1. Objective
 
-Define `EnvlockConfig` and `EnvProfile` serde models in `src/config.rs` using `BTreeMap` so `.envlock.toml` deserializes the BRD §3.2 schema and always serializes keys in deterministic order.
+Define `EnvcrewConfig` and `EnvProfile` serde models in `src/config.rs` using `BTreeMap` so `.envcrew.toml` deserializes the BRD §3.2 schema and always serializes keys in deterministic order.
 
 ## 2. Implementation Checklist
 
 - [x] Create branch `feat/FEAT-02-config-schema` from `main` (after `FEAT-01` PR is merged).
-- [x] Define `CURRENT_SCHEMA_VERSION = 1`, `CONFIG_FILE_NAME = ".envlock.toml"`, `EnvlockConfig`, and `EnvProfile`.
+- [x] Define `CURRENT_SCHEMA_VERSION = 1`, `CONFIG_FILE_NAME = ".envcrew.toml"`, `EnvcrewConfig`, and `EnvProfile`.
 - [x] Implement default `EnvProfile::for_env(env_name: &str)` mapping `dev` -> `.env`/`.env.enc`/`.env.example` and `<name>` -> `.env.<name>`/`.env.<name>.enc`.
 
 ## 3. Verification Criteria
@@ -28,6 +28,6 @@ Define `EnvlockConfig` and `EnvProfile` serde models in `src/config.rs` using `B
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Implemented `EnvlockConfig`/`EnvProfile`, constants and `EnvProfile::for_env` in `src/config.rs`; BRD §3.2 round-trip test passes.
+* **Completed Items:** Implemented `EnvcrewConfig`/`EnvProfile`, constants and `EnvProfile::for_env` in `src/config.rs`; BRD §3.2 round-trip test passes.
 * **Next Exact Resume Step:** Start `TASK-02-02`.
 * **Last Updated:** `2026-12-11`

@@ -1,4 +1,4 @@
-# `TASK-13-01` — Add Interactive Multi-Key Selection & `--all-keys` Flag to `envlock add`
+# `TASK-13-01` — Add Interactive Multi-Key Selection & `--all-keys` Flag to `envcrew add`
 
 | Field | Value |
 | :--- | :--- |
@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Prevent `envlock add @user` (or multi-key `.pub` files) from silently pinning forgotten or retired SSH keys (`Finding 6 [Low]`).
+Prevent `envcrew add @user` (or multi-key `.pub` files) from silently pinning forgotten or retired SSH keys (`Finding 6 [Low]`).
 
 ## 2. Implementation Checklist
 

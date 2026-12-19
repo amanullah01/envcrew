@@ -1,4 +1,4 @@
-# `TASK-15-03` — Implement Offline `envlock trust` Subcommand (`src/cli.rs`, `src/commands/trust.rs`)
+# `TASK-15-03` — Implement Offline `envcrew trust` Subcommand (`src/cli.rs`, `src/commands/trust.rs`)
 
 | Field | Value |
 | :--- | :--- |
@@ -13,18 +13,18 @@
 
 ## 1. Objective
 
-Remediate **Finding N9 (Low)** without weakening repository directory isolation (`TC-11-01`) by adding an explicit, 100% offline `envlock trust` subcommand to inspect, approve, or revoke local recipient & path trust for a repository environment.
+Remediate **Finding N9 (Low)** without weakening repository directory isolation (`TC-11-01`) by adding an explicit, 100% offline `envcrew trust` subcommand to inspect, approve, or revoke local recipient & path trust for a repository environment.
 
 ## 2. Implementation Checklist
 
 - [x] Add `Commands::Trust { env: String, status: bool, revoke: Option<String>, yes: bool }` to `src/cli.rs` and dispatch to `src/commands/trust.rs`.
-- [x] `--status`: print current `.envlock.toml` vs `trusted.toml` recipient table (`TRUSTED`, `NEW`, `KEY CHANGED`, `REMOVED`) and pinned `(file, encrypted)` paths for `env`, exiting `0` when fully trusted and `1` when unapproved changes exist.
+- [x] `--status`: print current `.envcrew.toml` vs `trusted.toml` recipient table (`TRUSTED`, `NEW`, `KEY CHANGED`, `REMOVED`) and pinned `(file, encrypted)` paths for `env`, exiting `0` when fully trusted and `1` when unapproved changes exist.
 - [x] `--revoke <ALIAS>`: remove `<ALIAS>` from `trusted.toml` for `(repo, env)` (offline).
-- [x] Default interactive `envlock trust [--env <ENV>] [--yes]`: display all recipients + `SHA256:...` fingerprints and `(file, encrypted)` paths, prompt once for confirmation (or require typed alias if `KeyChanged`, or approve non-`KeyChanged` fresh-clone seeding with `--yes`), and persist to `trusted.toml`.
+- [x] Default interactive `envcrew trust [--env <ENV>] [--yes]`: display all recipients + `SHA256:...` fingerprints and `(file, encrypted)` paths, prompt once for confirmation (or require typed alias if `KeyChanged`, or approve non-`KeyChanged` fresh-clone seeding with `--yes`), and persist to `trusted.toml`.
 
 ## 3. Verification Criteria
 
-- [x] CLI tests (`TC-15-03`) verify `envlock trust --status`, fresh-clone onboarding via `envlock trust`, and `envlock trust --revoke <alias>`.
+- [x] CLI tests (`TC-15-03`) verify `envcrew trust --status`, fresh-clone onboarding via `envcrew trust`, and `envcrew trust --revoke <alias>`.
 
 ## 4. Saved Progress & Session Handoff Log
 

@@ -6,7 +6,7 @@ use predicates::prelude::*;
 use tempfile::TempDir;
 
 fn check_cmd(dir: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
-    let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+    let mut cmd = Command::cargo_bin("envcrew").expect("envcrew binary built");
     cmd.current_dir(dir)
         .env_remove("NO_COLOR")
         .arg("check")
@@ -102,7 +102,7 @@ fn tc_08_02_malformed_env_exits_1_without_leaking_secret_values() {
         );
 }
 
-// TC-08-03: Named environment (--env prod) against .env.example, .env.prod.example, and .envlock.toml.
+// TC-08-03: Named environment (--env prod) against .env.example, .env.prod.example, and .envcrew.toml.
 #[test]
 fn tc_08_03_named_env_prod_sync_and_drift_across_examples_and_toml() {
     let dir = TempDir::new().expect("tempdir");
@@ -152,10 +152,10 @@ fn tc_08_03_named_env_prod_sync_and_drift_across_examples_and_toml() {
                 .and(predicate::str::contains("sig_secret_456").not()),
         );
 
-    // 3. Configured .envlock.toml profile path resolution for --env prod.
+    // 3. Configured .envcrew.toml profile path resolution for --env prod.
     write_file(
         dir.path(),
-        ".envlock.toml",
+        ".envcrew.toml",
         r#"version = 1
 
 [recipients]
@@ -184,7 +184,7 @@ recipients = ["ci"]
                 .and(predicate::str::contains("deploy_secret_789").not()),
         );
 
-    // Drift under configured .envlock.toml profile -> exit 1.
+    // Drift under configured .envcrew.toml profile -> exit 1.
     write_file(
         dir.path(),
         "deploy/.env.prod",
@@ -198,7 +198,7 @@ recipients = ["ci"]
                 .and(predicate::str::contains("deploy_secret_789").not()),
         );
 
-    // Undefined env in .envlock.toml -> exit 1.
+    // Undefined env in .envcrew.toml -> exit 1.
     check_cmd(dir.path(), &["--env", "staging", "--ci"])
         .code(1)
         .stderr(
@@ -271,7 +271,7 @@ fn boundary_no_color_and_non_utf8_and_syntax_errors_never_leak_secrets() {
     write_file(dir.path(), ".env", "EXTRA_KEY=secret_no_color_val\n");
 
     // NO_COLOR suppresses ANSI without --ci
-    let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+    let mut cmd = Command::cargo_bin("envcrew").expect("envcrew binary built");
     cmd.current_dir(dir.path())
         .env("NO_COLOR", "1")
         .arg("check")
@@ -315,9 +315,9 @@ fn boundary_no_color_and_non_utf8_and_syntax_errors_never_leak_secrets() {
             );
     }
 
-    // Non-UTF-8 .envlock.toml must not leak secret bytes
+    // Non-UTF-8 .envcrew.toml must not leak secret bytes
     fs::write(
-        dir.path().join(".envlock.toml"),
+        dir.path().join(".envcrew.toml"),
         b"version = 1\n# \xff\xfeTOML_SECRET_888\n",
     )
     .expect("write non-utf8 toml");
@@ -336,7 +336,7 @@ fn boundary_custom_profile_omitted_example_fallback_and_named_precedence() {
     let dir = TempDir::new().expect("tempdir");
     write_file(
         dir.path(),
-        ".envlock.toml",
+        ".envcrew.toml",
         r#"version = 1
 
 [recipients]
@@ -430,15 +430,15 @@ fn boundary_rejects_symlinks_for_env_example_named_example_config_and_parent_dir
             );
     }
 
-    // 4. Symlinked .envlock.toml
+    // 4. Symlinked .envcrew.toml
     {
         let dir = TempDir::new().expect("tempdir");
         let outside_toml = outside.path().join("outside.toml");
         write_file(outside.path(), "outside.toml", "version = 1\n");
-        symlink(&outside_toml, dir.path().join(".envlock.toml")).expect("symlink .envlock.toml");
+        symlink(&outside_toml, dir.path().join(".envcrew.toml")).expect("symlink .envcrew.toml");
         check_cmd(dir.path(), &["--ci"])
             .code(1)
-            .stderr(predicate::str::contains("unsafe `.envlock.toml` path"));
+            .stderr(predicate::str::contains("unsafe `.envcrew.toml` path"));
     }
 
     // 5. Symlinked parent directory escaping repo root
@@ -451,7 +451,7 @@ fn boundary_rejects_symlinks_for_env_example_named_example_config_and_parent_dir
         );
         write_file(
             dir.path(),
-            ".envlock.toml",
+            ".envcrew.toml",
             r#"version = 1
 
 [recipients]

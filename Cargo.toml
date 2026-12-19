@@ -1,22 +1,22 @@
 [package]
-name = "envlock"
+name = "envcrew"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Amanullah Aman <amancse.aiub@gmail.com>"]
 description = "Commit encrypted .env secrets to Git using your team's GitHub SSH keys — zero cloud, zero config."
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/amanullah01/envlock"
+repository = "https://github.com/amanullah01/envcrew"
 readme = "README.md"
 keywords = ["env", "secrets", "age", "encryption", "cli"]
 categories = ["command-line-utilities", "cryptography"]
 
 [lib]
-name = "envlock"
+name = "envcrew"
 path = "src/lib.rs"
 
 [[bin]]
-name = "envlock"
+name = "envcrew"
 path = "src/main.rs"
 
 [dependencies]

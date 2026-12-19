@@ -21,7 +21,7 @@ Close the pre-commit hook bypasses identified in `Finding 5 [Low–Medium]`: quo
   - Use `git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR`.
   - Lowercase basename via `LC_ALL=C tr '[:upper:]' '[:lower:]'` before matching `.env|.env.*`.
   - For staged `.env*.enc` files, verify the staged index blob (`git show ":$file"`) begins with `-----BEGIN AGE ENCRYPTED FILE-----`.
-- [x] Ensure re-running `envlock init --hook` idempotently upgrades existing `v0.1.0` marker blocks in `.git/hooks/pre-commit`.
+- [x] Ensure re-running `envcrew init --hook` idempotently upgrades existing `v0.1.0` marker blocks in `.git/hooks/pre-commit`.
 
 ## 3. Verification Criteria
 

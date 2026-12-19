@@ -30,5 +30,5 @@ Execute the mandatory feature-end test gate for `FEAT-16` (`TC-16-01`..`TC-16-03
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added the `N2` attack reproductions to `tests/security_audit.rs`; ran `fmt`, `clippy`, `cargo audit` and the full test suite; synced living docs. After the `security-check` and `build-validator` gates: fixed policy loss through a symlinked project folder, signer rights surviving rotation or removal, silent signer widening, signing after a path change under `--yes`, signature stripping, output redirection in stateless CI, and pasted keys in errors; each has a `tc_16_02_*` regression test.
-* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envlock/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
+* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envcrew/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`

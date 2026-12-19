@@ -4,7 +4,7 @@
 //! - `INV-SEC-02`: Strict recipient allowlist (`ssh-ed25519`, `ssh-rsa` only for
 //!   GitHub `.keys`; rejects/skips `ecdsa-*`, `sk-*`, `ssh-dss`, `age1plugin*`).
 //! - `INV-SEC-03`: Outbound HTTP (`https://github.com/<username>.keys`) is
-//!   isolated exclusively to this module during `envlock add @username`.
+//!   isolated exclusively to this module during `envcrew add @username`.
 //! - `INV-SEC-07`: Zero telemetry; only fetches public `.keys` endpoint with a
 //!   short timeout and static user-agent.
 
@@ -167,7 +167,7 @@ pub fn fetch_github_keys(username: &str) -> Result<GitHubKeysReport, GitHubError
     let username = validate_github_username(username)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent(concat!("envlock/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("envcrew/", env!("CARGO_PKG_VERSION")))
         .build()?;
 
     let url = format!("https://github.com/{username}.keys");
