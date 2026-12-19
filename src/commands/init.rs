@@ -432,6 +432,12 @@ fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdat
                 .join(", ")
         );
     }
+    if update.exposed_incomplete {
+        eprintln!(
+            "{} `.gitignore` has too many rules to look for every `!` rule that exposes a plaintext `.env` file",
+            "warning:".yellow().bold()
+        );
+    }
     if let Err(err) = git::verify_gitignore_protects_file(repo_root, file) {
         eprintln!(
             "{} plaintext secrets are not protected yet, so `envcrew lock` and `envcrew unlock` will refuse to run: {err}",

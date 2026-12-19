@@ -11,14 +11,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
 
 use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
-use crate::gitignore::{evaluate, GitBehavior, Rule, RuleSet, Verdict};
+use crate::gitignore::{evaluate, GitBehavior, RuleSet, Verdict};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
 /// while keeping encrypted envelopes and example templates tracked.
@@ -138,6 +138,12 @@ pub enum GitError {
         rule: String,
         source_file: String,
     },
+    #[error("`{}` is larger than 1 MiB; Git skips very large ignore files, so `envcrew` does not rely on it — make it smaller", .0.display())]
+    IgnoreFileTooLarge(PathBuf),
+    #[error("`{}` is not a regular file", .0.display())]
+    NotARegularFile(PathBuf),
+    #[error("`{}` is not valid UTF-8, so `envcrew` cannot update it; fix its encoding or add the patterns by hand: {}", .0.display(), REQUIRED_GITIGNORE_PATTERNS.join(" "))]
+    IgnoreFileNotUtf8(PathBuf),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -151,6 +157,8 @@ pub struct GitignoreUpdate {
     pub moved: bool,
     /// `!` rules that still let Git track some plaintext `.env` file.
     pub exposed: Vec<String>,
+    /// There were too many rules to check all of them for `exposed`.
+    pub exposed_incomplete: bool,
 }
 
 /// Summary of a `.git/hooks/pre-commit` installation or update.
@@ -246,10 +254,13 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
 
     // Lowest precedence first. Like Git, deeper ignore files win.
     let mut sets = Vec::with_capacity(folders.len() + 2);
-    if git_meta.is_dir() {
-        sets.extend(load_git_info_exclude(&git_entry)?);
-    }
-    let root_rules = RuleSet::parse("", &fs::read(&root_gitignore)?);
+    let exclude = if git_meta.is_dir() {
+        load_git_info_exclude(&git_entry)?
+    } else {
+        None
+    };
+    sets.extend(exclude.clone());
+    let root_rules = RuleSet::parse("", &read_ignore_file(&root_gitignore)?);
     sets.push(root_rules.clone());
 
     let mut cur_dir = repo_root.to_path_buf();
@@ -272,7 +283,7 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
             }
             Ok(meta) if meta.is_file() => {
                 let base = folders[..=depth].join("/");
-                sets.push(RuleSet::parse(&base, &fs::read(&sub_gi)?));
+                sets.push(RuleSet::parse(&base, &read_ignore_file(&sub_gi)?));
             }
             Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -297,10 +308,12 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
                 return Err(GitError::PlaintextReincluded {
                     path: escape_unsafe(path),
                     rule: escape_unsafe(rule.text()),
-                    source_file: if base.is_empty() {
-                        ".gitignore".to_string()
-                    } else {
+                    source_file: if !base.is_empty() {
                         escape_unsafe(&format!("{base}/.gitignore"))
+                    } else if exclude.is_some() && !root_rules.rules().contains(rule) {
+                        ".git/info/exclude".to_string()
+                    } else {
+                        ".gitignore".to_string()
                     },
                 });
             }
@@ -336,7 +349,7 @@ pub fn root_gitignore_ignores(repo_root: &Path, rel_path: &Path) -> Result<bool,
     if !gitignore.is_file() {
         return Ok(false);
     }
-    let rules = RuleSet::parse("", &fs::read(&gitignore)?);
+    let rules = RuleSet::parse("", &read_ignore_file(&gitignore)?);
     let path: Vec<_> = rel_path
         .components()
         .filter(|component| !matches!(component, Component::CurDir))
@@ -350,6 +363,24 @@ fn is_ignored_by(rules: &RuleSet, path: &str) -> bool {
     GitBehavior::ALL
         .into_iter()
         .any(|git| evaluate(&[rules], path, git) == Verdict::Ignored)
+}
+
+/// Read an ignore file. Git skips files over 100 MiB without applying any rule,
+/// and a pushed file must not exhaust time or memory, so large ones are refused.
+fn read_ignore_file(path: &Path) -> Result<Vec<u8>, GitError> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    // Checked first, since opening a FIFO would block.
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(GitError::NotARegularFile(path.to_path_buf()));
+    }
+    let mut contents = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut contents)?;
+    if contents.len() as u64 > MAX_BYTES {
+        return Err(GitError::IgnoreFileTooLarge(path.to_path_buf()));
+    }
+    Ok(contents)
 }
 
 fn load_git_info_exclude(git_dir: &Path) -> Result<Option<RuleSet>, GitError> {
@@ -381,7 +412,7 @@ fn load_git_info_exclude(git_dir: &Path) -> Result<Option<RuleSet>, GitError> {
         Err(err) => return Err(GitError::Io(err)),
     }
 
-    Ok(Some(RuleSet::parse("", &fs::read(&exclude_path)?)))
+    Ok(Some(RuleSet::parse("", &read_ignore_file(&exclude_path)?)))
 }
 
 /// Ensure all required `envcrew` secret-protection patterns are present in
@@ -397,14 +428,14 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
     reject_symlink(&gitignore_path)?;
     crypto::ensure_path_within_repo(repo_root, &gitignore_path).map_err(map_path_check)?;
 
-    let existing = match fs::read_to_string(&gitignore_path) {
-        Ok(content) => Some(content),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(err) => return Err(GitError::Io(err)),
+    let existing = match read_ignore_file(&gitignore_path) {
+        Ok(contents) => String::from_utf8(contents)
+            .map_err(|_| GitError::IgnoreFileNotUtf8(gitignore_path.clone()))?,
+        Err(GitError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err),
     };
 
-    // Git treats a lone CR as part of the line, so only CRLF is converted.
-    let existing_normalized = existing.unwrap_or_default().replace("\r\n", "\n");
+    let existing_normalized = ignore_lines_to_lf(&existing);
     let existing_entries: BTreeSet<&str> = existing_normalized
         .split('\n')
         .map(gitignore_entry)
@@ -429,7 +460,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
             .collect();
         out = append_patterns(&kept.join("\n"), &REQUIRED_GITIGNORE_PATTERNS);
     }
-    let exposed = exposing_rules(&RuleSet::parse("", out.as_bytes()));
+    let (exposed, exposed_incomplete) = exposing_rules(&RuleSet::parse("", out.as_bytes()));
 
     if missing.is_empty() && !moved {
         return Ok(GitignoreUpdate {
@@ -437,6 +468,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
             added_patterns: Vec::new(),
             moved,
             exposed,
+            exposed_incomplete,
         });
     }
 
@@ -448,7 +480,22 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         added_patterns: missing,
         moved,
         exposed,
+        exposed_incomplete,
     })
+}
+
+/// `text` with CRLF line ends converted to LF, keeping the meaning of each line.
+/// Git drops one CR at the end of a line, and any other CR belongs to the rule. A
+/// line that ends in several is kept as it is, since removing one would change it.
+fn ignore_lines_to_lf(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| match line.strip_suffix('\r') {
+            Some(rest) if !rest.ends_with('\r') => rest,
+            _ => line,
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// `line` as Git reads it: only unescaped trailing spaces are dropped. Leading
@@ -504,7 +551,11 @@ fn patterns_in_effect(rules: &RuleSet) -> bool {
 /// `!` rules that let Git track a plaintext `.env` file somewhere. These can be
 /// deliberate (`!.env.test`), so they are only reported. Wildcard rules are
 /// checked with common file names.
-fn exposing_rules(rules: &RuleSet) -> Vec<String> {
+///
+/// Checking takes time for each pair of rules, so it stops at a fixed amount of
+/// work, starting with the last rules. Returns whether it stopped early.
+fn exposing_rules(rules: &RuleSet) -> (Vec<String>, bool) {
+    const MAX_WORK: usize = 1_000_000;
     const COMMON_NAMES: [&str; 9] = [
         ".env",
         ".env.local",
@@ -516,22 +567,31 @@ fn exposing_rules(rules: &RuleSet) -> Vec<String> {
         ".env.production",
         ".env.ci",
     ];
-    let exposes = |rule: &Rule| {
-        rule.sample_paths(&COMMON_NAMES).iter().any(|path| {
-            is_plaintext_env_name(path.rsplit('/').next().unwrap_or(path))
-                && matches!(
-                    why_trackable(&[rules], path),
-                    Some(Verdict::Included { rule: by, .. }) if by == rule
-                )
-        })
-    };
-    let found: BTreeSet<String> = rules
-        .rules()
-        .iter()
-        .filter(|rule| rule.is_negated() && exposes(rule))
-        .map(|rule| escape_unsafe(rule.text()))
-        .collect();
-    found.into_iter().collect()
+    let mut work = 0;
+    let mut found = BTreeSet::new();
+    for rule in rules.rules().iter().rev().filter(|rule| rule.is_negated()) {
+        work += COMMON_NAMES.len();
+        for path in rule.sample_paths(&COMMON_NAMES) {
+            if !is_plaintext_env_name(path.rsplit('/').next().unwrap_or(&path)) {
+                continue;
+            }
+            work += rules.rules().len();
+            if work > MAX_WORK {
+                break;
+            }
+            if matches!(
+                why_trackable(&[rules], &path),
+                Some(Verdict::Included { rule: by, .. }) if by == rule
+            ) {
+                found.insert(escape_unsafe(rule.text()));
+                break;
+            }
+        }
+        if work > MAX_WORK {
+            break;
+        }
+    }
+    (found.into_iter().collect(), work > MAX_WORK)
 }
 
 /// Whether `name` is `.env` or `.env.<name>`, but not an encrypted, signature or
@@ -966,6 +1026,77 @@ mod tests {
         verify_gitignore_protects_secrets(repo.path()).expect("protected");
         let text = fs::read_to_string(&path).expect("read");
         assert!(text.starts_with("# note\r.env\nfoo\rbar\n"), "{text:?}");
+    }
+
+    #[test]
+    fn gitignore_update_keeps_the_meaning_of_lines_with_several_crs() {
+        let repo = init_fake_git_repo();
+        let path = repo.path().join(".gitignore");
+        fs::write(&path, "a\r\n*.tmp\r\r\n!.env\r\r").expect("write");
+        let first = ensure_gitignore_patterns(repo.path()).expect("first");
+        assert!(first.changed && !first.moved);
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(text.starts_with("a\n*.tmp\r\r\n!.env\r\r\n"), "{text:?}");
+        assert!(!root_gitignore_ignores(repo.path(), Path::new("x.tmp")).expect("check"));
+        let second = ensure_gitignore_patterns(repo.path()).expect("second");
+        assert!(!second.changed);
+    }
+
+    #[test]
+    fn oversized_ignore_files_are_refused() {
+        let repo = init_fake_git_repo();
+        ensure_gitignore_patterns(repo.path()).expect("patterns");
+        let path = repo.path().join(".gitignore");
+        let text = fs::read_to_string(&path).expect("read") + &"#".repeat(1024 * 1024);
+        fs::write(&path, &text).expect("write");
+        for err in [
+            verify_gitignore_protects_secrets(repo.path()).expect_err("verify"),
+            ensure_gitignore_patterns(repo.path()).expect_err("update"),
+        ] {
+            assert!(matches!(err, GitError::IgnoreFileTooLarge(_)), "{err}");
+        }
+        assert_eq!(fs::read_to_string(&path).expect("read"), text);
+    }
+
+    #[test]
+    fn many_negated_rules_are_checked_within_a_limit() {
+        let repo = init_fake_git_repo();
+        ensure_gitignore_patterns(repo.path()).expect("patterns");
+        let path = repo.path().join(".gitignore");
+        let mut text = fs::read_to_string(&path).expect("read");
+        for idx in 0..20_000 {
+            text.push_str(&format!("!.env.q{idx}\n"));
+        }
+        fs::write(&path, text).expect("write");
+        let started = std::time::Instant::now();
+        let update = ensure_gitignore_patterns(repo.path()).expect("update");
+        assert!(update.exposed_incomplete);
+        assert!(update.exposed.contains(&"!.env.q19999".to_string()));
+        assert!(started.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn reincluded_file_errors_name_info_exclude() {
+        let repo = init_fake_git_repo();
+        let anchored = REQUIRED_GITIGNORE_PATTERNS.map(|pattern| match pattern.strip_prefix('!') {
+            Some(rest) => format!("!/{rest}"),
+            None => format!("/{pattern}"),
+        });
+        fs::write(repo.path().join(".gitignore"), anchored.join("\n")).expect("write");
+        fs::create_dir_all(repo.path().join(".git/info")).expect("mkdir");
+        fs::write(repo.path().join(".git/info/exclude"), "!.env\n").expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/.env"))
+            .expect_err("exposed")
+            .to_string();
+        assert!(err.contains("`!.env` in `.git/info/exclude`"), "{err}");
+    }
+
+    #[test]
+    fn non_utf8_gitignore_is_explained() {
+        let repo = init_fake_git_repo();
+        fs::write(repo.path().join(".gitignore"), b"caf\xE9\n").expect("write");
+        let err = ensure_gitignore_patterns(repo.path()).expect_err("not UTF-8");
+        assert!(matches!(err, GitError::IgnoreFileNotUtf8(_)), "{err}");
     }
 
     // A range Git cannot match protects nothing, but must not block the team.

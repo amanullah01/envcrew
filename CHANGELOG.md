@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `envcrew init` keeps the meaning of `.gitignore` lines that end in several carriage returns, and explains why it cannot update a file that is not valid UTF-8 ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - When a `!` rule exposes a plaintext file, the error names the rule and its file instead of suggesting `envcrew init`, which could not help. An invalid pattern in `.gitignore` no longer blocks `lock` and `unlock` ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - `envcrew init` moves its `.gitignore` patterns to the end of the file when other rules cancel them. Before, a `.gitignore` with `.env` and `!.env.example` ended up ignoring `.env.example` ([#62](https://github.com/amanullah01/envcrew/issues/62)).
 - `envcrew lock` prepares all output files before replacing any, so a failed write no longer leaves a new encrypted file next to an old signature ([#63](https://github.com/amanullah01/envcrew/issues/63)).
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew add` and `envcrew init` refuse a key that differs from the one your machine already trusts for that alias and environment ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - Control characters in an unsupported key type from `.envcrew.toml`, or in a `.gitignore` rule, are escaped before printing ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - `.gitignore` rules are matched exactly as Git does. Before, a crafted rule with braces or different letter case could let Git track `.env` while `envcrew init` and `envcrew lock` accepted the file ([#77](https://github.com/amanullah01/envcrew/issues/77)).
+- Ignore files over 1 MiB are refused. Git skips very large ones, which left `.env` unprotected, and a hostile one could hang `envcrew` ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - `envcrew init` reads `.gitignore` spaces as Git does, and warns when a rule still lets Git track a plaintext `.env` file, including wildcard and nested paths ([#62](https://github.com/amanullah01/envcrew/issues/62)).
 - `envcrew lock` checks again for symlinks right before replacing each file ([#63](https://github.com/amanullah01/envcrew/issues/63)).
 - The security model documents that signatures are not bound to a repository or a version ([#60](https://github.com/amanullah01/envcrew/issues/60)).

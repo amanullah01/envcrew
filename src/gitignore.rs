@@ -386,6 +386,8 @@ fn parse_class(pattern: &[u8], mut at: usize) -> Option<(bool, Vec<Member>, usiz
     // A `-` makes a range only after a single byte.
     let mut range_start = None;
     let first = at;
+    // The next `]`, kept between members so that a long class is scanned once.
+    let mut close = 0;
     loop {
         let byte = *pattern.get(at)?;
         if byte == b']' && at > first {
@@ -401,9 +403,11 @@ fn parse_class(pattern: &[u8], mut at: usize) -> Option<(bool, Vec<Member>, usiz
             }
         }
         if pattern[at..].starts_with(b"[:") {
-            let name = &pattern[at + 2..];
-            let name = &name[..name.iter().position(|&b| b == b']')?];
-            if let Some(name) = name.strip_suffix(b":") {
+            let start = at + 2;
+            if close < start {
+                close = start + pattern[start..].iter().position(|&b| b == b']')?;
+            }
+            if let Some(name) = pattern[start..close].strip_suffix(b":") {
                 members.push(Member::Named(named_class(name)?));
                 range_start = None;
                 at += name.len() + 4;
@@ -479,6 +483,8 @@ mod tests {
             "*".repeat(40_000),
             format!("{}b", "**/***/".repeat(10_000)),
             "[[:".repeat(10_000),
+            format!("[{}]", "[:a".repeat(100_000)),
+            format!("*[{}]", "[:a".repeat(100_000)),
         ] {
             let rules = RuleSet::parse("", format!("{pattern}\n/{pattern}\n").as_bytes());
             let started = std::time::Instant::now();
