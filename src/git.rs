@@ -113,20 +113,20 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
 /// Typed errors for `.gitignore` and Git hook guardrails.
 #[derive(Debug, Error)]
 pub enum GitError {
-    #[error("`{}` is not a Git repository (missing `.git` directory)", .0.display())]
+    #[error("`{}` is not a Git repository (missing `.git` directory)", shown_path(.0))]
     NotAGitRepository(PathBuf),
-    #[error("refusing to operate on symlink `{}`", .0.display())]
+    #[error("refusing to operate on symlink `{}`", shown_path(.0))]
     SymlinkNotAllowed(PathBuf),
-    #[error("target path `{}` escapes repository root `{}`", .path.display(), .repo_root.display())]
+    #[error("target path `{}` escapes repository root `{}`", shown_path(.path), shown_path(.repo_root))]
     PathEscapesRepo { path: PathBuf, repo_root: PathBuf },
     #[error(
         "existing pre-commit hook `{}` does not use a recognized POSIX sh/bash shebang; chain `envcrew` manually to avoid overwriting your hook",
-        .0.display()
+        shown_path(.0)
     )]
     UnsupportedExistingHook(PathBuf),
     #[error(
         "`.gitignore` in `{}` does not protect plaintext `.env` / `.env.*` secrets ({reason}) — run `envcrew init` to restore secret-protection patterns",
-        .repo_root.display()
+        shown_path(.repo_root)
     )]
     UnprotectedPlaintextSecrets { repo_root: PathBuf, reason: String },
     /// The `envcrew` patterns are in effect, so `envcrew init` would not help.
@@ -141,17 +141,23 @@ pub enum GitError {
     /// The file is in a repository of its own, which the project's rules and
     /// `envcrew init` do not reach.
     #[error(
-        "plaintext file `{path}` is in the separate Git repository `{repository}`, which does not ignore it — add `.env`, `.env.*` and `!.env.*.enc` to `{repository}/.gitignore`"
+        "plaintext file `{path}` is in the separate Git repository `{repository}`, which does not ignore it — add these lines to `{repository}/.gitignore`: {}",
+        REQUIRED_GITIGNORE_PATTERNS.map(|pattern| format!("`{pattern}`")).join(" ")
     )]
     NestedRepositoryUnprotected { path: String, repository: String },
-    #[error("`{}` is larger than 1 MiB; Git skips very large ignore files, so `envcrew` does not rely on it — make it smaller", .0.display())]
+    #[error("`{}` is larger than 1 MiB; Git skips very large ignore files, so `envcrew` does not rely on it — make it smaller", shown_path(.0))]
     IgnoreFileTooLarge(PathBuf),
-    #[error("`{}` is not a regular file", .0.display())]
+    #[error("`{}` is not a regular file", shown_path(.0))]
     NotARegularFile(PathBuf),
-    #[error("`{}` is not valid UTF-8, so `envcrew` cannot update it; fix its encoding or add the patterns by hand: {}", .0.display(), REQUIRED_GITIGNORE_PATTERNS.join(" "))]
+    #[error("`{}` is not valid UTF-8, so `envcrew` cannot update it; fix its encoding or add the patterns by hand: {}", shown_path(.0), REQUIRED_GITIGNORE_PATTERNS.join(" "))]
     IgnoreFileNotUtf8(PathBuf),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// `path` for messages. Folder names can come from the repository.
+fn shown_path(path: &Path) -> String {
+    escape_unsafe(&path.to_string_lossy())
 }
 
 /// Summary of an idempotent `.gitignore` update.
@@ -250,6 +256,9 @@ struct Repository {
     prefix: String,
     /// Ignore files from lowest to highest precedence.
     sources: Vec<(PathBuf, RuleSet)>,
+    /// The `envcrew` patterns are missing or cancelled in the project's own
+    /// `.gitignore`, so `envcrew init` would change it.
+    init_helps: bool,
 }
 
 impl Repository {
@@ -279,22 +288,30 @@ impl Repository {
                 break;
             }
         }
-        let outer = || {
-            project
-                .ancestors()
-                .skip(1)
-                .find(|dir| is_outer_repository(dir))
-                .map(Path::to_path_buf)
-        };
-        let Some(work_tree) = work_tree.or_else(outer) else {
+        let mut outer = project
+            .ancestors()
+            .skip(1)
+            .filter(|dir| is_outer_repository(dir))
+            .map(Path::to_path_buf);
+        let Some(work_tree) = work_tree.or_else(|| outer.next()) else {
             return Ok(None);
         };
 
+        // Lower-precedence sources may be left out: that can only make the check
+        // stricter. Above the project, one that cannot be used drops everything
+        // below its precedence instead of blocking a project that protects itself.
+        let is_above = |dir: &Path| dir != project && project.starts_with(dir);
         let mut sources = Vec::new();
         let git_dir = work_tree.join(".git");
-        if git_dir.is_dir() {
-            if let Some(rules) = load_git_info_exclude(&git_dir)? {
-                sources.push((git_dir.join("info").join("exclude"), rules));
+        // An enclosing repository can also track files here, and does not read
+        // this `info/exclude`.
+        let is_enclosed = outer.next().is_some() || existing_above(&existing, &work_tree)?;
+        if git_dir.is_dir() && !is_enclosed {
+            match load_git_info_exclude(&git_dir) {
+                Ok(Some(rules)) => sources.push((git_dir.join("info").join("exclude"), rules)),
+                Ok(None) => {}
+                Err(_) if is_above(&work_tree) => {}
+                Err(err) => return Err(err),
             }
         }
         // All folders from the top of the repository down to the last existing one.
@@ -304,21 +321,27 @@ impl Repository {
             .take_while(|dir| dir.starts_with(&work_tree))
             .collect();
         chain.reverse();
+        let mut init_helps = true;
         for dir in chain {
             let path = dir.join(".gitignore");
-            match fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    return Err(GitError::SymlinkNotAllowed(path));
-                }
-                Ok(meta) if meta.is_file() => {
+            match read_folder_rules(&path) {
+                Ok(Some(contents)) => {
+                    if dir == project {
+                        init_helps = !patterns_in_effect(&RuleSet::parse("", &contents));
+                    }
                     let base = slash_path(dir, &work_tree);
-                    let rules = RuleSet::parse(&base, &read_ignore_file(&path)?);
-                    sources.push((path, rules));
+                    sources.push((path, RuleSet::parse(&base, &contents)));
                 }
-                // Like Git, read nothing from a folder or other special file.
-                Ok(_) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => return Err(GitError::Io(err)),
+                Ok(None) => {}
+                Err(_) if is_above(dir) => sources.clear(),
+                Err(err) => return Err(err),
+            }
+            // Rules are compared as text, which is not exact for other names.
+            let is_exact = project
+                .strip_prefix(dir)
+                .map_or(true, |below| below.to_str().is_some());
+            if !is_exact {
+                sources.clear();
             }
         }
 
@@ -334,6 +357,7 @@ impl Repository {
             work_tree,
             prefix,
             sources,
+            init_helps,
         }))
     }
 
@@ -355,18 +379,13 @@ impl Repository {
         }
 
         let shown = escape_unsafe(&self.shown(&self.work_tree.join(&path)));
-        let project_gitignore = self.project.join(".gitignore");
-        let init_helps = !self
-            .sources
-            .iter()
-            .any(|(path, rules)| *path == project_gitignore && patterns_in_effect(rules));
         let nested = self.work_tree != self.project && self.work_tree.starts_with(&self.project);
         if let Some(Verdict::Included { rule, .. }) = &verdict {
             let source = self
                 .sources
                 .iter()
                 .find(|(_, rules)| rules.rules().iter().any(|by| std::ptr::eq(by, *rule)));
-            if let (Some((source, _)), true) = (source, nested || !init_helps) {
+            if let (Some((source, _)), true) = (source, nested || !self.init_helps) {
                 return Err(GitError::PlaintextReincluded {
                     path: shown,
                     rule: escape_unsafe(rule.text()),
@@ -397,6 +416,30 @@ impl Repository {
         } else {
             path.display().to_string()
         }
+    }
+}
+
+/// Whether one of the `existing` folders above `work_tree` is also a repository.
+fn existing_above(existing: &[PathBuf], work_tree: &Path) -> Result<bool, GitError> {
+    for dir in existing {
+        if dir != work_tree && work_tree.starts_with(dir) && is_project_repository(dir)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Contents of one `.gitignore`. Like Git, reads nothing from a folder or other
+/// special file.
+fn read_folder_rules(path: &Path) -> Result<Option<Vec<u8>>, GitError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(GitError::SymlinkNotAllowed(path.to_path_buf()))
+        }
+        Ok(meta) if meta.is_file() => read_ignore_file(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(GitError::Io(err)),
     }
 }
 

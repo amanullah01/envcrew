@@ -10,7 +10,7 @@ use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
 use envcrew::config::EnvcrewConfig;
-use envcrew::git::verify_gitignore_protects_file;
+use envcrew::git::{verify_gitignore_protects_file, REQUIRED_GITIGNORE_PATTERNS};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
@@ -306,4 +306,154 @@ fn accepted_rules_always_protect_a_subfolder() {
         }
     }
     assert!(accepted > 20, "only {accepted} rule sets were accepted");
+}
+
+/// The outer repository can stage files of a nested one once it tracks something
+/// there, and then it does not read the nested `info/exclude`.
+#[test]
+fn nested_info_exclude_is_not_enough() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    l.write("apps/.gitignore", "*.log\n");
+    l.write(".gitignore", "/.env\n/.env.*\n");
+    l.git_ok("", &["add", "-A"]);
+    l.git_ok("", &["commit", "-qm", "x"]);
+    l.git_ok("apps", &["init", "-q"]);
+    l.write("apps/.git/info/exclude", ".env*\n");
+    l.project(".", "apps/.env");
+    assert!(l.git_adds("", "apps/.env"));
+    l.envcrew("", &["lock"]).assert().code(1);
+
+    l.write("apps/.gitignore", PROTECT);
+    assert!(!l.git_adds("", "apps/.env"));
+    l.envcrew("", &["lock"]).assert().success();
+}
+
+/// Following the advice must not end where it started.
+#[test]
+fn subfolder_advice_names_a_rule_that_init_cannot_fix() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    l.project("app", "sub/.env");
+    l.write("app/sub/.gitignore", "!.env\n");
+    l.envcrew("app", &["lock"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("run `envcrew init`"));
+    l.envcrew("app", &["init", "-y"]).assert().success();
+    l.envcrew("app", &["lock"]).assert().code(1).stderr(
+        predicate::str::contains("rule `!.env` in `sub/.gitignore`")
+            .and(predicate::str::contains("envcrew init").not()),
+    );
+    fs::remove_file(l.path("app/sub/.gitignore")).expect("rm");
+    l.envcrew("app", &["lock"]).assert().success();
+}
+
+#[test]
+fn nested_repository_advice_keeps_the_encrypted_file_tracked() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    l.write(".gitignore", PROTECT);
+    l.project(".", "apps/.env");
+    l.git_ok("apps", &["init", "-q"]);
+    let output = l.envcrew("", &["lock"]).output().expect("lock");
+    let message = String::from_utf8(output.stderr).expect("utf-8");
+    for pattern in REQUIRED_GITIGNORE_PATTERNS {
+        assert!(message.contains(pattern), "{pattern}: {message}");
+    }
+    let advice = REQUIRED_GITIGNORE_PATTERNS.join("\n") + "\n";
+    l.write("apps/.gitignore", &advice);
+    l.envcrew("", &["lock"]).assert().success();
+    assert!(l.git_adds("apps", ".env.enc") && !l.git_adds("apps", ".env"));
+}
+
+/// An ignore file above the project that cannot be used is the project's problem
+/// only if its own rules do not already protect it.
+#[test]
+fn unusable_ignore_files_above_the_project_do_not_block_it() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    l.project("app", ".env");
+    let big = format!("{PROTECT}{}", "#".repeat(1024 * 1024));
+    l.write(".gitignore", &big);
+    l.envcrew("app", &["lock"]).assert().code(1);
+    l.envcrew("app", &["init", "-y"]).assert().success();
+    l.envcrew("app", &["lock"]).assert().success();
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(l.path(".gitignore")).expect("rm");
+        l.write("dotfiles/gitignore", PROTECT);
+        std::os::unix::fs::symlink("dotfiles/gitignore", l.path(".gitignore")).expect("link");
+        l.envcrew("app", &["lock"]).assert().success();
+        assert!(!l.git_adds("", "app/.env"));
+        // Git does not follow the link, so it must not count as protection.
+        fs::remove_file(l.path("app/.gitignore")).expect("rm");
+        assert!(l.git_adds("", "app/.env"));
+        l.envcrew("app", &["lock"]).assert().code(1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rules_above_a_non_utf8_folder_do_not_count() {
+    use std::os::unix::ffi::OsStrExt;
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    let app = l
+        .top
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"caf\xff"))
+        .join("app");
+    fs::create_dir_all(&app).expect("mkdir");
+    for rule in ["/caf???/app/.env*\n", "/caf\u{fffd}/app/.env*\n"] {
+        l.write(".gitignore", rule);
+        assert!(verify_gitignore_protects_file(&app, Path::new(".env")).is_err());
+    }
+    fs::write(app.join(".gitignore"), PROTECT).expect("write");
+    verify_gitignore_protects_file(&app, Path::new(".env")).expect("own rules");
+}
+
+/// The files are valid by then, so a failed check must not look like a failed lock.
+#[test]
+fn signed_lock_succeeds_when_the_signature_folder_cannot_be_checked() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    l.write(".gitignore", PROTECT);
+    let key = l.home.path().join("key");
+    let made = StdCommand::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .expect("ssh-keygen");
+    assert!(made.success());
+    let public = fs::read_to_string(l.home.path().join("key.pub")).expect("pub");
+    let mut cfg = EnvcrewConfig::default();
+    cfg.upsert_recipient("dev", "me", public.trim())
+        .expect("recipient");
+    cfg.env.get_mut("dev").expect("dev").encrypted = "enc/.env.enc".into();
+    cfg.save_to_dir(l.top.path()).expect("save");
+    l.write(".env", "TOKEN=1\n");
+    l.write("enc/.gitignore", &"#".repeat(1024 * 1024 + 1));
+    l.envcrew("", &["trust", "-y"]).assert().success();
+    l.envcrew("", &["lock", "--sign", "-i"])
+        .arg(&key)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("could not check"));
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_names_are_escaped_in_errors() {
+    let l = Layout::new();
+    l.git_ok("", &["init", "-q"]);
+    let project = l.path("a\u{1b}]0;pwn");
+    fs::create_dir(&project).expect("mkdir");
+    let missing = verify_gitignore_protects_file(&project, Path::new(".env")).expect_err("missing");
+    std::os::unix::fs::symlink("x", project.join(".gitignore")).expect("link");
+    let symlink = verify_gitignore_protects_file(&project, Path::new(".env")).expect_err("link");
+    for err in [missing.to_string(), symlink.to_string()] {
+        assert!(!err.contains('\u{1b}') && err.contains("pwn"), "{err:?}");
+    }
 }
