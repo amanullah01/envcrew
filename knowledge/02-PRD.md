@@ -101,7 +101,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
   3. **Direct Key String:** Inline `ssh-ed25519 AAAA...`, `ssh-rsa AAAA...`, or `age1...`.
 * **Functional Behavior:**
   1. Validates key(s) strictly against allowed formats (`age1...`, `ssh-ed25519`, `ssh-rsa`). Rejects `age` plugin recipients (`age1plugin...`) and unsupported SSH key types. When an `ssh-rsa` key is selected, emits a non-fatal `stderr` warning recommending `ssh-ed25519` or `age1...` (`RUSTSEC-2023-0071`, `FEAT-15`).
-  2. Computes and displays each key type, truncated/full key preview, and `SHA256:<base64>` fingerprint.
+  2. Computes and displays each key type, truncated/full key preview without the comment, and `SHA256:<base64>` fingerprint.
   3. **TOFU Confirmation & Selective Multi-Key Pinning (`FEAT-13`):**
      * **Single candidate (`1` key):** Prompts `Add recipient(s) to environment '<ENV>'? [y/N]: ` (bypassed when `--yes` is passed).
      * **Multiple candidates (`>1` keys):**

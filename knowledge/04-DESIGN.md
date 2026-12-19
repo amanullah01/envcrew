@@ -370,6 +370,8 @@ Parsing, Passphrase & Memory Zeroization:
     * Skipped (`ecdsa-*`, `sk-*`, etc.) -> recorded in `skipped_notices: Vec<String>` so CLI informs user cleanly.
   * If `0` compatible keys remain -> clear error explaining which key types were found (if any) and how to add an `ed25519`/`rsa` or `age1` key.
 
+* **Key Comments Are Untrusted:** for every `add` target, `key_preview` shows only the key type and key data, because a comment could imitate or overwrite the fingerprint. A comment with control, bidi or zero-width characters (`config::is_display_unsafe`) is dropped before pinning; other comments are pinned unchanged.
+
 ---
 
 ## 6. Git Guardrails (`src/git.rs` — `FEAT-05`, `FEAT-10`, `FEAT-12`, `FEAT-14`, `FEAT-16`, `FEAT-17`)
