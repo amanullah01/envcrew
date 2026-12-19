@@ -1,7 +1,7 @@
 # `envcrew` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.4.0 Rename to envcrew (Wave 9 In Progress)`
+> **Project Version:** `v0.4.0 Rename to envcrew (Wave 9 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.3.0` released on `2026-12-19`; Wave 9 (`FEAT-18`) renames the project from `envlock` to `envcrew` for `v0.4.0` |
-| **Features Completed** | `17 / 18` — *`FEAT-01`..`FEAT-17` merged; `FEAT-18` in `TESTING`* |
-| **Tasks Completed** | `61 / 62` — *`TASK-18-03` open* |
-| **Test Cases Passed** | `64 / 65` — `TC-18-03` runs on the PR; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `FEAT-18` |
-| **Recommended Model Tier (Next Feature)** | `High-Reasoning` |
-| **Current / Next Task to Resume** | `TASK-18-03`: merge the `FEAT-18` PR, rename the GitHub repository to `envcrew`, then prepare `v0.4.0` |
-| **Required Feature Branch** | `feat/FEAT-18-rename-envcrew` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), and `v0.3.0` (`FEAT-16`..`17`) on `main`. |
+| **Current Phase** | `v0.4.0 Prepared — Wave 9 (FEAT-18) merged to main; Next: tag v0.4.0` |
+| **Features Completed** | `18 / 18` (`100%`) — *`FEAT-01`..`FEAT-18` merged* |
+| **Tasks Completed** | `62 / 62` (`100%`) — *`TASK-01-01`..`TASK-18-03` completed* |
+| **Test Cases Passed** | `65 / 65` (`100%`) — `TC-01-01`..`TC-18-03` `PASSED`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | `None` — all planned features are completed |
+| **Recommended Model Tier (Next Feature)** | `N/A` |
+| **Current / Next Task to Resume** | Merge the `v0.4.0` release PR, then create and push the annotated tag `v0.4.0` |
+| **Required Feature Branch** | `N/A` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), and `v0.4.0` (`FEAT-18`) on `main`. |
 | **Last Updated** | `2026-12-19` |
 
 ---
@@ -71,7 +71,7 @@
 | **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `COMPLETED` | [#35](https://github.com/amanullah01/envcrew/pull/35) |
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
-| **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `TESTING` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
+| **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `COMPLETED` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
 
 ---
 
@@ -142,7 +142,7 @@
 | [TASK-17-04](./tasks/TASK-17-04-test-docsync-pr.md) | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | Full Wave 7–8 regression suite (`TC-17-01..04`), doc sync, `CHANGELOG` & PR (`FEAT-17`) | `TASK-17-01..03` | `v0.3.0 Release` | `COMPLETED` | PR #41 (`v0.3.0` milestone) |
 | [TASK-18-01](./tasks/TASK-18-01-rename-code-config.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Rename crate, command, config, variables, signature label, hook & release files | `TASK-17-04` | `TASK-18-02` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
 | [TASK-18-02](./tasks/TASK-18-02-old-config-guard-tests.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Old-config message and leftover-name guard tests (`TC-18-01..02`) | `TASK-18-01` | `TASK-18-03` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
-| [TASK-18-03](./tasks/TASK-18-03-docsync-pr.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Doc sync, upgrade steps & PR (`FEAT-18`) | `TASK-18-01`, `TASK-18-02` | `v0.4.0 Release` | `IN_PROGRESS` | On `feat/FEAT-18-rename-envcrew` |
+| [TASK-18-03](./tasks/TASK-18-03-docsync-pr.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Doc sync, upgrade steps & PR (`FEAT-18`) | `TASK-18-01`, `TASK-18-02` | `v0.4.0 Release` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
 
 ---
 

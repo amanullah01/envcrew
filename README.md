@@ -508,7 +508,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **7** | `FEAT-15` | Alias-bound `trusted.toml` v2, `envcrew trust` CLI, `--trust-fingerprint` & key-swap/lockout guards | `COMPLETED` | [#35](https://github.com/amanullah01/envcrew/pull/35) |
 | **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envcrew-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
-| **9** | `FEAT-18` | Project renamed from `envlock` to `envcrew` (command, config, variables, signature label, hook & release files) | `TESTING` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
+| **9** | `FEAT-18` | Project renamed from `envlock` to `envcrew` (command, config, variables, signature label, hook & release files) | `COMPLETED` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
 
 Before opening any Pull Request, ensure all checks pass cleanly:
 

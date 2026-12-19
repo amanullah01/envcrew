@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-18` |
-| **Status** | `TESTING` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` |
 | **Git Branch** | `feat/FEAT-18-rename-envcrew` |
 | **PR Status** | [#49](https://github.com/amanullah01/envcrew/pull/49) |
@@ -31,7 +31,7 @@ The name `envlock` is taken on crates.io by another author's `.env` encryption t
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-18-01` | Rename crate, command, config, variables, signature label, hook & release files | `TASK-17-04` | `TASK-18-02` | `COMPLETED` | [TASK-18-01-rename-code-config.md](../tasks/TASK-18-01-rename-code-config.md) |
 | `TASK-18-02` | Old-config message and leftover-name guard tests (`TC-18-01..02`) | `TASK-18-01` | `TASK-18-03` | `COMPLETED` | [TASK-18-02-old-config-guard-tests.md](../tasks/TASK-18-02-old-config-guard-tests.md) |
-| `TASK-18-03` | Doc sync, upgrade steps & PR (`FEAT-18`) | `TASK-18-01`, `TASK-18-02` | `v0.4.0 Release` | `IN_PROGRESS` | [TASK-18-03-docsync-pr.md](../tasks/TASK-18-03-docsync-pr.md) |
+| `TASK-18-03` | Doc sync, upgrade steps & PR (`FEAT-18`) | `TASK-18-01`, `TASK-18-02` | `v0.4.0 Release` | `COMPLETED` | [TASK-18-03-docsync-pr.md](../tasks/TASK-18-03-docsync-pr.md) |
 
 ---
 
@@ -39,11 +39,11 @@ The name `envlock` is taken on crates.io by another author's `.env` encryption t
 
 - [x] Every command stops with the upgrade link when only `.envlock.toml` exists (`TC-18-01`).
 - [x] `envlock` appears only in allowlisted files (`TC-18-02`).
-- [ ] Full suite passes on Linux, macOS and Windows (`TC-18-03`).
+- [x] Full suite passes on Linux, macOS and Windows (`TC-18-03`).
 
 ---
 
 ## 4. Doc-Sync & PR History
 
-* **Current Checkpoint:** implemented and passing locally (`2026-12-19`). The upgrade steps were tested with the published `envlock` `0.3.0` Linux binary on a signed repository.
+* **Current Checkpoint:** merged to `main` with green CI (`2026-12-19`). The upgrade steps were tested with the published `envlock` `0.3.0` Linux binary on a signed repository.
 * **PR Link:** [#49](https://github.com/amanullah01/envcrew/pull/49)
