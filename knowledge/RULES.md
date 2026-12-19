@@ -152,7 +152,7 @@ Every line of code in `envcrew` must uphold these eight invariants without excep
    * Update `CHANGELOG.md` (*Keep a Changelog* sections: *Added*, *Changed*, *Fixed*, *Security*).
    * Commit to `main` with `chore(release): prepare vX.Y.Z` and create an annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
    * Push commit and tags (`git push && git push --tags`) to trigger automated release builds. Never delete, move, or overwrite a published tag; ship `vX.Y.Z+1` for fixes.
-   * Once the GitHub release is live, the maintainer runs `cargo publish --locked` from the tagged commit. A crates.io version can never be replaced.
+   * After the GitHub release is live, `release.yml` publishes the crate to crates.io through trusted publishing, in the `crates-io` environment. Never store a crates.io token in the repository. A crates.io version can never be replaced.
 3. **Required Root Repository Files:** Maintain `AGENTS.md`, `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md` (private vulnerability disclosure), and `CONTRIBUTING.md` at the repository root.
 
 ---
