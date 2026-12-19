@@ -98,7 +98,7 @@ envlock --version
 
 ```bash
 # Install a pinned release tag with Cargo (substitute the latest tag from GitHub Releases)
-cargo install --git https://github.com/amanullah01/envlock.git --tag v0.2.1 --locked
+cargo install --git https://github.com/amanullah01/envlock.git --tag v0.3.0 --locked
 ```
 
 ---

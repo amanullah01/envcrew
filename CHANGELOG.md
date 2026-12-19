@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+Wave 8 release (`FEAT-16`–`FEAT-17`): signed ciphertext, per-developer `local_keys`, and the `ssh-rsa` timing fix. After upgrading, re-run `envlock init --hook` in each repository.
+
 ### Added
 
 - `envlock lock --sign [--identity <PATH>]` and `sign = true` on `[env.<name>]` (`FEAT-16`) write an OpenSSH `SSHSIG` signature to `<encrypted>.sig`. Unsigned `lock` still never reads a private key.
@@ -112,7 +116,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/amanullah01/envlock/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/amanullah01/envlock/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/amanullah01/envlock/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amanullah01/envlock/releases/tag/v0.1.0

@@ -6,8 +6,9 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `0.2.x` | Yes |
-| `0.1.x` | No (upgrade to `>= 0.2.0`) |
+| `0.3.x` | Yes |
+| `0.2.x` | No (upgrade to `>= 0.3.0`) |
+| `0.1.x` | No (upgrade to `>= 0.3.0`) |
 | `< 0.1` | No (pre-release development builds) |
 
 ## Reporting a Vulnerability

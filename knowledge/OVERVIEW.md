@@ -1,7 +1,7 @@
 # `envlock` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.2.1 – v0.3.0 Security Hardening v2 & Local Keys (Wave 7–8 Planned)`
+> **Project Version:** `v0.3.0 Security Hardening v2 & Local Keys (Wave 7–8 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `Wave 8 (v0.3.0) — FEAT-17 in review (PR #41); Next: v0.3.0 release` |
-| **Features Completed** | `17 / 17` (`100%`) — *`FEAT-01`..`FEAT-16` merged; `FEAT-17` awaiting merge (PR #41)* |
+| **Current Phase** | `v0.3.0 Prepared — Wave 8 (FEAT-16..17) merged to main; Next: tag v0.3.0` |
+| **Features Completed** | `17 / 17` (`100%`) — *`FEAT-01`..`FEAT-17` merged* |
 | **Tasks Completed** | `59 / 59` (`100%`) — *`TASK-01-01`..`TASK-17-04` completed* |
 | **Test Cases Passed** | `62 / 62` (`100%`) — `TC-01-01`..`TC-17-04` `PASSED`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) — `.env` `local_keys` Exclusion, Deep Hook & Comment Modes |
-| **Recommended Model Tier (Next Feature)** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)* |
-| **Current / Next Task to Resume** | Merge PR #41, then prepare the `v0.3.0` release |
-| **Required Feature Branch** | `feat/FEAT-17-local-keys-hook-comment-hardening` *(branch from `main`)* |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), and `v0.2.1` (`FEAT-14`..`15`) on `main`; Wave 8 (`FEAT-16`..`17` -> `v0.3.0`) planned from `.local/envlock-security-review-v2.md`. |
+| **Current / Next Feature to Start** | `None` — all planned features are completed |
+| **Recommended Model Tier (Next Feature)** | `N/A` |
+| **Current / Next Task to Resume** | Merge the `v0.3.0` release PR, then create and push the annotated tag `v0.3.0` |
+| **Required Feature Branch** | `N/A` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), and `v0.3.0` (`FEAT-16`..`17`) on `main`. |
 | **Last Updated** | `2026-12-17` |
 
 ---
