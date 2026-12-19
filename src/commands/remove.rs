@@ -99,8 +99,11 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         format!("`{alias}` was removed from `.envcrew.toml`, but revoking it in the local trust store failed; run `envcrew trust --revoke {alias} --env <ENV>` for each affected environment, then re-encrypt with `envcrew lock`")
     })?;
     if let Some(fp) = config_fp.as_deref() {
+        // Re-read after the revocation, once for all environments.
+        let local_after = trust::load_local_records(repo_root, config_dir)
+            .context("failed to read local trust store")?;
         for name in &signer_envs {
-            super::warn_if_still_signer(repo_root, name, alias, fp, config_dir, stderr)?;
+            super::warn_if_still_signer(&local_after, name, alias, fp, stderr)?;
         }
     }
 

@@ -294,7 +294,9 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         }
         .context("failed to update local trust store")?;
         if let Some(fp) = config_fp.as_deref() {
-            super::warn_if_still_signer(repo_root, env, trimmed, fp, config_dir, stderr)?;
+            let local_after = trust::load_local_records(repo_root, config_dir)
+                .context("failed to read local trust store")?;
+            super::warn_if_still_signer(&local_after, env, trimmed, fp, stderr)?;
         }
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");

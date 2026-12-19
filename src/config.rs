@@ -540,6 +540,20 @@ fn is_display_unsafe(c: char) -> bool {
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// `text` with every [`is_display_unsafe`] character escaped, for messages that
+/// quote a committed file.
+pub(crate) fn escape_unsafe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_display_unsafe(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Lowercased filename component of `path`, if any.
 fn file_name_lower(path: &Path) -> Option<String> {
     path.file_name()
@@ -642,7 +656,7 @@ fn validate_local_keys(env_name: &str, profile: &EnvProfile) -> Result<(), Confi
         if role.is_some_and(is_production_env) {
             return invalid(format!(
                 "not allowed on production environments (`{field}` is `{}`)",
-                path.display()
+                escape_unsafe(&path.to_string_lossy())
             ));
         }
     }
@@ -1369,6 +1383,17 @@ recipients = []
         ] {
             parse(file, encrypted, "[\"DB_URL\"]").expect(file);
         }
+    }
+
+    #[test]
+    fn local_keys_error_escapes_control_characters_in_the_path() {
+        let err = EnvcrewConfig::from_toml_str(
+            "version = 1\n\n[env.app]\nfile = \"a\\u001b]0;pwn\\u202e/.env.prod\"\nencrypted = \".env.app.enc\"\nlocal_keys = [\"X\"]\n",
+        )
+        .expect_err("production file")
+        .to_string();
+        assert!(!err.chars().any(is_display_unsafe), "{err:?}");
+        assert!(err.contains("\\u{1b}]0;pwn"), "{err}");
     }
 
     // TC-17-01: names are validated without echoing a pasted secret (`INV-SEC-08`).

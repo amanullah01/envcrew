@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use thiserror::Error;
 
+use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
@@ -441,7 +442,11 @@ fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitErr
     } else {
         GitError::UnprotectedPlaintextSecrets {
             repo_root: repo_root.to_path_buf(),
-            reason: format!("invalid pattern in `{}`: {err}", path.display()),
+            reason: format!(
+                "invalid pattern in `{}`: {}",
+                path.display(),
+                escape_unsafe(&err.to_string())
+            ),
         }
     }
 }
@@ -598,7 +603,7 @@ fn exposed_env_files(repo_root: &Path, text: &str) -> Vec<String> {
     names
         .into_iter()
         .filter(|path| !eval_match(&[&matcher], &repo_root.join(path)))
-        .map(|path| path.escape_debug().to_string())
+        .map(escape_unsafe)
         .collect()
 }
 
@@ -968,6 +973,23 @@ mod tests {
         assert!(!update.changed);
         assert_eq!(update.exposed, [".env.test", "apps/web/.env.ci"]);
         assert_eq!(fs::read_to_string(&path).expect("read"), text);
+    }
+
+    #[test]
+    fn gitignore_messages_escape_control_characters() {
+        let repo = init_fake_git_repo();
+        let text = format!(
+            "{}\n!.env.\u{1b}]0;pwn\nx\u{1b}]0;pwn[z-a]\n",
+            REQUIRED_GITIGNORE_PATTERNS.join("\n")
+        );
+        fs::write(repo.path().join(".gitignore"), text).expect("write");
+        let update = ensure_gitignore_patterns(repo.path()).expect("update");
+        assert_eq!(update.exposed, [".env.\\u{1b}]0;pwn"]);
+        let err = verify_gitignore_protects_secrets(repo.path())
+            .expect_err("invalid pattern")
+            .to_string();
+        assert!(!err.contains('\u{1b}'), "{err:?}");
+        assert!(err.contains("\\u{1b}]0;pwn[z-a]"), "{err}");
     }
 
     #[cfg(unix)]
