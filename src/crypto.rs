@@ -563,7 +563,8 @@ pub fn decrypt_bytes_with_identities<'a>(
     identities: impl Iterator<Item = &'a dyn age::Identity>,
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let reader = ArmoredReader::new(Cursor::new(ciphertext));
-    let decryptor = age::Decryptor::new(reader).map_err(|err| match err {
+    // `Decryptor::new` takes quadratic time in the number of recipients.
+    let decryptor = age::Decryptor::new_buffered(reader).map_err(|err| match err {
         age::DecryptError::NoMatchingKeys | age::DecryptError::KeyDecryptionFailed => {
             CryptoError::DecryptionFailed
         }
@@ -1138,5 +1139,25 @@ mod tests {
         assert!(matches!(err, CryptoError::SymlinkNotAllowed(ref p) if p == &tmp_path));
         assert_eq!(fs::read(&victim).expect("read victim"), b"untouched");
         assert!(!env_path.exists());
+    }
+
+    // TC-07-01
+    #[test]
+    fn decrypt_time_stays_low_with_many_recipients() {
+        let identity = age::x25519::Identity::generate();
+        // The matching recipient comes last, so the whole header is needed.
+        let mut keys: Vec<String> = (0..400)
+            .map(|_| age::x25519::Identity::generate().to_public().to_string())
+            .collect();
+        keys.push(identity.to_public().to_string());
+        let armored = encrypt_armored(b"A=1\n", &keys).expect("encrypt");
+
+        let started = std::time::Instant::now();
+        let plaintext = decrypt_bytes(armored.as_bytes(), &identity).expect("decrypt");
+        let elapsed = started.elapsed();
+        assert_eq!(plaintext.as_slice(), b"A=1\n");
+        // About 2 s in a debug build, against 50 s when the header is parsed
+        // again after every read.
+        assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
     }
 }
