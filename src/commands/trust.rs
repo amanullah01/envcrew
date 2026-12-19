@@ -273,7 +273,8 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             .context("failed to read local trust store")?
             .allowed_signers
             .is_empty();
-        let fp = EnvcrewConfig::load_from_dir(repo_root)
+        // Untrusted: only a hint for `v1` records and for the warning below.
+        let config_fp = EnvcrewConfig::load_from_dir(repo_root)
             .ok()
             .and_then(|cfg| {
                 cfg.recipients
@@ -286,12 +287,15 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             trust::revoke_trusted_recipient_with_fingerprint(
                 repo_root,
                 trimmed,
-                fp.as_deref(),
+                config_fp.as_deref(),
                 Some(env),
                 config_dir,
             )
         }
         .context("failed to update local trust store")?;
+        if let Some(fp) = config_fp.as_deref() {
+            super::warn_if_still_signer(repo_root, env, trimmed, fp, config_dir, stderr)?;
+        }
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");
         }

@@ -287,6 +287,8 @@ envcrew trust
 envcrew trust --revoke sarah
 ```
 
+Revoking uses the key recorded on your machine, not the one in `.envcrew.toml`. If other aliases share that key, it can no longer sign for any of them.
+
 ### Step 4 — (Optional) Install the pre-commit hook on your machine
 
 Git hooks aren't cloned automatically by Git. To get the same plaintext `.env` commit protection locally, run:
@@ -428,7 +430,7 @@ envcrew remove sarah --all
 
 Then immediately do **both** of the following:
 1. **Rotate all sensitive credentials** Sarah previously had access to (API keys, DB passwords, tokens) in `.env` / `.env.prod`.
-2. **Re-encrypt and push:**
+2. **Re-encrypt and push.** Run every `envcrew lock` command that `envcrew remove` prints; with `--all` there can be one per environment. For `dev`:
    ```bash
    envcrew lock
    git add .envcrew.toml .env.enc .env.example
@@ -437,6 +439,20 @@ Then immediately do **both** of the following:
    ```
 
 > **Why rotation is mandatory:** `envcrew remove` + `envcrew lock` prevents Sarah from decrypting *new* commits, but she can still decrypt *historical* `.env.enc` commits already in Git history. Rotating the actual credentials neutralizes old commits.
+
+### Replacing a teammate's key
+
+`envcrew add --name sarah` refuses a new key while `sarah` still has the old one. Remove the alias first, then add the new key to each environment they need:
+
+```bash
+envcrew remove sarah --all
+envcrew add ./sarah_new.pub --name sarah
+envcrew add ./sarah_new.pub --name sarah --env prod
+envcrew lock
+envcrew lock --env prod
+```
+
+If they sign files, also run `envcrew trust --env <ENV> --allow-signer sarah`.
 
 ---
 

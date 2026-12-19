@@ -108,7 +108,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
        * Interactive with `--all-keys` (`!yes && all_keys`): Prompts `Add all <N> recipient(s) to environment '<ENV>'? [y/N]: `.
        * Non-interactive `--yes` without `--all-keys`: Exits `1` before modifying `.envcrew.toml` or `trusted.toml` with an actionable error explaining interactive selection vs `--yes --all-keys`.
        * Non-interactive `--yes --all-keys`: Pins all compatible candidate keys without prompting.
-  4. Determines recipient alias (`--name <ALIAS>`, defaulting to `<username>` for `@username`, file stem for `.pub` path, or key comment/prompted alias; handles multi-key selections cleanly via indexed aliases like `alice`, `alice-2`, while selecting 1 of N keys yields `<base>` with no `-2` suffix).
+  4. Determines recipient alias (`--name <ALIAS>`, defaulting to `<username>` for `@username`, file stem for `.pub` path, or key comment/prompted alias; handles multi-key selections cleanly via indexed aliases like `alice`, `alice-2`, while selecting 1 of N keys yields `<base>` with no `-2` suffix). An explicit `--name` must not contain whitespace and is refused, before any write, when the alias already belongs to a key with a different fingerprint.
   5. Saves pinned key(s) in `[recipients]`, appends alias(es) to `[env.<ENV>].recipients` (creating `[env.<ENV>]` with standard defaults if adding to a new named environment), and records the confirmed `SHA256:...` fingerprint(s) in `<CONFIG_DIR>/envcrew/trusted.toml` for `(canonical_repo_root, <ENV>)` so subsequent `envcrew lock` runs on that workstation do not double-prompt (`FEAT-11`).
   6. Prints an explicit reminder: `Run 'envcrew lock' (or 'envcrew lock --env <ENV>') to re-encrypt secrets for the newly added recipient.`
 * **Acceptance Criteria:**
@@ -127,7 +127,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
   3. Otherwise: removes `<ALIAS>` from `[env.<ENV>].recipients` (and cleans up `[recipients]` entry if no longer referenced by any environment, or retains unused global alias only if referenced elsewhere). Fails cleanly if `<ALIAS>` is not present in the target scope.
   4. Saves `.envcrew.toml` and revokes `<ALIAS>` from `<CONFIG_DIR>/envcrew/trusted.toml` for `<ENV>` (or across all environments of this repository when `--all` is passed) so a later re-injection of the removed key is treated as untrusted (`FEAT-15`).
   5. **Mandatory Security Warning:** Always prints a high-visibility yellow/red warning block instructing:
-     * Run `envcrew lock` immediately to re-encrypt `.env.enc` without `<ALIAS>`.
+     * Run `envcrew lock` immediately to re-encrypt without `<ALIAS>`. With `--all`, one exact command is printed per affected environment.
      * Rotate all sensitive credentials `<ALIAS>` previously accessed, because historical `.env.enc` commits remain in Git history.
 * **Acceptance Criteria:**
   * `<ALIAS>` is removed cleanly and the two-step rotation/re-lock warning is always displayed on `stdout`/`stderr`.
@@ -199,7 +199,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
   * `envcrew trust [--env <ENV>] [--status] [--revoke <ALIAS_OR_FP>] [--require-signature] [--allow-signer <ALIAS_OR_FP>]... [--allow-unsigned] [--yes]`
 * **Functional Behavior (100% Offline — `INV-SEC-03`):**
   1. Validates `--env` and rejects combining `--status` with `--revoke`.
-  2. When `--revoke <ALIAS>` is passed: removes `<ALIAS>` (and any matching `legacy_fingerprints` entry) from `<CONFIG_DIR>/envcrew/trusted.toml` for `(canonical_repo_root, <ENV>)`, failing cleanly if `<ALIAS>` is not currently trusted for `<ENV>`.
+  2. When `--revoke <ALIAS>` is passed: removes `<ALIAS>` and the signing rights of the key bound to it from `<CONFIG_DIR>/envcrew/trusted.toml` for `(canonical_repo_root, <ENV>)`, failing cleanly if `<ALIAS>` is not currently trusted for `<ENV>`. The key in `.envcrew.toml` is untrusted: it is used only to find an unmigrated `legacy_fingerprints` entry, and a warning is printed if it can still sign.
   3. Loads `.envcrew.toml` and audits against `<CONFIG_DIR>/envcrew/trusted.toml` v2 for `(canonical_repo_root, <ENV>)`.
   4. When `--status` is passed: displays `(file, encrypted)`, any `PATH CHANGED` diffs, and every recipient's trust state (`[TRUSTED]`, `[NEW]`, `[KEY CHANGED]`, `[REMOVED]`), exiting `0` if fully trusted with zero unapproved changes and `1` otherwise. Also displays the signature policy and allowed signers when one is set (`FEAT-16`).
      Removed local keys are shown as `[LOCAL KEY REMOVED]` and count as unapproved changes (`FEAT-17`).

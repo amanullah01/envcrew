@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `envcrew add --name <ALIAS>` refuses an alias that already belongs to a different key. To replace a key, run `envcrew remove <ALIAS> --all` and add the new one to each environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
+
+### Fixed
+
+- `envcrew remove <ALIAS> --all` lists the `envcrew lock` command for every affected environment instead of only `dev` ([#61](https://github.com/amanullah01/envcrew/issues/61)).
+- `envcrew add --name` rejects aliases that contain whitespace, as `envcrew init` does.
+
+### Security
+
+- `envcrew add --name <ALIAS>` no longer silently replaces a teammate's key in every environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
+- `envcrew trust --revoke <ALIAS>` and `envcrew remove` take the key to revoke from your local `trusted.toml`, so an edited `.envcrew.toml` can no longer make them revoke another signer ([#58](https://github.com/amanullah01/envcrew/issues/58)).
+- The security model documents that signatures are not bound to a repository or a version ([#60](https://github.com/amanullah01/envcrew/issues/60)).
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

@@ -11,12 +11,12 @@ pub mod unlock;
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvProfile;
 use crate::git_index;
-use crate::trust::normalize_rel_path;
+use crate::trust::{self as trust_store, normalize_rel_path};
 
 /// Check `file` from `.envcrew.toml` against `--file`, or against the default
 /// path of `env` when the operator gave none.
@@ -53,6 +53,28 @@ fn warn_if_tracked(path: &Path, file: &Path, stderr: &mut dyn Write) -> Result<(
             "warning:".yellow().bold(),
             file.display(),
             file.display()
+        )?;
+    }
+    Ok(())
+}
+
+/// Warn when the key `.envcrew.toml` lists for a revoked `alias` can still sign.
+/// That file is untrusted, so the key is reported instead of being revoked.
+fn warn_if_still_signer(
+    repo_root: &Path,
+    env: &str,
+    alias: &str,
+    config_fingerprint: &str,
+    config_dir: Option<&Path>,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    let policy = trust_store::load_signer_policy(repo_root, env, config_dir)
+        .context("failed to read local trust store")?;
+    if policy.allowed_signers.contains(config_fingerprint) {
+        writeln!(
+            stderr,
+            "{} `.envcrew.toml` lists {config_fingerprint} for `{alias}`, but your local trust store does not, so that key can still sign `{env}`; if it should not, run `envcrew trust --env {env} --revoke {config_fingerprint}`",
+            "warning:".yellow().bold()
         )?;
     }
     Ok(())

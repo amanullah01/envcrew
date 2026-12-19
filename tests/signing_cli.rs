@@ -1166,3 +1166,80 @@ fn tc_17_01_pushed_local_keys_cannot_hide_signed_values() {
         .assert()
         .success();
 }
+
+/// A pushed config that gives `aman` the key of `bob` must not turn revoking or
+/// removing `aman` into revoking `bob`.
+#[test]
+fn revoking_an_alias_ignores_the_key_in_the_untrusted_config() {
+    for args in [
+        &["trust", "-e", "prod", "--revoke", "aman"][..],
+        &["remove", "aman", "-e", "prod"],
+        &["remove", "aman", "--all"],
+    ] {
+        let f = Fixture::new();
+        f.cmd(&["trust", "-e", "prod", "--allow-signer", "aman"])
+            .args(["--allow-signer", "bob"])
+            .assert()
+            .success();
+        edit_config(&f, |cfg| {
+            cfg.recipients
+                .insert("aman".to_string(), f.bob.public.clone());
+        });
+        f.cmd(args)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(format!("--revoke {}", f.bob.fp)));
+
+        let policy =
+            trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
+                .expect("policy");
+        assert!(policy.allowed_signers.contains(&f.bob.fp), "{args:?}");
+        assert!(!policy.allowed_signers.contains(&f.aman.fp), "{args:?}");
+        assert!(policy.trusted_recipients.contains(&f.bob.fp), "{args:?}");
+        assert!(!policy.trusted_recipients.contains(&f.aman.fp), "{args:?}");
+    }
+}
+
+/// Revoking one alias of a shared key stops that key from signing.
+#[test]
+fn revoking_an_alias_of_a_shared_key_fails_closed() {
+    let f = Fixture::new();
+    edit_config(&f, |cfg| {
+        cfg.upsert_recipient("prod", "aman-laptop", &f.aman.public)
+            .expect("second alias");
+    });
+    f.cmd(&["trust", "-e", "prod", "-y", "--allow-signer", "aman"])
+        .assert()
+        .success();
+    f.cmd(&["trust", "-e", "prod", "--revoke", "aman"])
+        .assert()
+        .success();
+    let policy = trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
+        .expect("policy");
+    assert!(!policy.allowed_signers.contains(&f.aman.fp));
+    assert!(policy.require_signature);
+    assert!(policy.trusted_recipients.contains(&f.aman.fp));
+}
+
+/// `v1` records hold no aliases, so revoking still finds the key by its config entry.
+#[test]
+fn revoking_an_alias_still_works_for_v1_trust_records() {
+    let f = Fixture::new();
+    f.lock_signed();
+    let cfg_dir = f.home.path().join("legacy");
+    trust::record_trusted_recipients(
+        f.repo.path(),
+        "prod",
+        &[f.aman.fp.clone(), f.bob.fp.clone()],
+        Some(&cfg_dir),
+    )
+    .expect("seed v1-style record");
+    f.unlock("legacy", &[]).assert().success();
+    f.cmd_with_cfg(&["trust", "-e", "prod", "--revoke", "aman"], "legacy")
+        .assert()
+        .success();
+    let policy = trust::load_signer_policy(f.repo.path(), "prod", Some(&cfg_dir)).expect("policy");
+    assert!(!policy.allowed_signers.contains(&f.aman.fp));
+    assert!(!policy.trusted_recipients.contains(&f.aman.fp));
+    assert!(policy.allowed_signers.contains(&f.bob.fp));
+}
