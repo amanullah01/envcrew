@@ -20,7 +20,7 @@ Run comprehensive feature tests for `envcrew lock` and `envcrew unlock` across `
 - [x] Test round-trip `lock` -> `unlock` for `dev` and `prod` (`--env prod`), `ENVCREW_IDENTITY`, `--identity`, `--force`, and `0`-recipient error handling.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
 - [x] Sync `README.md` (`FEAT-07` status & `envcrew lock`/`unlock` usage), `FEAT-07`, `TASK-07-01..03`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
-- [ ] Push `feat/FEAT-07-lock-unlock-commands` and open Git PR targeting `main`.
+- [x] Push `feat/FEAT-07-lock-unlock-commands` and open Git PR targeting `main` ([PR #8](https://github.com/amanullah01/envcrew/pull/8), merged `2026-12-11`).
 
 ## 3. Verification Criteria
 
@@ -30,5 +30,5 @@ Run comprehensive feature tests for `envcrew lock` and `envcrew unlock` across `
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Gate 1 (`81` tests) and Gate 2 (`Reviewer` + `Challenger`, `88` tests) passed; applied `run_in_with_home` isolation hardening and synchronized `05-TEST-PLAN.md`, `README.md`, `FEAT-07`, `TASK-07-01..03`, and `OVERVIEW.md`.
-* **Next Exact Resume Step:** Push `feat/FEAT-07-lock-unlock-commands` and open PR targeting `main`.
-* **Last Updated:** `2026-12-11`
+* **Next Exact Resume Step:** None — PR #8 merged.
+* **Last Updated:** `2026-12-19`

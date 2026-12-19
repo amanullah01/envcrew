@@ -20,7 +20,7 @@ Run full unit and CLI verification for `FEAT-05` (`src/git.rs` + `envcrew init`)
 - [x] Verify CLI tests for `envcrew init`, `envcrew init --hook`, idempotent re-run, and `.gitignore` preservation.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
 - [x] Sync `README.md` (`FEAT-05` status & `envcrew init` usage), `FEAT-05`, `TASK-05-01..04`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
-- [ ] Push `feat/FEAT-05-init-git-guardrails` and open Git PR targeting `main`.
+- [x] Push `feat/FEAT-05-init-git-guardrails` and open Git PR targeting `main` ([PR #7](https://github.com/amanullah01/envcrew/pull/7), merged `2026-12-11`).
 
 ## 3. Verification Criteria
 
@@ -30,5 +30,5 @@ Run full unit and CLI verification for `FEAT-05` (`src/git.rs` + `envcrew init`)
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Gate 1 (`tests/init_cli.rs`) and Gate 2 (`teamwork_reviewer` + `teamwork_challenger`) verified all 87 tests passing with 0 bugs; synced `README.md`, `02-PRD.md`, `05-TEST-PLAN.md` (`TC-05-01..03` `PASSED`), `FEAT-05`, `TASK-05-01..04`, and `OVERVIEW.md`.
-* **Next Exact Resume Step:** Push `feat/FEAT-05-init-git-guardrails` and open Pull Request targeting `main`.
-* **Last Updated:** `2026-12-11`
+* **Next Exact Resume Step:** None — PR #7 merged.
+* **Last Updated:** `2026-12-19`
