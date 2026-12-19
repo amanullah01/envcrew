@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `envcrew` is on [crates.io](https://crates.io/crates/envcrew): `cargo install envcrew --locked`.
+
 ## [0.4.0] - 2026-12-19
 
 `envlock` is now `envcrew` (`FEAT-18`). `envlock` `0.3.0` and older get no more updates or security fixes. Entries for those versions below keep the old name.

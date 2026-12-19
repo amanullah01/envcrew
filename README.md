@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/amanullah01/envcrew/actions/workflows/ci.yml/badge.svg)](https://github.com/amanullah01/envcrew/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/amanullah01/envcrew?label=release&color=brightgreen)](https://github.com/amanullah01/envcrew/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/envcrew.svg)](https://crates.io/crates/envcrew)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust: 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Linux | macOS | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational.svg)](#installation)
@@ -94,11 +95,10 @@ envcrew --version
 > [!NOTE]
 > **Windows NTFS Permissions:** Unlike Unix (`0600` mode bits), Windows relies on per-user profile NTFS Access Control Lists (ACLs) to protect decrypted `.env` files and `%APPDATA%\envcrew\trusted.toml`. On multi-user Windows hosts, keep repositories inside your private `%USERPROFILE%` directory (or restrict directory ACLs explicitly with `icacls`) so other local accounts cannot read unlocked `.env` files.
 
-### Build from Source (Optional — Rust `1.89+`)
+### Cargo (Rust `1.89+`)
 
 ```bash
-# Install a pinned release tag with Cargo (substitute the latest tag from GitHub Releases)
-cargo install --git https://github.com/amanullah01/envcrew.git --tag v0.4.0 --locked
+cargo install envcrew --locked
 ```
 
 ### Updating `envcrew`

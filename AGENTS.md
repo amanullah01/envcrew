@@ -119,6 +119,7 @@ Every change in `envcrew` must uphold all eight security invariants ([`knowledge
   3. Land on `main` with `chore(release): prepare vX.Y.Z` (with green CI).
   4. Create an annotated tag prefixed with `v`: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
   5. Push commit and tag (`git push && git push --tags`) to trigger automated cross-platform binary builds via GitHub Actions / `cargo-dist`.
+  6. Once the GitHub release is live, the maintainer runs `cargo publish --locked` from the tagged commit. A crates.io version can never be replaced.
 - **Immutable tags:** Never delete, move, or overwrite a published tag. If a release contains a defect, ship the next patch release (`vX.Y.Z+1`).
 
 ---
