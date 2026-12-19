@@ -1,4 +1,4 @@
-//! `envlock` — commit encrypted `.env` secrets to Git using your team's
+//! `envcrew` — commit encrypted `.env` secrets to Git using your team's
 //! GitHub SSH keys. Zero cloud, zero config.
 
 pub mod cli;

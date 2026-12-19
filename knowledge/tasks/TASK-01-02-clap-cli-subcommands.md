@@ -17,7 +17,7 @@ Implement `Cli` and `Commands` structs in `src/cli.rs` using `clap` derive macro
 
 ## 2. Implementation Checklist
 
-- [x] Implement `Cli` parser with `name = "envlock"`, `version`, and `about`.
+- [x] Implement `Cli` parser with `name = "envcrew"`, `version`, and `about`.
 - [x] Define `Init`, `Add`, `Remove`, `Lock`, `Unlock`, and `Check` variants in `Commands` matching `04-DESIGN.md §1`.
 - [x] Add unit tests in `src/cli.rs` using `Cli::command().debug_assert()` and `Cli::try_parse_from(...)` for every subcommand and flag combination.
 

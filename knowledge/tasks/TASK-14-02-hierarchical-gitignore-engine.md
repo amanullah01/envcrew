@@ -21,7 +21,7 @@ Remediate **Finding N6 (Low–Medium)** by evaluating real Git `gitignore(5)` se
 - [x] Implement `git::verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Result<(), GitError>` using `ignore::gitignore::GitignoreBuilder`:
   - Return `Ok(())` when `<repo_root>/.git` does not exist (standalone non-Git directory).
   - Require `<repo_root>/.gitignore` to exist (not a symlink) and add `.git/info/exclude` (if regular file), `<repo_root>/.gitignore`, and every ancestor `<subdir>/.gitignore` along `rel_file.parent()` in Git precedence order (rejecting symlinks on each).
-  - Verify via `matched_path_or_any_parents(..., false).is_ignore()` that `rel_file`, its sibling `<filename>.envlock-tmp`, root `.env`, and root `.env.local` (`.env.*` probe) are all ignored.
+  - Verify via `matched_path_or_any_parents(..., false).is_ignore()` that `rel_file`, its sibling `<filename>.envcrew-tmp`, root `.env`, and root `.env.local` (`.env.*` probe) are all ignored.
 - [x] Wire `git::verify_gitignore_protects_file(repo_root, &profile.file)` into `src/commands/lock.rs` and `src/commands/unlock.rs` (keeping `verify_gitignore_protects_secrets(repo_root)` checking `.env`).
 
 ## 3. Verification Criteria

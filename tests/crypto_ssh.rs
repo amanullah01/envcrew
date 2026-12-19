@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use envlock::crypto::{
+use envcrew::crypto::{
     compute_fingerprint, decrypt_bytes, decrypt_bytes_with_identities, encrypt_armored,
     load_identities_with_passphrase, parse_recipient, CryptoError, IdentitySource,
 };

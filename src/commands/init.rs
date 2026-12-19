@@ -1,6 +1,6 @@
-//! `envlock init` command handler (`FEAT-05`).
+//! `envcrew init` command handler (`FEAT-05`).
 //!
-//! Initializes `.envlock.toml` (100% offline, `INV-SEC-03`), updates
+//! Initializes `.envcrew.toml` (100% offline, `INV-SEC-03`), updates
 //! `.gitignore` with secret-protection patterns (`INV-SEC-06`), and optionally
 //! installs an LF-normalized `.git/hooks/pre-commit` guard (`--hook`).
 
@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::{EnvProfile, EnvlockConfig};
+use crate::config::{EnvProfile, EnvcrewConfig};
 use crate::{crypto, git, trust};
 
-/// Execute `envlock init` in the current working directory.
+/// Execute `envcrew init` in the current working directory.
 pub fn run(
     env: String,
     hook: bool,
@@ -26,9 +26,9 @@ pub fn run(
     run_in(&cwd, env, hook, name, key, yes)
 }
 
-/// Execute `envlock init` against an explicit repository root using the
+/// Execute `envcrew init` against an explicit repository root using the
 /// platform's `dirs::home_dir()` and standard local trust-store config dir
-/// resolution (`ENVLOCK_CONFIG_DIR` -> `XDG_CONFIG_HOME` / `dirs::config_dir()`).
+/// resolution (`ENVCREW_CONFIG_DIR` -> `XDG_CONFIG_HOME` / `dirs::config_dir()`).
 pub fn run_in(
     repo_root: &Path,
     env: String,
@@ -50,10 +50,10 @@ pub fn run_in(
     )
 }
 
-/// Execute `envlock init` against an explicit repository root and optional
+/// Execute `envcrew init` against an explicit repository root and optional
 /// home directory (enabling deterministic cross-platform testing).
 ///
-/// When `home_dir` is `Some(h)` and `ENVLOCK_CONFIG_DIR` is unset, derives an
+/// When `home_dir` is `Some(h)` and `ENVCREW_CONFIG_DIR` is unset, derives an
 /// isolated `<h>/.config` trust-store directory so library callers and tests
 /// never pollute the host user's real config directory.
 pub fn run_in_with_home(
@@ -66,7 +66,7 @@ pub fn run_in_with_home(
     yes: bool,
 ) -> Result<()> {
     let derived_config_dir =
-        if std::env::var_os(trust::ENVLOCK_CONFIG_DIR_VAR).is_some_and(|val| !val.is_empty()) {
+        if std::env::var_os(trust::ENVCREW_CONFIG_DIR_VAR).is_some_and(|val| !val.is_empty()) {
             None
         } else {
             home_dir.map(|h| h.join(".config"))
@@ -83,7 +83,7 @@ pub fn run_in_with_home(
     )
 }
 
-/// Execute `envlock init` against an explicit repository root, optional home
+/// Execute `envcrew init` against an explicit repository root, optional home
 /// directory, and optional local trust-store configuration directory.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_home_and_config(
@@ -124,7 +124,7 @@ fn run_in_with_io<R: BufRead>(
     reader: &mut R,
 ) -> Result<()> {
     // Validate `--env` early before any filesystem mutation or interactive prompt.
-    EnvlockConfig::default()
+    EnvcrewConfig::default()
         .upsert_recipient(&env, "init-probe", "age1probe")
         .context("invalid target environment name")?;
 
@@ -134,15 +134,15 @@ fn run_in_with_io<R: BufRead>(
     }
 
     // Carry-over symlink & repo-boundary guard (`TASK-05-03`).
-    let config_path = EnvlockConfig::path_in(repo_root);
+    let config_path = EnvcrewConfig::path_in(repo_root);
     check_repo_target_safe(repo_root, &config_path)?;
     check_repo_target_safe(repo_root, &repo_root.join(".gitignore"))?;
     check_default_env_targets_safe(repo_root, &env)?;
 
     let config_exists = fs::symlink_metadata(&config_path).is_ok();
     let mut config = if config_exists {
-        let loaded = EnvlockConfig::load_from_dir(repo_root)
-            .context("failed to load existing `.envlock.toml`")?;
+        let loaded = EnvcrewConfig::load_from_dir(repo_root)
+            .context("failed to load existing `.envcrew.toml`")?;
         if let Ok(resolved) = loaded.resolve_env_profile(repo_root, &env) {
             check_repo_target_safe(repo_root, &resolved.file)?;
             check_repo_target_safe(repo_root, &resolved.encrypted)?;
@@ -152,14 +152,15 @@ fn run_in_with_io<R: BufRead>(
         }
         loaded
     } else {
-        EnvlockConfig::default()
+        EnvcrewConfig::reject_legacy_config(repo_root)?;
+        EnvcrewConfig::default()
     };
 
     if let Some(profile) = config.env.get(&env) {
         if !profile.recipients.is_empty() {
             if key.is_some() {
                 eprintln!(
-                    "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envlock add` to add another key)",
+                    "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envcrew add` to add another key)",
                     "warning:".yellow().bold()
                 );
             }
@@ -188,7 +189,7 @@ fn run_in_with_io<R: BufRead>(
     if let Some(existing_key) = config.recipients.get(&alias) {
         if existing_key.trim() != raw_key.trim() {
             bail!(
-                "recipient alias `{alias}` already exists in `.envlock.toml` with a different key; pass `--name <new_alias>` to avoid overwriting it"
+                "recipient alias `{alias}` already exists in `.envcrew.toml` with a different key; pass `--name <new_alias>` to avoid overwriting it"
             );
         }
     }
@@ -198,11 +199,11 @@ fn run_in_with_io<R: BufRead>(
         .context("failed to register initializer recipient")?;
     config
         .save_to_dir(repo_root)
-        .context("failed to write `.envlock.toml`")?;
+        .context("failed to write `.envcrew.toml`")?;
 
     if raw_key.split_whitespace().next() == Some("ssh-rsa") {
         eprintln!(
-            "{} pinned an `ssh-rsa` key (envlock `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "{} pinned an `ssh-rsa` key (its predecessor `envlock` `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
             "warning:".yellow().bold()
         );
     }
@@ -315,7 +316,7 @@ fn resolve_offline_target(repo_root: &Path, target: &str) -> Result<String> {
     }
     if trimmed.starts_with('@') {
         bail!(
-            "`envlock init` is 100% offline (`INV-SEC-03`) and cannot fetch GitHub keys for `{trimmed}`; pass a local `.pub` file path or public key string to `--key`, or run `envlock add {trimmed}` after initializing"
+            "`envcrew init` is 100% offline (`INV-SEC-03`) and cannot fetch GitHub keys for `{trimmed}`; pass a local `.pub` file path or public key string to `--key`, or run `envcrew add {trimmed}` after initializing"
         );
     }
 
@@ -419,7 +420,7 @@ fn print_already_initialized(
     hook: Option<&git::HookInstallStatus>,
 ) {
     println!(
-        "{} `envlock` is already initialized for environment `{env}`",
+        "{} `envcrew` is already initialized for environment `{env}`",
         "ok:".green().bold()
     );
     print_guardrail_status(gitignore, hook);
@@ -434,15 +435,15 @@ fn print_initialized_summary(
     hook: Option<&git::HookInstallStatus>,
 ) {
     println!(
-        "{} initialized `envlock` for environment `{env}`",
+        "{} initialized `envcrew` for environment `{env}`",
         "ok:".green().bold()
     );
     println!("  recipient: {alias} ({key_kind}, {fingerprint})");
     print_guardrail_status(gitignore, hook);
     if env == "dev" {
-        println!("  next: run `envlock add @teammate` or `envlock lock`");
+        println!("  next: run `envcrew add @teammate` or `envcrew lock`");
     } else {
-        println!("  next: run `envlock add @teammate --env {env}` or `envlock lock --env {env}`");
+        println!("  next: run `envcrew add @teammate --env {env}` or `envcrew lock --env {env}`");
     }
 }
 
@@ -511,7 +512,7 @@ mod tests {
         )
         .expect("init succeeds");
 
-        let config = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+        let config = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
         assert_eq!(
             config.recipients.get("alice").map(String::as_str),
             Some(ed_pub)
@@ -539,7 +540,7 @@ mod tests {
         )
         .expect("idempotent re-run");
 
-        let config_after = EnvlockConfig::load_from_dir(repo.path()).expect("reload");
+        let config_after = EnvcrewConfig::load_from_dir(repo.path()).expect("reload");
         assert_eq!(config_after, config);
     }
 
@@ -564,7 +565,7 @@ mod tests {
         )
         .expect("init succeeds via id_rsa.pub");
 
-        let config = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+        let config = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
         assert_eq!(
             config.recipients.get("owner").map(String::as_str),
             Some(rsa_pub.as_str())
@@ -600,7 +601,7 @@ mod tests {
         assert!(err_plugin
             .to_string()
             .contains("invalid initializer public key"));
-        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+        assert!(!EnvcrewConfig::path_in(repo.path()).exists());
     }
 
     #[test]
@@ -658,7 +659,7 @@ mod tests {
         )
         .expect("init prod with distinct alias");
 
-        let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
         assert_eq!(
             cfg.recipients.get("ci").map(String::as_str),
             Some(key1.as_str())
@@ -700,7 +701,7 @@ mod tests {
         )
         .expect("interactive stdin key succeeds");
 
-        let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
         assert_eq!(
             cfg.recipients.get("alice").map(String::as_str),
             Some(key.as_str())
@@ -727,6 +728,6 @@ mod tests {
         )
         .expect_err("must reject symlinked .env");
         assert!(err.to_string().contains("unsafe repository target"));
-        assert!(!EnvlockConfig::path_in(repo.path()).exists());
+        assert!(!EnvcrewConfig::path_in(repo.path()).exists());
     }
 }

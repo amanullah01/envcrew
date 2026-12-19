@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Implement the 5-step private identity locator (`--identity` -> `ENVLOCK_IDENTITY` -> `<HOME>/.ssh/id_ed25519` -> `<HOME>/.ssh/id_rsa` -> `<CONFIG_DIR>/envlock/key.txt` via `dirs`), passphrase callback via `rpassword`, `age` armored/binary decryption, and cross-platform restrictive file writer (`0o600` on `#[cfg(unix)]` — `INV-SEC-05`).
+Implement the 5-step private identity locator (`--identity` -> `ENVCREW_IDENTITY` -> `<HOME>/.ssh/id_ed25519` -> `<HOME>/.ssh/id_rsa` -> `<CONFIG_DIR>/envcrew/key.txt` via `dirs`), passphrase callback via `rpassword`, `age` armored/binary decryption, and cross-platform restrictive file writer (`0o600` on `#[cfg(unix)]` — `INV-SEC-05`).
 
 ## 2. Implementation Checklist
 

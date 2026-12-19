@@ -1,4 +1,4 @@
-# `TASK-07-02` — Implement `envlock unlock` Command (Identity Chain, Overwrite Guard & `0o600`)
+# `TASK-07-02` — Implement `envcrew unlock` Command (Identity Chain, Overwrite Guard & `0o600`)
 
 | Field | Value |
 | :--- | :--- |
@@ -13,12 +13,12 @@
 
 ## 1. Objective
 
-Implement `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` using the 5-step private identity search hierarchy, secure `rpassword` passphrase prompting, overwrite confirmation when local `.env` differs (unless `--force`), and restrictive `0o600` file permissions on Unix (`INV-SEC-05`).
+Implement `envcrew unlock [--env <ENV>] [--identity <PATH>] [--force]` using the 5-step private identity search hierarchy, secure `rpassword` passphrase prompting, overwrite confirmation when local `.env` differs (unless `--force`), and restrictive `0o600` file permissions on Unix (`INV-SEC-05`).
 
 ## 2. Implementation Checklist
 
-- [x] Resolve `[env.<ENV>]` paths from `.envlock.toml` (falling back to standard `.env.enc` -> `.env` conventions if config specifies them).
-- [x] Discover private key via `--identity` -> `ENVLOCK_IDENTITY` -> `~/.ssh/id_ed25519` -> `~/.ssh/id_rsa` -> `<CONFIG_DIR>/envlock/key.txt`.
+- [x] Resolve `[env.<ENV>]` paths from `.envcrew.toml` (falling back to standard `.env.enc` -> `.env` conventions if config specifies them).
+- [x] Discover private key via `--identity` -> `ENVCREW_IDENTITY` -> `~/.ssh/id_ed25519` -> `~/.ssh/id_rsa` -> `<CONFIG_DIR>/envcrew/key.txt`.
 - [x] Decrypt `.env.enc` in memory before touching existing `.env`.
 - [x] Warn/prompt before clobbering differing `.env` unless `--force` is set, then write via `crypto::write_secret_file` (`0o600` on Unix).
 
@@ -29,6 +29,6 @@ Implement `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` using the
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Implemented `src/commands/unlock.rs` (`run`, `run_in`, `run_in_with_home`, isolated `run_in_with_env`, `ENVLOCK_IDENTITY` vs explicit `--identity` disambiguation, `IdentityPathParser` in `src/cli.rs`, symlink/repo-boundary guards, in-memory decryption, overwrite guard prompt + `--force`, `crypto::write_secret_file` `0o600`, unit tests) and wired `Commands::Unlock` in `src/lib.rs`. Gate 1 + Gate 2 verified all `88` tests passing.
+* **Completed Items:** Implemented `src/commands/unlock.rs` (`run`, `run_in`, `run_in_with_home`, isolated `run_in_with_env`, `ENVCREW_IDENTITY` vs explicit `--identity` disambiguation, `IdentityPathParser` in `src/cli.rs`, symlink/repo-boundary guards, in-memory decryption, overwrite guard prompt + `--force`, `crypto::write_secret_file` `0o600`, unit tests) and wired `Commands::Unlock` in `src/lib.rs`. Gate 1 + Gate 2 verified all `88` tests passing.
 * **Next Exact Resume Step:** Feature ready for PR to `main` (`TASK-07-03`).
 * **Last Updated:** `2026-12-11`

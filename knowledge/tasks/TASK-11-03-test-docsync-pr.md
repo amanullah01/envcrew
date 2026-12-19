@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Add `TC-11-01..03` tests reproducing the silent-recipient-injection attack (`lead-laptop` key injection into `.envlock.toml`), verify all tests/lints pass, document `CODEOWNERS` protection and `trusted.toml` in `README.md` and `knowledge/`, and open the `FEAT-11` PR.
+Add `TC-11-01..03` tests reproducing the silent-recipient-injection attack (`lead-laptop` key injection into `.envcrew.toml`), verify all tests/lints pass, document `CODEOWNERS` protection and `trusted.toml` in `README.md` and `knowledge/`, and open the `FEAT-11` PR.
 
 ## 2. Implementation Checklist
 

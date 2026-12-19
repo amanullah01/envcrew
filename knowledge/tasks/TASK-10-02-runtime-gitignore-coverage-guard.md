@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Add defense-in-depth `.gitignore` secret-coverage verification (`Finding 3 [Medium]`): when operating inside a Git repository (`repo_root/.git` exists), refuse to `lock` or `unlock` plaintext secrets unless `.gitignore` ignores `.env` and `.env.*` (and does not negate plaintext files), directing the user to run `envlock init`.
+Add defense-in-depth `.gitignore` secret-coverage verification (`Finding 3 [Medium]`): when operating inside a Git repository (`repo_root/.git` exists), refuse to `lock` or `unlock` plaintext secrets unless `.gitignore` ignores `.env` and `.env.*` (and does not negate plaintext files), directing the user to run `envcrew init`.
 
 ## 2. Implementation Checklist
 
 - [x] Implement `git::verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitError>` in `src/git.rs` (no-op when `.git` is absent so standalone/non-Git directories continue working; strict `.env` + `.env.*` verification when `.git` exists).
 - [x] Invoke `git::verify_gitignore_protects_secrets(repo_root)?` at the start of `commands::lock::run_in` and `commands::unlock` before reading or writing plaintext secrets.
-- [x] Add unit & CLI tests (`TC-10-02`) verifying refusal inside an unguarded `.git` repo and clean execution after `envlock init` or in non-Git directories.
+- [x] Add unit & CLI tests (`TC-10-02`) verifying refusal inside an unguarded `.git` repo and clean execution after `envcrew init` or in non-Git directories.
 
 ## 3. Verification Criteria
 

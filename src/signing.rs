@@ -4,7 +4,7 @@
 //! `age` encryption is anonymous: anyone who knows the recipients' public keys
 //! can produce a valid `.env*.enc`. This module authenticates *who* produced a
 //! ciphertext via a standard `SSHSIG` sidecar (`<encrypted>.sig`) whose
-//! namespace (`envlock-v1:<env>`) binds it to exactly one environment.
+//! namespace (`envcrew-v1:<env>`) binds it to exactly one environment.
 //!
 //! Security invariants enforced in this module:
 //! - `INV-SEC-01`: Zero custom cryptography; delegates to the RustCrypto
@@ -26,17 +26,17 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{self, CryptoError, IdentitySource};
 
-/// Comma-separated `SHA256:...` signer allowlist read by `envlock unlock`.
-pub const ENVLOCK_ALLOWED_SIGNERS_VAR: &str = "ENVLOCK_ALLOWED_SIGNERS";
+/// Comma-separated `SHA256:...` signer allowlist read by `envcrew unlock`.
+pub const ENVCREW_ALLOWED_SIGNERS_VAR: &str = "ENVCREW_ALLOWED_SIGNERS";
 
 /// Versioned `SSHSIG` namespace prefix; the environment name is appended.
-const NAMESPACE_PREFIX: &str = "envlock-v1:";
+const NAMESPACE_PREFIX: &str = "envcrew-v1:";
 
 /// Typed errors for signing-key loading, signing, and verification.
 #[derive(Debug, Error)]
 pub enum SigningError {
     #[error(
-        "no signing key found; tried --identity, ENVLOCK_IDENTITY, and ~/.ssh/id_ed25519 (signing requires an `ssh-ed25519` private key)"
+        "no signing key found; tried --identity, ENVCREW_IDENTITY, and ~/.ssh/id_ed25519 (signing requires an `ssh-ed25519` private key)"
     )]
     NoSigningKey,
     #[error(
@@ -110,7 +110,7 @@ pub fn parse_fingerprint(raw: &str) -> Result<String, SigningError> {
         .ok_or_else(|| SigningError::InvalidFingerprint(trimmed.to_string()))
 }
 
-/// Resolve the private signing key path: `--identity`, then `ENVLOCK_IDENTITY`,
+/// Resolve the private signing key path: `--identity`, then `ENVCREW_IDENTITY`,
 /// then `<home>/.ssh/id_ed25519`. Explicit sources never fall through.
 pub fn resolve_signing_key_path(
     cli_identity: Option<&Path>,
@@ -128,7 +128,7 @@ pub fn resolve_signing_key_path(
             Some("") => None,
             Some(text) if text.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-") => {
                 return Err(SigningError::UnsupportedSigningKey(
-                    "the `age` X25519 key in ENVLOCK_IDENTITY".to_string(),
+                    "the `age` X25519 key in ENVCREW_IDENTITY".to_string(),
                 ));
             }
             Some(text) => Some(crypto::env_identity_file(Path::new(text))?),

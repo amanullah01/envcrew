@@ -1,15 +1,15 @@
 # Security Policy
 
-`envlock` protects application secrets, so we take vulnerability reports seriously.
+`envcrew` protects application secrets, so we take vulnerability reports seriously.
 
 ## Supported Versions
 
 | Version | Supported |
 | :--- | :--- |
-| `0.3.x` | Yes |
-| `0.2.x` | No (upgrade to `>= 0.3.0`) |
-| `0.1.x` | No (upgrade to `>= 0.3.0`) |
-| `< 0.1` | No (pre-release development builds) |
+| `envcrew` `0.4.x` | Yes |
+| `envlock` `0.3.x` and older | No ([upgrade to `envcrew`](./README.md#upgrading-from-envlock)) |
+
+`envlock` is the old name of this project. It gets no more updates or security fixes.
 
 ## Reporting a Vulnerability
 
@@ -17,12 +17,12 @@
 
 Report privately through one of these channels:
 
-1. **GitHub Private Vulnerability Reporting (preferred):** open the repository's **Security** tab and choose **Report a vulnerability** (https://github.com/amanullah01/envlock/security/advisories/new).
-2. **Email:** `amancse.aiub@gmail.com` with the subject line `envlock security report`.
+1. **GitHub Private Vulnerability Reporting (preferred):** open the repository's **Security** tab and choose **Report a vulnerability** (https://github.com/amanullah01/envcrew/security/advisories/new).
+2. **Email:** `amancse.aiub@gmail.com` with the subject line `envcrew security report`.
 
 Please include:
 
-- the `envlock` version (`envlock --version`) and your OS,
+- the `envcrew` version (`envcrew --version`) and your OS,
 - a description of the issue and its impact,
 - step-by-step reproduction instructions or a proof of concept,
 - any suggested fix or mitigation.
@@ -39,16 +39,16 @@ Never include real secrets, private keys, or production `.env` files in a report
 
 In scope:
 
-- encryption, decryption, or identity discovery flaws in `envlock`,
+- encryption, decryption, or identity discovery flaws in `envcrew`,
 - bypasses of the recipient allowlist (for example, getting `age1plugin…`, `ecdsa-*`, or `sk-*` keys accepted),
-- network access outside `envlock add @user`,
+- network access outside `envcrew add @user`,
 - plaintext secret leakage through errors, logs, diffs, `.env.example`, file permissions, or the pre-commit hook,
-- path traversal or symlink attacks against files `envlock` writes.
+- path traversal or symlink attacks against files `envcrew` writes.
 
 Out of scope:
 
 - compromise of a recipient's own private key or machine,
-- secrets already present in Git history before `envlock remove` and re-locking (see the *Offboarding* note in the README; rotate those credentials),
+- secrets already present in Git history before `envcrew remove` and re-locking (see the *Offboarding* note in the README; rotate those credentials),
 - vulnerabilities in upstream crates that should be reported upstream (we still welcome a heads-up).
 
 ## Security Design

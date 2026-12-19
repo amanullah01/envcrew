@@ -19,7 +19,7 @@ Wire `local_keys` (`F1`) and `--strip-comments` / `strict_example` (`N8`) into `
 
 - [x] Add `--strip-comments` to `Commands::Lock` in `src/cli.rs`.
 - [x] In `src/commands/lock.rs`:
-  - Generate `.env.example` with all keys (including `local_keys` as empty `KEY=`) so `envlock check --ci` stays 100% consistent, honoring `strip_comments || profile.strict_example`.
+  - Generate `.env.example` with all keys (including `local_keys` as empty `KEY=`) so `envcrew check --ci` stays 100% consistent, honoring `strip_comments || profile.strict_example`.
   - When `profile.local_keys` is non-empty, strip `local_keys` via `env_parser::strip_local_keys_for_encryption` into a `Zeroizing<String>` buffer before calling `crypto::encrypt_armored`, and display the excluded key names on `stdout`.
 - [x] In `src/commands/unlock.rs`:
   - When `profile.local_keys` is non-empty, merge decrypted shared keys with any existing `local_keys` in `paths.file` inside a `Zeroizing<String>` buffer.

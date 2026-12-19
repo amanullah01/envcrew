@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Run full unit and CLI test verification for `FEAT-06` (`src/github.rs`, `envlock add`, `envlock remove`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
+Run full unit and CLI test verification for `FEAT-06` (`src/github.rs`, `envcrew add`, `envcrew remove`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
 
 ## 2. Implementation & Gate Checklist
 
 - [x] Verify unit & CLI tests for GitHub key filtering, invalid handles, `.pub` & inline `add`, `--env prod`, `remove`, and `remove --all`.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
-- [x] Sync `README.md` (`FEAT-06` status & `envlock add`/`remove` usage), `FEAT-06`, `TASK-06-01..04`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
+- [x] Sync `README.md` (`FEAT-06` status & `envcrew add`/`remove` usage), `FEAT-06`, `TASK-06-01..04`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
 - [x] Push `feat/FEAT-06-recipient-management` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria

@@ -1,12 +1,12 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use envlock::cli::Cli;
+use envcrew::cli::Cli;
 use owo_colors::OwoColorize;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match envlock::run(cli) {
+    match envcrew::run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let mut chain = err.chain();

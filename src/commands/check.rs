@@ -1,4 +1,4 @@
-//! Handler for `envlock check [--env <ENV>] [--ci]` (`FEAT-08`).
+//! Handler for `envcrew check [--env <ENV>] [--ci]` (`FEAT-08`).
 //!
 //! Compares keys between `.env.example` and `.env` (or the target environment's
 //! configured/default files) 100% offline (`INV-SEC-03`), never printing
@@ -10,34 +10,34 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::config::{ConfigError, EnvProfile, EnvlockConfig};
+use crate::config::{ConfigError, EnvProfile, EnvcrewConfig};
 use crate::crypto;
 use crate::diff;
 
-/// Execute `envlock check` against the current working directory.
+/// Execute `envcrew check` against the current working directory.
 pub fn run(env: String, ci: bool) -> Result<()> {
     let repo_root =
         std::env::current_dir().context("failed to determine current working directory")?;
     run_in(&repo_root, &env, ci)
 }
 
-/// Execute `envlock check` inside `repo_root`, writing output to `stdout`.
+/// Execute `envcrew check` inside `repo_root`, writing output to `stdout`.
 pub fn run_in(repo_root: &Path, env: &str, ci: bool) -> Result<()> {
     let use_color = !ci && std::env::var_os("NO_COLOR").is_none() && io::stdout().is_terminal();
     let mut stdout = io::stdout().lock();
     run_in_with_writer(repo_root, env, use_color, &mut stdout)
 }
 
-/// Execute `envlock check` inside `repo_root` with explicit color gating and writer.
+/// Execute `envcrew check` inside `repo_root` with explicit color gating and writer.
 pub fn run_in_with_writer<W: Write>(
     repo_root: &Path,
     env: &str,
     use_color: bool,
     out: &mut W,
 ) -> Result<()> {
-    let config_path = EnvlockConfig::path_in(repo_root);
+    let config_path = EnvcrewConfig::path_in(repo_root);
     crypto::ensure_path_within_repo(repo_root, &config_path)
-        .context("unsafe `.envlock.toml` path")?;
+        .context("unsafe `.envcrew.toml` path")?;
 
     let (env_path, example_path) = resolve_check_paths(repo_root, env)?;
 
@@ -78,12 +78,12 @@ pub fn run_in_with_writer<W: Write>(
 }
 
 fn resolve_check_paths(repo_root: &Path, env: &str) -> Result<(PathBuf, PathBuf)> {
-    match EnvlockConfig::load_from_dir(repo_root) {
+    match EnvcrewConfig::load_from_dir(repo_root) {
         Ok(config) => {
             let paths = config
                 .resolve_env_profile(repo_root, env)
                 .with_context(|| {
-                    format!("failed to resolve environment `{env}` from `.envlock.toml`")
+                    format!("failed to resolve environment `{env}` from `.envcrew.toml`")
                 })?;
             let example_path = resolve_example_path(repo_root, env, paths.example);
             Ok((paths.file, example_path))
@@ -96,7 +96,7 @@ fn resolve_check_paths(repo_root: &Path, env: &str) -> Result<(PathBuf, PathBuf)
                 resolve_example_path(repo_root, env, profile.example.map(|p| repo_root.join(p)));
             Ok((env_path, example_path))
         }
-        Err(err) => Err(err).context("failed to load `.envlock.toml`"),
+        Err(err) => Err(err).context("failed to load `.envcrew.toml`"),
     }
 }
 
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn respects_envlock_toml_profiles_and_rejects_unknown_env() {
+    fn respects_envcrew_toml_profiles_and_rejects_unknown_env() {
         let dir = TempDir::new().expect("tempdir");
         let config_toml = r#"version = 1
 
@@ -230,7 +230,7 @@ encrypted = ".env.staging.enc"
 example = ".env.staging.example"
 recipients = ["alice"]
 "#;
-        fs::write(dir.path().join(".envlock.toml"), config_toml).expect("write config");
+        fs::write(dir.path().join(".envcrew.toml"), config_toml).expect("write config");
         fs::write(dir.path().join(".env.staging.example"), "API_URL=\n").expect("write example");
         fs::write(
             dir.path().join(".env.staging"),
@@ -244,7 +244,7 @@ recipients = ["alice"]
 
         let mut out_err = Vec::new();
         let err = run_in_with_writer(dir.path(), "prod", false, &mut out_err)
-            .expect_err("undefined env in .envlock.toml must fail");
+            .expect_err("undefined env in .envcrew.toml must fail");
         assert!(err.to_string().contains("failed to resolve environment"));
     }
 

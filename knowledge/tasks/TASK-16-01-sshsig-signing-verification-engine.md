@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`features = ["ed25519", "encryption", "std"]`) to create and verify OpenSSH `SSHSIG` detached signatures bound to environment namespace `envlock-v1:<env>` (`Finding N2 [High]`, `INV-SEC-01`, `INV-SEC-04`).
+Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`features = ["ed25519", "encryption", "std"]`) to create and verify OpenSSH `SSHSIG` detached signatures bound to environment namespace `envcrew-v1:<env>` (`Finding N2 [High]`, `INV-SEC-01`, `INV-SEC-04`).
 
 ## 2. Implementation Checklist
 
@@ -21,8 +21,8 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 - [x] Implement `src/signing.rs` (`pub mod signing;` in `src/lib.rs`) with `SigningError` (`thiserror`):
   - Load `ssh-ed25519` OpenSSH private key (supporting passphrase decryption via `Zeroizing<String>` callback; reporting an actionable error if the user supplies an `age1...` X25519 or `ssh-rsa` key for signing).
   - Compute the signer's OpenSSH `SHA256:<unpadded_b64>` public-key fingerprint (`crypto::compute_fingerprint` bit-identical).
-  - Produce LF-normalized `-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----` over `ciphertext: &[u8]` using `HashAlg::Sha512` and namespace `format!("envlock-v1:{env_name}")`.
-  - Verify a detached `SSHSIG` signature against `ciphertext`, `envlock-v1:{env_name}`, and a non-empty `allowed_signers: &BTreeSet<String>` fingerprint set, returning the verified signer's `SHA256:...` fingerprint.
+  - Produce LF-normalized `-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----` over `ciphertext: &[u8]` using `HashAlg::Sha512` and namespace `format!("envcrew-v1:{env_name}")`.
+  - Verify a detached `SSHSIG` signature against `ciphertext`, `envcrew-v1:{env_name}`, and a non-empty `allowed_signers: &BTreeSet<String>` fingerprint set, returning the verified signer's `SHA256:...` fingerprint.
 
 ## 3. Verification Criteria
 
@@ -32,5 +32,5 @@ Implement `src/signing.rs` using the audited RustCrypto `ssh-key` crate (`featur
 
 * **Status:** `COMPLETED`
 * **Completed Items:** Added `src/signing.rs`, `tests/signing_ssh.rs` and the `ssh-key` `0.7` dependency (`0.6` fails `cargo audit`, `RUSTSEC-2026-0387`); raised MSRV to `1.89`.
-* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envlock/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
+* **Next Exact Resume Step:** PR [#37](https://github.com/amanullah01/envcrew/pull/37) is merged; start `FEAT-17` (`TASK-17-01`).
 * **Last Updated:** `2026-12-17`

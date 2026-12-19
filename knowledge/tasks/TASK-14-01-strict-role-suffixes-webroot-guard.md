@@ -13,12 +13,12 @@
 
 ## 1. Objective
 
-Remediate **Finding N1 (High)** by preventing a hostile `.envlock.toml` from targeting executable/web extensions (e.g., `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`) or HTTP public document-root directories (`public/`, `www/`, `htdocs/`, `wwwroot/`, `webroot/`, `cgi-bin/`, `static/`).
+Remediate **Finding N1 (High)** by preventing a hostile `.envcrew.toml` from targeting executable/web extensions (e.g., `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`) or HTTP public document-root directories (`public/`, `www/`, `htdocs/`, `wwwroot/`, `webroot/`, `cgi-bin/`, `static/`).
 
 ## 2. Implementation Checklist
 
-- [x] Define `is_safe_env_suffix(s: &str) -> bool` in `src/config.rs`: length `1..=32`, `[A-Za-z0-9_-]` only (**no dots**, defeating Apache `mod_mime` multi-extension attacks like `.env.php.prod`), and rejecting `FORBIDDEN_ROLE_SUFFIXES` (including `php*` prefix variants, `phtml`, `phar`, `inc`, `cgi`, `fcgi`, `pl`, `py`, `pyc`, `rb`, `erb`, `sh`, `bash`, `zsh`, `ksh`, `fish`, `csh`, `js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `html`, `htm`, `xhtml`, `shtml`, `svg`, `xml`, `wasm`, `asp`, `aspx`, `jsp`, `jspx`, `ps1`, `psm1`, `bat`, `cmd`, `vbs`, `exe`, `dll`, `so`, `dylib`, `bin`, `jar`, `war`, `htaccess`, `htpasswd`, `conf`, `config`, `ini`, `json`, `yml`, `yaml`, `toml`, `sql`, `enc`, `example`, `sig`, `tmp`, `envlock-tmp`, `bak`, `swp`).
-- [x] Enforce `is_safe_env_suffix` across `validate_env_name` (so `envlock init --env php` fails), `profile.file` (`.env` or `.env.<suffix>`), `profile.encrypted` (`.env.enc` or `.env.<suffix>.enc`), and `profile.example` (`.env.example` or `.env.<suffix>.example`).
+- [x] Define `is_safe_env_suffix(s: &str) -> bool` in `src/config.rs`: length `1..=32`, `[A-Za-z0-9_-]` only (**no dots**, defeating Apache `mod_mime` multi-extension attacks like `.env.php.prod`), and rejecting `FORBIDDEN_ROLE_SUFFIXES` (including `php*` prefix variants, `phtml`, `phar`, `inc`, `cgi`, `fcgi`, `pl`, `py`, `pyc`, `rb`, `erb`, `sh`, `bash`, `zsh`, `ksh`, `fish`, `csh`, `js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `html`, `htm`, `xhtml`, `shtml`, `svg`, `xml`, `wasm`, `asp`, `aspx`, `jsp`, `jspx`, `ps1`, `psm1`, `bat`, `cmd`, `vbs`, `exe`, `dll`, `so`, `dylib`, `bin`, `jar`, `war`, `htaccess`, `htpasswd`, `conf`, `config`, `ini`, `json`, `yml`, `yaml`, `toml`, `sql`, `enc`, `example`, `sig`, `tmp`, `envcrew-tmp`, `bak`, `swp`).
+- [x] Enforce `is_safe_env_suffix` across `validate_env_name` (so `envcrew init --env php` fails), `profile.file` (`.env` or `.env.<suffix>`), `profile.encrypted` (`.env.enc` or `.env.<suffix>.enc`), and `profile.example` (`.env.example` or `.env.<suffix>.example`).
 - [x] Reject `FORBIDDEN_WEB_ROOT_COMPONENTS` (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) in `profile.file` path components while allowing monorepo app folders (`apps/web/.env`, `services/api/.env.staging`).
 
 ## 3. Verification Criteria

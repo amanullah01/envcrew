@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Run full unit and CLI verification for `FEAT-05` (`src/git.rs` + `envlock init`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
+Run full unit and CLI verification for `FEAT-05` (`src/git.rs` + `envcrew init`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
 
 ## 2. Implementation & Gate Checklist
 
-- [x] Verify CLI tests for `envlock init`, `envlock init --hook`, idempotent re-run, and `.gitignore` preservation.
+- [x] Verify CLI tests for `envcrew init`, `envcrew init --hook`, idempotent re-run, and `.gitignore` preservation.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
-- [x] Sync `README.md` (`FEAT-05` status & `envlock init` usage), `FEAT-05`, `TASK-05-01..04`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
+- [x] Sync `README.md` (`FEAT-05` status & `envcrew init` usage), `FEAT-05`, `TASK-05-01..04`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
 - [ ] Push `feat/FEAT-05-init-git-guardrails` and open Git PR targeting `main`.
 
 ## 3. Verification Criteria

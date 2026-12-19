@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Create `src/trust.rs` to store locally approved recipient SHA-256 fingerprints outside the Git repository at `<config_dir>/envlock/trusted.toml` (`Finding 1 [High]`), keyed by canonical repository root path and environment name.
+Create `src/trust.rs` to store locally approved recipient SHA-256 fingerprints outside the Git repository at `<config_dir>/envcrew/trusted.toml` (`Finding 1 [High]`), keyed by canonical repository root path and environment name.
 
 ## 2. Implementation Checklist
 

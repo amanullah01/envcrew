@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in envlock does not work as documented
+description: Something in envcrew does not work as documented
 labels: ["bug"]
 body:
   - type: markdown
@@ -7,13 +7,13 @@ body:
       value: |
         **This issue is public.** Do not paste real secret values, private keys, passphrases, or the contents of a real `.env` file. Replace values with placeholders such as `KEY=example`.
 
-        Found a security vulnerability? Do not open an issue. [Report it privately](https://github.com/amanullah01/envlock/security/advisories/new) instead.
+        Found a security vulnerability? Do not open an issue. [Report it privately](https://github.com/amanullah01/envcrew/security/advisories/new) instead.
   - type: input
     id: version
     attributes:
-      label: envlock version
-      description: Output of `envlock --version`
-      placeholder: envlock 0.3.0
+      label: envcrew version
+      description: Output of `envcrew --version`
+      placeholder: envcrew 0.4.0
     validations:
       required: true
   - type: dropdown
@@ -55,9 +55,9 @@ body:
       label: Steps to reproduce
       description: Exact commands, starting from an empty repository if you can. Use throwaway keys and placeholder values.
       placeholder: |
-        1. envlock init
-        2. envlock add @username
-        3. envlock lock
+        1. envcrew init
+        2. envcrew add @username
+        3. envcrew lock
     validations:
       required: true
   - type: textarea
@@ -70,7 +70,7 @@ body:
     id: context
     attributes:
       label: Anything else?
-      description: For example your shell, your key type (`ssh-ed25519`, `ssh-rsa` or `age1`), or a redacted `.envlock.toml`.
+      description: For example your shell, your key type (`ssh-ed25519`, `ssh-rsa` or `age1`), or a redacted `.envcrew.toml`.
   - type: checkboxes
     id: checks
     attributes:

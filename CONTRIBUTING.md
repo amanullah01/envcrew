@@ -1,6 +1,6 @@
-# Contributing to `envlock`
+# Contributing to `envcrew`
 
-Thanks for helping improve `envlock`. This guide covers local setup, the branch and commit workflow, and what every Pull Request needs. AI agents and maintainers should also follow [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md).
+Thanks for helping improve `envcrew`. This guide covers local setup, the branch and commit workflow, and what every Pull Request needs. AI agents and maintainers should also follow [`AGENTS.md`](./AGENTS.md) and [`knowledge/RULES.md`](./knowledge/RULES.md).
 
 By taking part in this project you agree to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
@@ -12,12 +12,12 @@ By taking part in this project you agree to follow the [Code of Conduct](./CODE_
    rustup toolchain install stable --component rustfmt clippy
    ```
 
-2. Install `git` and OpenSSH's `ssh-keygen` (used only by the test suite to generate throwaway keys; `envlock` itself never shells out).
+2. Install `git` and OpenSSH's `ssh-keygen` (used only by the test suite to generate throwaway keys; `envcrew` itself never shells out).
 3. Clone and build:
 
    ```bash
-   git clone https://github.com/amanullah01/envlock.git
-   cd envlock
+   git clone https://github.com/amanullah01/envcrew.git
+   cd envcrew
    cargo build
    cargo run -- --help
    ```
@@ -30,7 +30,7 @@ No OpenSSL or C toolchain is needed: TLS uses `rustls`.
 | :--- | :--- |
 | `src/cli.rs` | `clap` command definitions |
 | `src/commands/` | One handler per subcommand (`init`, `add`, `remove`, `lock`, `unlock`, `check`) |
-| `src/config.rs` | `.envlock.toml` schema and environment profiles |
+| `src/config.rs` | `.envcrew.toml` schema and environment profiles |
 | `src/env_parser.rs` | Lossless `.env` parser and `.env.example` generator |
 | `src/crypto.rs` | `age` encryption, recipient allowlist, identity discovery, `0600` writer |
 | `src/github.rs` | GitHub `.keys` fetcher (the only module allowed to use the network) |
@@ -67,14 +67,14 @@ Do not delete, weaken, or `#[ignore]` a test to make it pass. Fix the underlying
 
 - No `.unwrap()`, `.expect()`, `panic!`, `todo!`, or `unimplemented!` in production `src/` code. Use `thiserror` in library modules and `anyhow` with `.context(…)` in command handlers. `tests/security_audit.rs` enforces this.
 - No `std::process::Command`: crypto, file, and Git-hook work stays in-process.
-- Network I/O only in `src/github.rs`, and only for `envlock add @user`.
+- Network I/O only in `src/github.rs`, and only for `envcrew add @user`.
 - Never log, print, or interpolate plaintext secret values, including in `Debug` output and test failure messages.
 - Accept LF and CRLF input; always write LF. Use `Path`/`PathBuf` and `dirs`, and guard Unix-only code with `#[cfg(unix)]`.
 - New behavior needs unit tests in the module plus CLI tests under `tests/` that use `assert_cmd`, `tempfile`, and ephemeral keys. Tests must not touch your real `~/.ssh` or network.
 
 ## Reporting Bugs and Requesting Features
 
-[Open an issue](https://github.com/amanullah01/envlock/issues/new/choose) and pick a template. Issues are public, so never paste real secret values, private keys, or a real `.env` file.
+[Open an issue](https://github.com/amanullah01/envcrew/issues/new/choose) and pick a template. Issues are public, so never paste real secret values, private keys, or a real `.env` file.
 
 ## Reporting Security Issues
 

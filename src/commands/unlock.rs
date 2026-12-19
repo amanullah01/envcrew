@@ -1,4 +1,4 @@
-//! `envlock unlock` — offline decryption via the 5-step private identity chain,
+//! `envcrew unlock` — offline decryption via the 5-step private identity chain,
 //! overwrite guard, and restrictive `0o600` secret file output (`FEAT-07` / `TASK-07-02`).
 
 use std::collections::BTreeSet;
@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvlockConfig;
+use crate::config::EnvcrewConfig;
 use crate::env_parser::{self, MergeError};
 use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
@@ -28,13 +28,13 @@ struct EffectiveSigners {
     pin: bool,
 }
 
-/// Execute `envlock unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
+/// Execute `envcrew unlock [--env <ENV>] [--identity <PATH>] [--force]` in the
 /// current working directory.
 pub fn run(env: &str, identity: Option<&Path>, force: bool) -> Result<()> {
     run_with_signers(env, identity, force, &[], None)
 }
 
-/// Execute `envlock unlock` with repeatable `--verify-signer <SHA256:...>`
+/// Execute `envcrew unlock` with repeatable `--verify-signer <SHA256:...>`
 /// fingerprints and an optional `--file` in the current working directory (`FEAT-16`).
 pub fn run_with_signers(
     env: &str,
@@ -47,14 +47,14 @@ pub fn run_with_signers(
     run_in_with_signers(&cwd, env, identity, force, verify_signers, expected_file)
 }
 
-/// Execute `envlock unlock` relative to `repo_root` using the OS home and config
-/// directories and `ENVLOCK_IDENTITY` for fallback identity discovery.
+/// Execute `envcrew unlock` relative to `repo_root` using the OS home and config
+/// directories and `ENVCREW_IDENTITY` for fallback identity discovery.
 pub fn run_in(repo_root: &Path, env: &str, identity: Option<&Path>, force: bool) -> Result<()> {
     run_in_with_signers(repo_root, env, identity, force, &[], None)
 }
 
-/// Execute `envlock unlock` relative to `repo_root`, enforcing the signers from
-/// `verify_signers`, else `ENVLOCK_ALLOWED_SIGNERS`, else the local trust store.
+/// Execute `envcrew unlock` relative to `repo_root`, enforcing the signers from
+/// `verify_signers`, else `ENVCREW_ALLOWED_SIGNERS`, else the local trust store.
 pub fn run_in_with_signers(
     repo_root: &Path,
     env: &str,
@@ -66,9 +66,9 @@ pub fn run_in_with_signers(
     let home_dir = dirs::home_dir();
     let config_dir = dirs::config_dir();
 
-    // Distinguish `clap` populating `Unlock::identity` from `ENVLOCK_IDENTITY`
+    // Distinguish `clap` populating `Unlock::identity` from `ENVCREW_IDENTITY`
     // versus an explicit `--identity` flag (including `--identity ""`).
-    let env_identity_os = std::env::var_os(crypto::ENVLOCK_IDENTITY_VAR);
+    let env_identity_os = std::env::var_os(crypto::ENVCREW_IDENTITY_VAR);
     let env_identity = env_identity_os.as_deref().and_then(|s| s.to_str());
     let cli_identity = match identity {
         Some(p) if env_identity_os.as_deref() == Some(p.as_os_str()) && env_identity.is_some() => {
@@ -77,7 +77,7 @@ pub fn run_in_with_signers(
         other => other,
     };
 
-    let env_signers = std::env::var_os(signing::ENVLOCK_ALLOWED_SIGNERS_VAR);
+    let env_signers = std::env::var_os(signing::ENVCREW_ALLOWED_SIGNERS_VAR);
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -106,7 +106,7 @@ pub fn run_in_with_signers(
 }
 
 /// Deterministic, dependency-injected `unlock` handler accepting explicit
-/// `home_dir` and `config_dir` paths (ignoring process `ENVLOCK_IDENTITY`)
+/// `home_dir` and `config_dir` paths (ignoring process `ENVCREW_IDENTITY`)
 /// so tests run isolated across platforms.
 pub fn run_in_with_home(
     repo_root: &Path,
@@ -138,7 +138,7 @@ pub fn run_in_with_home(
     )
 }
 
-/// Deterministic, testable implementation of `envlock unlock` accepting explicit
+/// Deterministic, testable implementation of `envcrew unlock` accepting explicit
 /// `home_dir`, `config_dir` (used for both identity discovery and trust-store path
 /// checks), and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
@@ -213,7 +213,7 @@ fn run_in_with_env(
     writer: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<()> {
-    let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let config = EnvcrewConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
 
@@ -237,7 +237,7 @@ fn run_in_with_env(
     if !path_changes.is_empty() {
         writeln!(
             stderr,
-            "{} `.envlock.toml` paths for environment `{env}` diverge from locally pinned paths:",
+            "{} `.envcrew.toml` paths for environment `{env}` diverge from locally pinned paths:",
             "warning:".yellow().bold()
         )?;
         for change in &path_changes {
@@ -245,12 +245,12 @@ fn run_in_with_env(
         }
         if force {
             bail!(
-                "refusing to unlock `{env}` with `--force` because `.envlock.toml` paths diverged from locally pinned paths; inspect `.envlock.toml` and run `envlock trust --env {env}`"
+                "refusing to unlock `{env}` with `--force` because `.envcrew.toml` paths diverged from locally pinned paths; inspect `.envcrew.toml` and run `envcrew trust --env {env}`"
             );
         }
         write!(
             writer,
-            "Accept changed paths in `.envlock.toml` for environment '{env}' and continue unlock? [y/N]: "
+            "Accept changed paths in `.envcrew.toml` for environment '{env}' and continue unlock? [y/N]: "
         )?;
         writer.flush()?;
 
@@ -259,7 +259,7 @@ fn run_in_with_env(
         let normalized = answer.trim().to_ascii_lowercase();
         if read_bytes == 0 || (normalized != "y" && normalized != "yes") {
             bail!(
-                "aborted — `.envlock.toml` paths for environment `{env}` diverged from pinned paths (inspect `.envlock.toml` and run `envlock trust --env {env}`)"
+                "aborted — `.envcrew.toml` paths for environment `{env}` diverged from pinned paths (inspect `.envcrew.toml` and run `envcrew trust --env {env}`)"
             );
         }
     }
@@ -275,7 +275,7 @@ fn run_in_with_env(
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             return Err(anyhow!(
-                "encrypted environment file `{}` not found — run `envlock lock` first",
+                "encrypted environment file `{}` not found — run `envcrew lock` first",
                 paths.encrypted.display()
             ));
         }
@@ -304,7 +304,7 @@ fn run_in_with_env(
             let signature = match fs::read(&signature_path) {
                 Ok(bytes) => bytes,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(
-                    "refusing to unlock `{env}`: a signature is required but `{}` is missing (ask an allowed signer to run `envlock lock --env {env} --sign`; only if your team stopped signing on purpose, run `envlock trust --env {env} --allow-unsigned`)",
+                    "refusing to unlock `{env}`: a signature is required but `{}` is missing (ask an allowed signer to run `envcrew lock --env {env} --sign`; only if your team stopped signing on purpose, run `envcrew trust --env {env} --allow-unsigned`)",
                     signature_path.display()
                 ),
                 Err(err) => {
@@ -317,7 +317,7 @@ fn run_in_with_env(
             let signer = signing::verify_detached(&signature, &ciphertext, env, &signers.allowed)
                 .with_context(|| {
                     format!(
-                        "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
+                        "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
                         paths.encrypted.display()
                     )
                 })?;
@@ -534,7 +534,7 @@ fn merge_local_keys(
 /// Handle ciphertext that still carries values for `local_keys`.
 ///
 /// `lock` never writes those, so either a key became local after the last lock,
-/// or someone edited the unsigned `.envlock.toml` to hide a shared value (for
+/// or someone edited the unsigned `.envcrew.toml` to hide a shared value (for
 /// example to block a rotation). With a verified signature this is an error:
 /// unsigned settings must not override signed content.
 fn reject_hidden_shared_values(
@@ -559,12 +559,12 @@ fn reject_hidden_shared_values(
     let names = hidden.join(", ");
     if signature_verified {
         bail!(
-            "refusing to unlock `{env}`: the signed file has shared values for {names}, but `.envlock.toml` lists them in `local_keys`; check `git log -p .envlock.toml`, and if the change is intended, ask an allowed signer to lock again"
+            "refusing to unlock `{env}`: the signed file has shared values for {names}, but `.envcrew.toml` lists them in `local_keys`; check `git log -p .envcrew.toml`, and if the change is intended, ask an allowed signer to lock again"
         );
     }
     writeln!(
         stderr,
-        "{} ignoring shared values for {names}, which `.envlock.toml` lists in `local_keys`; if that is intended, run `envlock lock --env {env}` again",
+        "{} ignoring shared values for {names}, which `.envcrew.toml` lists in `local_keys`; if that is intended, run `envcrew lock --env {env}` again",
         "warning:".yellow().bold()
     )?;
     Ok(())
@@ -586,7 +586,7 @@ fn is_same_document(existing: &[u8], merged: &[u8]) -> bool {
 }
 
 /// Parse `--verify-signer` flags, else the comma-separated
-/// `ENVLOCK_ALLOWED_SIGNERS` value, into an explicit allowlist. Any malformed
+/// `ENVCREW_ALLOWED_SIGNERS` value, into an explicit allowlist. Any malformed
 /// entry is an error so a typo can never weaken verification.
 fn parse_explicit_signers(
     cli_signers: &[String],
@@ -604,7 +604,7 @@ fn parse_explicit_signers(
     let Some(raw) = env_signers else {
         return Ok(None);
     };
-    let var = signing::ENVLOCK_ALLOWED_SIGNERS_VAR;
+    let var = signing::ENVCREW_ALLOWED_SIGNERS_VAR;
     let text = raw
         .to_str()
         .ok_or_else(|| anyhow!("`{var}` is not valid UTF-8"))?;
@@ -625,12 +625,12 @@ fn parse_explicit_signers(
 
 /// Decide whether a signature is required and by whom (`None` = not required).
 ///
-/// Out-of-repo sources always win. Keys from `.envlock.toml` are consulted only
+/// Out-of-repo sources always win. Keys from `.envcrew.toml` are consulted only
 /// when nothing outside the repository demands a signature, because an attacker
 /// with push access controls that file.
 fn effective_signers(
     repo_root: &Path,
-    config: &EnvlockConfig,
+    config: &EnvcrewConfig,
     env: &str,
     signature_path: &Path,
     explicit_signers: Option<&BTreeSet<String>>,
@@ -652,7 +652,7 @@ fn effective_signers(
         .context("failed to check local trust store for moved projects")?
     {
         bail!(
-            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envlock trust --env {env} --require-signature --allow-signer <SHA256:...>` here"
+            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envcrew trust --env {env} --require-signature --allow-signer <SHA256:...>` here"
         );
     }
 
@@ -661,7 +661,7 @@ fn effective_signers(
     if policy.is_active() {
         if policy.allowed_signers.is_empty() {
             bail!(
-                "refusing to unlock `{env}`: a signature is required but no signer is allowed (run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`)"
+                "refusing to unlock `{env}`: a signature is required but no signer is allowed (run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)"
             );
         }
         return enforced(policy.allowed_signers);
@@ -679,7 +679,7 @@ fn effective_signers(
             .context("failed to check local trust store for related projects")?
         {
             bail!(
-                "refusing to unlock `{env}`: `{other}` in the same Git repository requires signatures, but this directory has no signer policy; run `envlock trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here, or `--allow-unsigned` if this project is unsigned on purpose"
+                "refusing to unlock `{env}`: `{other}` in the same Git repository requires signatures, but this directory has no signer policy; run `envcrew trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here, or `--allow-unsigned` if this project is unsigned on purpose"
             );
         }
     }
@@ -689,13 +689,13 @@ fn effective_signers(
 
     writeln!(
         stderr,
-        "{} no local signer policy for `{env}`; checking the signature against recipients in `.envlock.toml` only (pass `--verify-signer` or run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
+        "{} no local signer policy for `{env}`; checking the signature against recipients in `.envcrew.toml` only (pass `--verify-signer` or run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
         "warning:".yellow().bold()
     )?;
     let recipients = config.resolve_env_recipient_keys(env)?;
     enforced(
         signing::signing_capable(&recipients)
-            .context("invalid recipient key in `.envlock.toml`")?,
+            .context("invalid recipient key in `.envcrew.toml`")?,
     )
 }
 
@@ -703,7 +703,7 @@ fn effective_signers(
 /// can sign, so a later push cannot strip the signature unnoticed.
 fn pin_signers(
     repo_root: &Path,
-    config: &EnvlockConfig,
+    config: &EnvcrewConfig,
     env: &str,
     trusted: &BTreeSet<String>,
     signer: &str,
@@ -733,7 +733,7 @@ mod tests {
         let pub_key = id.to_public().to_string();
         let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
 
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("dev", "alice", &pub_key)
             .expect("upsert");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -789,16 +789,16 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
-        // Also test Step 5 (<config_dir>/envlock/key.txt) via run_in_with_home
+        // Also test Step 5 (<config_dir>/envcrew/key.txt) via run_in_with_home
         fs::remove_file(dir.path().join(".env")).expect("remove .env");
         let cfg_dir = TempDir::new().expect("cfg_dir");
-        let envlock_cfg = cfg_dir.path().join("envlock");
-        fs::create_dir_all(&envlock_cfg).expect("mkdir");
-        fs::write(envlock_cfg.join("key.txt"), id.to_string().expose_secret())
+        let envcrew_cfg = cfg_dir.path().join("envcrew");
+        fs::create_dir_all(&envcrew_cfg).expect("mkdir");
+        fs::write(envcrew_cfg.join("key.txt"), id.to_string().expose_secret())
             .expect("write config key");
 
         run_in_with_home(dir.path(), None, Some(cfg_dir.path()), "dev", None, false)
-            .expect("unlock via config_dir/envlock/key.txt");
+            .expect("unlock via config_dir/envcrew/key.txt");
         assert_eq!(fs::read(dir.path().join(".env")).expect("read"), raw_env);
     }
 
@@ -922,8 +922,8 @@ mod tests {
         let key_path = key_dir.path().join("key.txt");
         fs::write(&key_path, id.to_string().expose_secret()).expect("write key");
 
-        // Mutate profile.file in .envlock.toml from `.env` to `.env.hijacked`.
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        // Mutate profile.file in .envcrew.toml from `.env` to `.env.hijacked`.
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.env.get_mut("dev").expect("dev").file = PathBuf::from(".env.hijacked");
         cfg.save_to_dir(dir.path()).expect("save");
 
@@ -942,7 +942,7 @@ mod tests {
             &mut err,
         )
         .expect_err("--force must refuse mutated pinned paths");
-        assert!(err_force.to_string().contains("envlock trust"));
+        assert!(err_force.to_string().contains("envcrew trust"));
         assert!(!dir.path().join(".env.hijacked").exists());
 
         // Interactive EOF must also abort.

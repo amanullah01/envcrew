@@ -1,7 +1,7 @@
-//! Black-box CLI acceptance tests for `envlock trust` (`FEAT-15` / `TC-15-03`, `TC-15-01`, `TC-11-01`).
+//! Black-box CLI acceptance tests for `envcrew trust` (`FEAT-15` / `TC-15-03`, `TC-15-01`, `TC-11-01`).
 //!
 //! 100% offline: uses ephemeral `age` keys and isolated `TempDir` repositories
-//! with `ENVLOCK_CONFIG_DIR`.
+//! with `ENVCREW_CONFIG_DIR`.
 
 #![allow(deprecated)] // `age::x25519::Identity::generate`
 
@@ -9,9 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use envlock::config::EnvlockConfig;
-use envlock::trust::{canonical_repo_key, trust_store_path, TrustStore};
-use envlock::{crypto, trust};
+use envcrew::config::EnvcrewConfig;
+use envcrew::trust::{canonical_repo_key, trust_store_path, TrustStore};
+use envcrew::{crypto, trust};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
@@ -19,17 +19,17 @@ fn config_dir(repo_root: &Path) -> PathBuf {
     repo_root.join(".test-config")
 }
 
-fn envlock_cmd_with_cfg(repo_root: &Path, cfg_dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("envlock").expect("envlock binary built");
+fn envcrew_cmd_with_cfg(repo_root: &Path, cfg_dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("envcrew").expect("envcrew binary built");
     cmd.current_dir(repo_root);
     cmd.env("NO_COLOR", "1");
-    cmd.env_remove(crypto::ENVLOCK_IDENTITY_VAR);
-    cmd.env(trust::ENVLOCK_CONFIG_DIR_VAR, cfg_dir);
+    cmd.env_remove(crypto::ENVCREW_IDENTITY_VAR);
+    cmd.env(trust::ENVCREW_CONFIG_DIR_VAR, cfg_dir);
     cmd
 }
 
-fn envlock_cmd(repo_root: &Path) -> Command {
-    envlock_cmd_with_cfg(repo_root, &config_dir(repo_root))
+fn envcrew_cmd(repo_root: &Path) -> Command {
+    envcrew_cmd_with_cfg(repo_root, &config_dir(repo_root))
 }
 
 fn generate_age_pub() -> String {
@@ -37,12 +37,12 @@ fn generate_age_pub() -> String {
 }
 
 fn write_config(repo_root: &Path, env_name: &str, recipients: &[(&str, &str)]) {
-    let mut cfg = EnvlockConfig::default();
+    let mut cfg = EnvcrewConfig::default();
     for (alias, key) in recipients {
         cfg.upsert_recipient(env_name, alias, key)
             .expect("upsert recipient");
     }
-    cfg.save_to_dir(repo_root).expect("save .envlock.toml");
+    cfg.save_to_dir(repo_root).expect("save .envcrew.toml");
 }
 
 #[test]
@@ -56,14 +56,14 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
     write_config(repo.path(), "dev", &[("alice", &alice)]);
 
     // 1. `--status` and `--revoke` cannot be combined.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status", "--revoke", "alice"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("cannot combine"));
 
     // 2. Fresh clone: `--status` exits 1 and prints `[NEW]` with alias & fingerprint.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
@@ -73,10 +73,10 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
                 .and(predicate::str::contains(&alice_fp)),
         );
 
-    // 3. Interactive `envlock trust` aborts on `n\n` and EOF without creating `trusted.toml`.
+    // 3. Interactive `envcrew trust` aborts on `n\n` and EOF without creating `trusted.toml`.
     let store_path = trust_store_path(Some(&config_dir(repo.path()))).expect("store path");
     for decline in ["n\n", ""] {
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .arg("trust")
             .write_stdin(decline)
             .assert()
@@ -85,8 +85,8 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
         assert!(!store_path.exists());
     }
 
-    // 4. Interactive `envlock trust` succeeds with `y\n`, then `--status` exits 0 with `[TRUSTED]`.
-    envlock_cmd(repo.path())
+    // 4. Interactive `envcrew trust` succeeds with `y\n`, then `--status` exits 0 with `[TRUSTED]`.
+    envcrew_cmd(repo.path())
         .arg("trust")
         .write_stdin("y\n")
         .assert()
@@ -95,7 +95,7 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
             predicate::str::contains("[y/N]:")
                 .and(predicate::str::contains("Updated local trust store")),
         );
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .success()
@@ -105,32 +105,32 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
                 .and(predicate::str::contains(&alice_fp)),
         );
 
-    // Re-running `envlock trust` reports up to date cleanly.
-    envlock_cmd(repo.path())
+    // Re-running `envcrew trust` reports up to date cleanly.
+    envcrew_cmd(repo.path())
         .arg("trust")
         .assert()
         .success()
         .stdout(predicate::str::contains("already up to date"));
 
     // 5. `--revoke <alias>` revokes offline and errors when revoking an untrusted alias.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--revoke", "alice"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Revoked local trust for `alice`"));
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--revoke", "alice"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("not trusted"));
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
         .stdout(predicate::str::contains("NEW"));
 
     // 6. Fresh-clone `--yes` re-seeds `New` recipients without prompting.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .assert()
         .success()
@@ -139,7 +139,7 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
     // 7. Key swap on `alice`: `--status` exits 1 (`KEY CHANGED`), and `trust --yes` STILL
     //    requires typing `alice` verbatim (`y\n` and EOF are rejected!).
     write_config(repo.path(), "dev", &[("alice", &alice_rotated)]);
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
@@ -150,7 +150,7 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
         );
 
     for bad in ["y\n", ""] {
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .args(["trust", "--yes"])
             .write_stdin(bad)
             .assert()
@@ -163,14 +163,14 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
     }
 
     // Typing `"alice\n"` confirms KeyChanged even with `--yes` (and interactively without `--yes`).
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .write_stdin("alice\n")
         .assert()
         .success()
         .stdout(predicate::str::contains("Updated local trust store"));
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .success()
@@ -182,33 +182,33 @@ fn tc_15_03_trust_status_onboarding_key_changed_and_revoke() {
 #[test]
 fn tc_15_03_trust_status_handles_empty_recipients_and_path_change() {
     let repo = TempDir::new().expect("repo");
-    let mut cfg = EnvlockConfig::default();
+    let mut cfg = EnvcrewConfig::default();
     cfg.env.insert(
         "empty".to_string(),
-        envlock::config::EnvProfile::for_env("empty"),
+        envcrew::config::EnvProfile::for_env("empty"),
     );
     cfg.save_to_dir(repo.path()).expect("save config");
 
     // Empty recipients list should render cleanly with exit 0 when no prior diverging pin exists.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--env", "empty", "--status"])
         .assert()
         .success()
         .stdout(predicate::str::contains("(no recipients)"));
 
-    // Seed trust on `dev` with a recipient, then mutate `profile.encrypted` in `.envlock.toml`.
+    // Seed trust on `dev` with a recipient, then mutate `profile.encrypted` in `.envcrew.toml`.
     let alice = generate_age_pub();
     write_config(repo.path(), "dev", &[("alice", &alice)]);
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .assert()
         .success();
 
-    let mut mutated = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    let mut mutated = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
     mutated.env.get_mut("dev").expect("dev").encrypted = PathBuf::from(".env.alt.enc");
     mutated.save_to_dir(repo.path()).expect("save");
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
@@ -241,20 +241,20 @@ fn tc_15_03_directory_isolation_preserved_across_identical_git_remotes() {
     }
 
     // Approve in clone_a only.
-    envlock_cmd_with_cfg(clone_a.path(), shared_cfg.path())
+    envcrew_cmd_with_cfg(clone_a.path(), shared_cfg.path())
         .args(["trust", "--yes"])
         .assert()
         .success();
 
-    // clone_b shares the exact same `remote.origin.url` and `ENVLOCK_CONFIG_DIR`,
+    // clone_b shares the exact same `remote.origin.url` and `ENVCREW_CONFIG_DIR`,
     // yet MUST NOT inherit clone_a's trust (`TC-11-01` / `N9`).
-    envlock_cmd_with_cfg(clone_b.path(), shared_cfg.path())
+    envcrew_cmd_with_cfg(clone_b.path(), shared_cfg.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
         .stdout(predicate::str::contains("NEW"));
 
-    envlock_cmd_with_cfg(clone_b.path(), shared_cfg.path())
+    envcrew_cmd_with_cfg(clone_b.path(), shared_cfg.path())
         .args(["lock", "--yes"])
         .assert()
         .code(1);
@@ -273,7 +273,7 @@ fn tc_15_01_cli_migrates_legacy_v1_trust_store_to_v2_seamlessly() {
 
     // Seed a legacy `version = 1` trusted.toml file on disk.
     let store_path = trust_store_path(Some(&cfg_dir)).expect("store path");
-    fs::create_dir_all(store_path.parent().expect("parent")).expect("mkdir envlock config");
+    fs::create_dir_all(store_path.parent().expect("parent")).expect("mkdir envcrew config");
     let repo_key = canonical_repo_key(repo.path()).expect("repo key");
     let legacy_v1 = format!(
         "version = 1\n\n[repos.{:?}]\ndev = [{:?}]\n",
@@ -281,8 +281,8 @@ fn tc_15_01_cli_migrates_legacy_v1_trust_store_to_v2_seamlessly() {
     );
     fs::write(&store_path, legacy_v1).expect("write v1 trusted.toml");
 
-    // `envlock lock` (non-interactive, empty stdin) must succeed without prompting!
-    envlock_cmd(repo.path())
+    // `envcrew lock` (non-interactive, empty stdin) must succeed without prompting!
+    envcrew_cmd(repo.path())
         .arg("lock")
         .write_stdin("")
         .assert()
@@ -330,11 +330,11 @@ fn challenge_trust_fingerprint_whitespace_multi_mixed_and_atomic_abort() {
 
     write_config(repo.path(), "dev", &[("alice", &alice)]);
     fs::write(repo.path().join(".env"), "API_KEY=trust_fp_edge\n").expect("write .env");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .assert()
         .success();
-    envlock_cmd(repo.path()).arg("lock").assert().success();
+    envcrew_cmd(repo.path()).arg("lock").assert().success();
 
     let enc_path = repo.path().join(".env.enc");
     let enc_before = fs::read(&enc_path).expect("read .env.enc");
@@ -346,14 +346,14 @@ fn challenge_trust_fingerprint_whitespace_multi_mixed_and_atomic_abort() {
 
     // Empty / whitespace-only --trust-fingerprint must NEVER bypass KeyChanged or New.
     for blank in ["", "   "] {
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .args(["lock", "--yes", "--trust-fingerprint", blank])
             .assert()
             .code(1);
     }
 
     // Passing valid alice_new_fp + wrong_fp still fails Gate 2 because bob is New.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args([
             "lock",
             "--yes",
@@ -368,7 +368,7 @@ fn challenge_trust_fingerprint_whitespace_multi_mixed_and_atomic_abort() {
 
     // Interactive lock with --trust-fingerprint for alice_new_fp only:
     // if user declines bob at Gate 2, NEITHER .env.enc NOR trusted.toml is modified.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["lock", "--trust-fingerprint", &alice_new_fp])
         .write_stdin("n\n")
         .assert()
@@ -380,7 +380,7 @@ fn challenge_trust_fingerprint_whitespace_multi_mixed_and_atomic_abort() {
     // Passing both matching fingerprints (with surrounding whitespace) succeeds cleanly.
     let padded_alice = format!("  {alice_new_fp}  ");
     let padded_bob = format!("\t{bob_fp}\t");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args([
             "lock",
             "--yes",
@@ -394,7 +394,7 @@ fn challenge_trust_fingerprint_whitespace_multi_mixed_and_atomic_abort() {
         .stdout(predicate::str::contains("Locked `dev`"));
     assert_ne!(fs::read(&enc_path).expect("read"), enc_before);
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .success()
@@ -411,18 +411,18 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
 
     write_config(repo.path(), "dev", &[("alice", &alice), ("carol", &carol)]);
     fs::write(repo.path().join(".env"), "API_KEY=gates_1_to_4\n").expect("write .env");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .assert()
         .success();
-    envlock_cmd(repo.path()).arg("lock").assert().success();
+    envcrew_cmd(repo.path()).arg("lock").assert().success();
 
     let store_path = trust_store_path(Some(&config_dir(repo.path()))).expect("store path");
     let trust_before = fs::read_to_string(&store_path).expect("read trust");
 
     // Mutate all 4 dimensions simultaneously:
     // alice = KeyChanged, bob = New, carol = Removed, file/encrypted = PathChange.
-    let mut cfg = EnvlockConfig::default();
+    let mut cfg = EnvcrewConfig::default();
     cfg.upsert_recipient("dev", "alice", &alice_new)
         .expect("upsert alice");
     cfg.upsert_recipient("dev", "bob", &bob)
@@ -435,7 +435,7 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
     fs::write(repo.path().join(".env.alt"), "API_KEY=gates_1_to_4\n").expect("write .env.alt");
 
     // 1. `trust --status` reports all 4 conditions and exits 1.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
@@ -448,7 +448,7 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
 
     // 2. Interactive `lock`: declining at Gate 3 or Gate 4 aborts atomically.
     for input in ["alice\ny\nn\n", "alice\ny\ny\nn\n"] {
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .arg("lock")
             .write_stdin(input)
             .assert()
@@ -458,9 +458,9 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
         assert_eq!(fs::read_to_string(&store_path).expect("read"), trust_before);
     }
 
-    // 3. `envlock trust --yes` on the 4-way combo STILL requires typing `alice`,
+    // 3. `envcrew trust --yes` on the 4-way combo STILL requires typing `alice`,
     //    and succeeds without a secondary `[y/N]` prompt once `alice` is typed.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .write_stdin("y\n")
         .assert()
@@ -468,7 +468,7 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
         .stderr(predicate::str::contains("KEY CHANGED"));
     assert_eq!(fs::read_to_string(&store_path).expect("read"), trust_before);
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .write_stdin("alice\n")
         .assert()
@@ -480,7 +480,7 @@ fn challenge_simultaneous_key_changed_new_removed_and_path_change() {
         );
 
     // After `trust --yes`, `lock` succeeds non-interactively with empty stdin.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .arg("lock")
         .write_stdin("")
         .assert()
@@ -498,7 +498,7 @@ fn challenge_v1_crlf_multi_env_remove_before_lock_and_trust_status() {
     let bob = generate_age_pub();
     let bob_fp = crypto::compute_fingerprint(&bob).expect("bob fp");
 
-    let mut cfg = EnvlockConfig::default();
+    let mut cfg = EnvcrewConfig::default();
     cfg.upsert_recipient("dev", "alice", &alice).expect("dev a");
     cfg.upsert_recipient("dev", "bob", &bob).expect("dev b");
     cfg.upsert_recipient("prod", "bob", &bob).expect("prod b");
@@ -517,14 +517,14 @@ fn challenge_v1_crlf_multi_env_remove_before_lock_and_trust_status() {
     fs::write(&store_path, v1_crlf).expect("write CRLF v1");
 
     // `trust --status` accepts v1 legacy fingerprints cleanly.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status", "--env", "dev"])
         .assert()
         .success()
         .stdout(predicate::str::contains("TRUSTED"));
 
-    // Run `envlock remove bob --env dev` BEFORE `lock`.
-    envlock_cmd(repo.path())
+    // Run `envcrew remove bob --env dev` BEFORE `lock`.
+    envcrew_cmd(repo.path())
         .args(["remove", "bob", "--env", "dev"])
         .assert()
         .success();
@@ -544,12 +544,12 @@ fn challenge_v1_crlf_multi_env_remove_before_lock_and_trust_status() {
         .contains(&bob_fp));
 
     // `lock --env dev` and `lock --env prod --yes` both succeed without prompting.
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["lock", "--env", "dev"])
         .write_stdin("")
         .assert()
         .success();
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["lock", "--env", "prod", "--yes"])
         .assert()
         .success();
@@ -569,28 +569,28 @@ fn challenge_unlock_curdir_prefix_no_false_positive_and_trust_status_edge_cases(
 
     write_config(repo.path(), "dev", &[("alice", &pub_key)]);
     fs::write(repo.path().join(".env"), "CURDIR_TEST=ok\n").expect("write .env");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--yes"])
         .assert()
         .success();
-    envlock_cmd(repo.path()).arg("lock").assert().success();
+    envcrew_cmd(repo.path()).arg("lock").assert().success();
     fs::remove_file(repo.path().join(".env")).expect("remove .env");
 
-    // Change `.env` -> `./.env` and `.env.enc` -> `./.env.enc` in `.envlock.toml`:
+    // Change `.env` -> `./.env` and `.env.enc` -> `./.env.enc` in `.envcrew.toml`:
     // normalize_rel_path must prevent false-positive PathChange in `unlock --force` and `trust --status`.
-    let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
     let dev = cfg.env.get_mut("dev").expect("dev");
     dev.file = PathBuf::from("./.env");
     dev.encrypted = PathBuf::from("./.env.enc");
     cfg.save_to_dir(repo.path()).expect("save");
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .success()
         .stdout(predicate::str::contains("PATH CHANGED").not());
 
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["unlock", "--force", "--identity"])
         .arg(&key_path)
         .assert()
@@ -605,21 +605,21 @@ fn challenge_unlock_curdir_prefix_no_false_positive_and_trust_status_edge_cases(
     let alice_new = generate_age_pub();
     write_config(repo.path(), "dev", &[("alice", &alice_new)]);
     for bad in ["\"alice\"\n", "Alice\n"] {
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .arg("lock")
             .write_stdin(bad)
             .assert()
             .code(1)
             .stderr(predicate::str::contains("KEY CHANGED"));
     }
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .arg("lock")
         .write_stdin(" alice \n")
         .assert()
         .success();
 
     // `recipients = []` after prior trust must report `REMOVED` and exit 1 on `trust --status`.
-    let mut empty_cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+    let mut empty_cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
     empty_cfg
         .env
         .get_mut("dev")
@@ -627,14 +627,14 @@ fn challenge_unlock_curdir_prefix_no_false_positive_and_trust_status_edge_cases(
         .recipients
         .clear();
     empty_cfg.save_to_dir(repo.path()).expect("save");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
         .stdout(predicate::str::contains("REMOVED").and(predicate::str::contains("alice")));
 
-    // Invalid key referenced by an alias in `.envlock.toml` fails cleanly on `trust --status`.
-    let mut bad_key_cfg = EnvlockConfig::default();
+    // Invalid key referenced by an alias in `.envcrew.toml` fails cleanly on `trust --status`.
+    let mut bad_key_cfg = EnvcrewConfig::default();
     bad_key_cfg
         .upsert_recipient(
             "dev",
@@ -643,7 +643,7 @@ fn challenge_unlock_curdir_prefix_no_false_positive_and_trust_status_edge_cases(
         )
         .expect("upsert");
     bad_key_cfg.save_to_dir(repo.path()).expect("save");
-    envlock_cmd(repo.path())
+    envcrew_cmd(repo.path())
         .args(["trust", "--status"])
         .assert()
         .code(1)
@@ -664,7 +664,7 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
         fs::write(&key_path, id.to_string().expose_secret()).expect("write key");
     }
 
-    // 1. Symlinked `<config_dir>/envlock` directory.
+    // 1. Symlinked `<config_dir>/envcrew` directory.
     {
         let repo = TempDir::new().expect("repo");
         let outside = TempDir::new().expect("outside");
@@ -676,7 +676,7 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
 
         let cfg = config_dir(repo.path());
         fs::create_dir_all(&cfg).expect("mkdir cfg");
-        symlink(outside.path(), cfg.join("envlock")).expect("symlink envlock dir");
+        symlink(outside.path(), cfg.join("envcrew")).expect("symlink envcrew dir");
 
         for args in [
             vec!["trust", "--status"],
@@ -685,7 +685,7 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
             vec!["lock", "--yes"],
             vec!["remove", "alice"],
         ] {
-            envlock_cmd(repo.path())
+            envcrew_cmd(repo.path())
                 .args(&args)
                 .assert()
                 .code(1)
@@ -693,7 +693,7 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
         }
 
         fs::remove_file(repo.path().join(".env")).expect("remove .env");
-        envlock_cmd(repo.path())
+        envcrew_cmd(repo.path())
             .args(["unlock", "--force", "--identity"])
             .arg(&key_path)
             .assert()
@@ -721,7 +721,7 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
             vec!["trust", "--revoke", "alice"],
             vec!["lock", "--yes"],
         ] {
-            envlock_cmd(repo.path())
+            envcrew_cmd(repo.path())
                 .args(&args)
                 .assert()
                 .code(1)

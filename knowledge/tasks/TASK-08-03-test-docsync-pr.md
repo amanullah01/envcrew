@@ -1,4 +1,4 @@
-# `TASK-08-03` — Unit & CLI Tests for `envlock check`, Knowledge Doc Sync & Git PR (`FEAT-08`)
+# `TASK-08-03` — Unit & CLI Tests for `envcrew check`, Knowledge Doc Sync & Git PR (`FEAT-08`)
 
 | Field | Value |
 | :--- | :--- |
@@ -13,13 +13,13 @@
 
 ## 1. Objective
 
-Complete feature verification for `FEAT-08` (`src/diff.rs` + `envlock check`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
+Complete feature verification for `FEAT-08` (`src/diff.rs` + `envcrew check`), synchronize impacted `knowledge/` documents, and create the Git PR targeting `main`.
 
 ## 2. Implementation & Gate Checklist
 
 - [x] Verify unit and CLI tests for missing keys (red), extra keys (yellow), mixed LF/CRLF parity, `--env`, and `--ci` exit codes.
 - [x] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
-- [x] Sync `README.md` (`FEAT-08` status & `envlock check` usage), `FEAT-08`, `TASK-08-01..03`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
+- [x] Sync `README.md` (`FEAT-08` status & `envcrew check` usage), `FEAT-08`, `TASK-08-01..03`, `02-PRD.md` / `04-DESIGN.md` (if needed), and `OVERVIEW.md`.
 - [x] Prepare `feat/FEAT-08-drift-checker` for Git PR targeting `main` (PR creation handled by orchestrator).
 
 ## 3. Verification Criteria

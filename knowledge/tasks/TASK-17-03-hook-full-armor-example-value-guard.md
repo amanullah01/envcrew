@@ -20,7 +20,7 @@ Remediate **Finding N7 (Low)** by upgrading `PRE_COMMIT_HOOK_BLOCK` in `src/git.
 - [x] In `PRE_COMMIT_HOOK_BLOCK` (`src/git.rs`):
   - For `*.enc)`: inspect the staged index blob (`git show ":$file"`) with NUL-to-`?` and `\r`-stripping sanitization using POSIX `awk`, requiring line 1 == `-----BEGIN AGE ENCRYPTED FILE-----`, final non-empty line == `-----END AGE ENCRYPTED FILE-----`, at least 1 body line, and every body line matching `^[A-Za-z0-9+/=]+$`.
   - For `*.example)`: inspect the staged index blob and block any assignment matching `^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*[^[:space:]#]` (allowing empty `KEY=` and `KEY= # inline comment`).
-- [x] Ensure `envlock init --hook` idempotently upgrades older `v0.1.0`/`v0.2.0` marker blocks to the new hook cleanly.
+- [x] Ensure `envcrew init --hook` idempotently upgrades older `v0.1.0`/`v0.2.0` marker blocks to the new hook cleanly.
 
 ## 3. Verification Criteria
 

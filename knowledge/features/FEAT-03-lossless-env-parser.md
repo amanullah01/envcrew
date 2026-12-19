@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking — fresh session)* |
 | **Git Branch** | `feat/FEAT-03-lossless-env-parser` |
-| **PR Status** | `MERGED` ([#5](https://github.com/amanullah01/envlock/pull/5), Target: `main`) |
+| **PR Status** | `MERGED` ([#5](https://github.com/amanullah01/envcrew/pull/5), Target: `main`) |
 | **Required Test Cases** | `TC-03-01` .. `TC-03-04` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-01](./FEAT-01-project-scaffold-cli.md) (`TASK-01-04` merged) |
 | **Blocks (Features)** | [FEAT-07](./FEAT-07-lock-unlock-commands.md), [FEAT-08](./FEAT-08-drift-checker.md) |
@@ -42,4 +42,4 @@ Implement `src/env_parser.rs` to parse `.env` and `.env.example` files losslessl
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** Merged to `main` via PR #5; `TC-03-01..04`, `fmt`, `clippy`, and `cargo test` all pass.
-* **PR Link:** [#5](https://github.com/amanullah01/envlock/pull/5)
+* **PR Link:** [#5](https://github.com/amanullah01/envcrew/pull/5)

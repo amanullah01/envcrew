@@ -19,7 +19,7 @@ Run full unit tests and static analysis for `src/config.rs`, synchronize all aff
 
 - [x] Verify 100% of `FEAT-02` unit tests pass (`cargo test config::`).
 - [x] Run `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
-- [x] Sync `README.md` (`FEAT-02` status & `.envlock.toml` reference), `FEAT-02`, `TASK-02-01..04`, `04-DESIGN.md` (if any struct methods changed), and `OVERVIEW.md`.
+- [x] Sync `README.md` (`FEAT-02` status & `.envcrew.toml` reference), `FEAT-02`, `TASK-02-01..04`, `04-DESIGN.md` (if any struct methods changed), and `OVERVIEW.md`.
 - [x] Push `feat/FEAT-02-config-schema` and create Git PR targeting `main`.
 
 ## 3. Verification Criteria
