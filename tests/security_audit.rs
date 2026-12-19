@@ -129,7 +129,12 @@ fn tc_09_04_network_io_confined_to_github_module() {
         violations.join("\n")
     );
 
-    let github = fs::read_to_string(manifest_dir().join("src/github.rs")).expect("read github.rs");
+    // Production lines only: unit tests use a local plain HTTP server.
+    let github = production_lines(&manifest_dir().join("src/github.rs"))
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
         github.contains("https://github.com/"),
         "github.rs must fetch keys over HTTPS from github.com only"
@@ -138,6 +143,20 @@ fn tc_09_04_network_io_confined_to_github_module() {
         !github.contains("http://"),
         "github.rs must never use plain HTTP"
     );
+    for required in [".https_only(true)", ".redirect(redirect::Policy::none())"] {
+        assert!(github.contains(required), "github.rs must set `{required}`");
+    }
+    assert_eq!(
+        github.matches("Client::builder()").count(),
+        1,
+        "github.rs must build its client in one place"
+    );
+    for forbidden in ["Client::new(", "https_only(false)", "blocking::get("] {
+        assert!(
+            !github.contains(forbidden),
+            "github.rs must not use `{forbidden}`"
+        );
+    }
 }
 
 #[test]
