@@ -6,7 +6,7 @@
 | **Status** | `TESTING` |
 | **Recommended Model Tier** | `High-Reasoning` |
 | **Git Branch** | `feat/FEAT-18-rename-envcrew` |
-| **PR Status** | [#](https://github.com/amanullah01/envcrew/pull/) |
+| **PR Status** | [#49](https://github.com/amanullah01/envcrew/pull/49) |
 | **Required Test Cases** | `TC-18-01` .. `TC-18-03` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) |
 | **Depends On (Features)** | [FEAT-17](./FEAT-17-local-keys-hook-comment-hardening.md) |
 | **Blocks (Features)** | `v0.4.0 Release` |
@@ -46,4 +46,4 @@ The name `envlock` is taken on crates.io by another author's `.env` encryption t
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** implemented and passing locally (`2026-12-19`). The upgrade steps were tested with the published `envlock` `0.3.0` Linux binary on a signed repository.
-* **PR Link:** [#](https://github.com/amanullah01/envcrew/pull/)
+* **PR Link:** [#49](https://github.com/amanullah01/envcrew/pull/49)

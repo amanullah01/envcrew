@@ -71,7 +71,7 @@
 | **7** | [FEAT-15](./features/FEAT-15-alias-trust-v2-lock-guards.md) | Alias-Bound Trust Store v2, `trust` CLI & Key-Swap/Lockout Guards | `High-Reasoning` | `feat/FEAT-15-alias-trust-v2-lock-guards` | `FEAT-14` | `FEAT-16..17` (`v0.2.1`) | 4 | `TC-15-01..04` (4) | `COMPLETED` | [#35](https://github.com/amanullah01/envcrew/pull/35) |
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
-| **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `TESTING` | [#](https://github.com/amanullah01/envcrew/pull/) |
+| **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `TESTING` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
 
 ---
 
