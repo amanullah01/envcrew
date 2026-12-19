@@ -179,8 +179,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
+            deb_arch: amd64
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+            deb_arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -221,4 +223,18 @@ jobs:
           for image in alpine:3.20 ubuntu:20.04 debian:11 rockylinux:8; do
             echo "== $image"
             docker run --rm -v "$bin:/usr/local/bin/envcrew:ro" "$image" envcrew --version
+          done
+
+      - name: Install, run and remove the .deb package
+        run: |
+          deb="envcrew-${{ matrix.deb_arch }}.deb"
+          packaging/build-deb.sh "target/${{ matrix.target }}/release/envcrew" "${{ matrix.deb_arch }}" "$deb"
+          for image in debian:11 ubuntu:20.04 ubuntu:24.04; do
+            echo "== $image"
+            docker run --rm -v "$PWD/$deb:/tmp/$deb:ro" "$image" sh -ec "
+              apt-get install -y /tmp/$deb
+              /usr/bin/envcrew --version
+              apt-get remove -y envcrew
+              test ! -e /usr/bin/envcrew
+            "
           done
