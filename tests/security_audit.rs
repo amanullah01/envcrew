@@ -76,7 +76,10 @@ fn rel(path: &Path) -> String {
 fn tc_09_04_unit_tests_come_last_in_every_source_file() {
     let mut checked = 0;
     for file in all_sources() {
-        let text = fs::read_to_string(&file).expect("read source file");
+        // Git may check sources out with CRLF on Windows.
+        let text = fs::read_to_string(&file)
+            .expect("read source file")
+            .replace("\r\n", "\n");
         let Some((_, tests)) = text.split_once("#[cfg(test)]\nmod tests") else {
             continue;
         };
