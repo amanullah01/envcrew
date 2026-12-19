@@ -20,7 +20,7 @@ Wire `src/main.rs` to parse `Cli`, dispatch all 6 subcommands cleanly, format `a
 - [x] Implement `run(cli: Cli) -> anyhow::Result<()>` dispatch skeleton in `src/main.rs` (or `src/lib.rs`).
 - [x] Format top-level errors cleanly (`error: <msg>` + `: <cause>` chain) and return exit code `1` on failure.
 - [x] Ensure zero `.unwrap()` or `.expect()` in `src/main.rs`.
-- [x] Verify `envlock --help` and `envlock --version` via `assert_cmd` smoke test.
+- [x] Verify `envcrew --help` and `envcrew --version` via `assert_cmd` smoke test.
 
 ## 3. Verification Criteria
 

@@ -1,4 +1,4 @@
-//! Black-box CLI & cross-platform integration tests for `envlock init` (`TC-05-03`).
+//! Black-box CLI & cross-platform integration tests for `envcrew init` (`TC-05-03`).
 
 #![allow(deprecated)] // `age::x25519::Identity::generate`
 
@@ -7,16 +7,16 @@ use std::path::Path;
 use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
-use envlock::config::EnvlockConfig;
-use envlock::git::REQUIRED_GITIGNORE_PATTERNS;
+use envcrew::config::EnvcrewConfig;
+use envcrew::git::REQUIRED_GITIGNORE_PATTERNS;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn envlock() -> Command {
-    let mut cmd = Command::cargo_bin("envlock").expect("binary built");
+fn envcrew() -> Command {
+    let mut cmd = Command::cargo_bin("envcrew").expect("binary built");
     // Keep `init` from seeding the developer's real trust store.
     cmd.env(
-        "ENVLOCK_CONFIG_DIR",
+        "ENVCREW_CONFIG_DIR",
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("init-cli-config"),
     );
     cmd
@@ -89,7 +89,7 @@ fn tc_05_03_unix_init_hook_uses_home_ssh_key_and_is_idempotent() {
     fs::create_dir_all(&ssh_dir).expect("create .ssh");
     let pub_key = generate_ephemeral_ssh_ed25519(&ssh_dir, "id_ed25519");
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .env("HOME", fake_home.path())
         .env("USER", "alice")
@@ -97,10 +97,10 @@ fn tc_05_03_unix_init_hook_uses_home_ssh_key_and_is_idempotent() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "initialized `envlock` for environment `dev`",
+            "initialized `envcrew` for environment `dev`",
         ));
 
-    let config = EnvlockConfig::load_from_dir(repo.path()).expect("load .envlock.toml");
+    let config = EnvcrewConfig::load_from_dir(repo.path()).expect("load .envcrew.toml");
     assert_eq!(
         config.recipients.get("alice").map(String::as_str),
         Some(pub_key.as_str())
@@ -112,11 +112,11 @@ fn tc_05_03_unix_init_hook_uses_home_ssh_key_and_is_idempotent() {
 
     assert_gitignore_complete_and_lf(repo.path());
     let hook_before = assert_hook_installed_and_lf(repo.path());
-    let toml_before = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("toml");
+    let toml_before = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("toml");
 
-    // Re-running `envlock init --hook` (even with a different --key) preserves existing recipients.
+    // Re-running `envcrew init --hook` (even with a different --key) preserves existing recipients.
     let other_age = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .env("HOME", fake_home.path())
         .args(["init", "--hook", "--key", &other_age, "--name", "bob"])
@@ -129,7 +129,7 @@ fn tc_05_03_unix_init_hook_uses_home_ssh_key_and_is_idempotent() {
             "preserving existing recipients unchanged",
         ));
 
-    let toml_after = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("toml after");
+    let toml_after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("toml after");
     assert_eq!(toml_after, toml_before);
     assert_eq!(
         fs::read_to_string(repo.path().join(".git/hooks/pre-commit")).expect("hook after"),
@@ -145,7 +145,7 @@ fn tc_05_03_cross_platform_run_in_with_home_discovers_ssh_key() {
     fs::create_dir_all(&ssh_dir).expect("create .ssh");
     let pub_key = generate_ephemeral_ssh_ed25519(&ssh_dir, "id_ed25519");
 
-    envlock::commands::init::run_in_with_home(
+    envcrew::commands::init::run_in_with_home(
         repo.path(),
         Some(home.path()),
         "dev".to_string(),
@@ -156,7 +156,7 @@ fn tc_05_03_cross_platform_run_in_with_home_discovers_ssh_key() {
     )
     .expect("run_in_with_home succeeds");
 
-    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load .envlock.toml");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load .envcrew.toml");
     assert_eq!(
         cfg.recipients.get("alice").map(String::as_str),
         Some(pub_key.as_str())
@@ -168,7 +168,7 @@ fn tc_05_03_cross_platform_run_in_with_home_discovers_ssh_key() {
 
     // Idempotent second invocation does not overwrite recipients.
     let other_age = generate_ephemeral_age_pubkey();
-    envlock::commands::init::run_in_with_home(
+    envcrew::commands::init::run_in_with_home(
         repo.path(),
         Some(home.path()),
         "dev".to_string(),
@@ -179,14 +179,14 @@ fn tc_05_03_cross_platform_run_in_with_home_discovers_ssh_key() {
     )
     .expect("idempotent re-run");
     assert_eq!(
-        EnvlockConfig::load_from_dir(repo.path()).expect("reload"),
+        EnvcrewConfig::load_from_dir(repo.path()).expect("reload"),
         cfg
     );
 
     // When no local SSH key exists and `--yes` is passed without `--key`, fails cleanly.
     let empty_repo = init_temp_git_repo();
     let empty_home = TempDir::new().expect("empty home");
-    let err = envlock::commands::init::run_in_with_home(
+    let err = envcrew::commands::init::run_in_with_home(
         empty_repo.path(),
         Some(empty_home.path()),
         "dev".to_string(),
@@ -197,7 +197,7 @@ fn tc_05_03_cross_platform_run_in_with_home_discovers_ssh_key() {
     )
     .expect_err("--yes without local key or --key must fail");
     assert!(err.to_string().contains("--key"));
-    assert!(!EnvlockConfig::path_in(empty_repo.path()).exists());
+    assert!(!EnvcrewConfig::path_in(empty_repo.path()).exists());
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn tc_05_03_cli_init_with_pub_file_and_inline_age_key() {
     let pub_key = generate_ephemeral_ssh_ed25519(key_dir.path(), "alice_ed25519");
     let pub_path = key_dir.path().join("alice_ed25519.pub");
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init",
@@ -222,11 +222,11 @@ fn tc_05_03_cli_init_with_pub_file_and_inline_age_key() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("initialized `envlock` for environment `dev`")
+            predicate::str::contains("initialized `envcrew` for environment `dev`")
                 .and(predicate::str::contains("alice (ssh, SHA256:")),
         );
 
-    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
     assert_eq!(
         cfg.recipients.get("alice").map(String::as_str),
         Some(pub_key.as_str())
@@ -237,7 +237,7 @@ fn tc_05_03_cli_init_with_pub_file_and_inline_age_key() {
 
     // 2. Inline age1... key for `--env prod` in the same repo
     let prod_age = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init", "--env", "prod", "--key", &prod_age, "--name", "prod-ci", "--yes",
@@ -245,11 +245,11 @@ fn tc_05_03_cli_init_with_pub_file_and_inline_age_key() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("initialized `envlock` for environment `prod`")
+            predicate::str::contains("initialized `envcrew` for environment `prod`")
                 .and(predicate::str::contains("prod-ci (age, SHA256:")),
         );
 
-    let cfg_prod = EnvlockConfig::load_from_dir(repo.path()).expect("reload config");
+    let cfg_prod = EnvcrewConfig::load_from_dir(repo.path()).expect("reload config");
     assert_eq!(
         cfg_prod.recipients.get("prod-ci").map(String::as_str),
         Some(prod_age.as_str())
@@ -272,7 +272,7 @@ fn tc_05_03_cli_init_prompts_stdin_when_no_local_key() {
     let empty_home = TempDir::new().expect("empty home");
     let age_pub = generate_ephemeral_age_pubkey();
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .env("HOME", empty_home.path())
         .args(["init", "--name", "stdin-user"])
@@ -281,7 +281,7 @@ fn tc_05_03_cli_init_prompts_stdin_when_no_local_key() {
         .success()
         .stdout(predicate::str::contains("stdin-user (age, SHA256:"));
 
-    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
     assert_eq!(
         cfg.recipients.get("stdin-user").map(String::as_str),
         Some(age_pub.as_str())
@@ -293,13 +293,13 @@ fn tc_05_03_cli_init_rejects_github_handle_and_disallowed_key_types() {
     let repo = init_temp_git_repo();
 
     // INV-SEC-03: @github_user rejected in offline init
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args(["init", "--key", "@alice", "--name", "alice", "--yes"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("INV-SEC-03"));
-    assert!(!EnvlockConfig::path_in(repo.path()).exists());
+    assert!(!EnvcrewConfig::path_in(repo.path()).exists());
 
     // INV-SEC-02: age1plugin* and ecdsa-* / sk-* keys rejected
     let disallowed_keys = [
@@ -308,15 +308,15 @@ fn tc_05_03_cli_init_rejects_github_handle_and_disallowed_key_types() {
         "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t",
     ];
     for bad_key in disallowed_keys {
-        envlock()
+        envcrew()
             .current_dir(repo.path())
             .args(["init", "--key", bad_key, "--name", "bad", "--yes"])
             .assert()
             .code(1)
             .stderr(predicate::str::contains("error:"));
         assert!(
-            !EnvlockConfig::path_in(repo.path()).exists(),
-            "rejected key `{bad_key}` must not create .envlock.toml"
+            !EnvcrewConfig::path_in(repo.path()).exists(),
+            "rejected key `{bad_key}` must not create .envcrew.toml"
         );
     }
 }
@@ -333,26 +333,26 @@ fn tc_05_03_unix_cli_init_refuses_symlinked_gitignore_and_config() {
     std::os::unix::fs::symlink(&outside_gi, repo_gi.path().join(".gitignore"))
         .expect("symlink .gitignore");
 
-    envlock()
+    envcrew()
         .current_dir(repo_gi.path())
         .args(["init", "--key", &age_pub, "--name", "alice", "--yes"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("unsafe repository target"));
-    assert!(!EnvlockConfig::path_in(repo_gi.path()).exists());
+    assert!(!EnvcrewConfig::path_in(repo_gi.path()).exists());
     assert_eq!(
         fs::read_to_string(&outside_gi).expect("outside"),
         "custom\n"
     );
 
-    // Symlinked .envlock.toml
+    // Symlinked .envcrew.toml
     let repo_cfg = init_temp_git_repo();
     let outside_cfg = repo_cfg.path().join("outside_cfg.toml");
     fs::write(&outside_cfg, "version = 1\n").expect("write outside cfg");
-    std::os::unix::fs::symlink(&outside_cfg, EnvlockConfig::path_in(repo_cfg.path()))
-        .expect("symlink .envlock.toml");
+    std::os::unix::fs::symlink(&outside_cfg, EnvcrewConfig::path_in(repo_cfg.path()))
+        .expect("symlink .envcrew.toml");
 
-    envlock()
+    envcrew()
         .current_dir(repo_cfg.path())
         .args(["init", "--key", &age_pub, "--name", "alice", "--yes"])
         .assert()
@@ -380,7 +380,7 @@ fn tc_05_03_installed_pre_commit_hook_blocks_plaintext_env_and_allows_enc_exampl
     );
 
     let age_pub = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
@@ -490,14 +490,14 @@ fn challenger_real_git_commit_hook_matrix_and_existing_hook_chaining() {
         assert!(cfg.status.success());
     }
 
-    // Pre-existing POSIX hook that exits 0 must NOT bypass envlock secret check.
+    // Pre-existing POSIX hook that exits 0 must NOT bypass envcrew secret check.
     let hooks_dir = repo.path().join(".git/hooks");
     fs::create_dir_all(&hooks_dir).expect("hooks dir");
     let hook_path = hooks_dir.join("pre-commit");
     fs::write(&hook_path, "#!/bin/sh\nexit 0\n").expect("write existing hook");
 
     let age_pub = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
@@ -592,7 +592,7 @@ fn challenger_init_rejects_python_hook_without_clobbering() {
     fs::write(&hook_path, py_hook).expect("write python hook");
 
     let age_pub = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
@@ -617,7 +617,7 @@ fn challenger_gitignore_crlf_complete_and_partial_idempotency() {
     fs::write(complete_repo.path().join(".gitignore"), complete_crlf).expect("write crlf");
 
     let age_pub = generate_ephemeral_age_pubkey();
-    envlock()
+    envcrew()
         .current_dir(complete_repo.path())
         .args(["init", "--key", &age_pub, "--name", "alice", "--yes"])
         .assert()
@@ -636,7 +636,7 @@ fn challenger_gitignore_crlf_complete_and_partial_idempotency() {
     )
     .expect("write partial crlf");
 
-    envlock()
+    envcrew()
         .current_dir(partial_repo.path())
         .args(["init", "--key", &age_pub, "--name", "alice", "--yes"])
         .assert()
@@ -658,7 +658,7 @@ fn challenger_unix_rejects_symlinked_git_hook_and_dangling_gitignore() {
     let real_git = TempDir::new().expect("real git");
     std::os::unix::fs::symlink(real_git.path(), repo_git.path().join(".git"))
         .expect("symlink .git");
-    envlock()
+    envcrew()
         .current_dir(repo_git.path())
         .args([
             "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
@@ -674,7 +674,7 @@ fn challenger_unix_rejects_symlinked_git_hook_and_dangling_gitignore() {
     let outside_hook = repo_hook.path().join("outside_hook.sh");
     fs::write(&outside_hook, "#!/bin/sh\necho untouched\n").expect("write outside");
     std::os::unix::fs::symlink(&outside_hook, hooks_dir.join("pre-commit")).expect("symlink hook");
-    envlock()
+    envcrew()
         .current_dir(repo_hook.path())
         .args([
             "init", "--hook", "--key", &age_pub, "--name", "alice", "--yes",
@@ -694,13 +694,13 @@ fn challenger_unix_rejects_symlinked_git_hook_and_dangling_gitignore() {
         repo_dangling.path().join(".gitignore"),
     )
     .expect("dangling symlink");
-    envlock()
+    envcrew()
         .current_dir(repo_dangling.path())
         .args(["init", "--key", &age_pub, "--name", "alice", "--yes"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("unsafe repository target"));
-    assert!(!EnvlockConfig::path_in(repo_dangling.path()).exists());
+    assert!(!EnvcrewConfig::path_in(repo_dangling.path()).exists());
 }
 
 #[test]
@@ -709,24 +709,24 @@ fn challenger_init_prod_refuses_to_overwrite_existing_default_alias() {
     let key1 = generate_ephemeral_age_pubkey();
     let key2 = generate_ephemeral_age_pubkey();
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args(["init", "--key", &key1, "--yes"])
         .assert()
         .success();
 
-    let toml_before = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("toml before");
+    let toml_before = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("toml before");
 
     // Initializing `prod` with a different key and no `--name` resolves the same default alias
     // and must fail rather than silently overwriting the pinned key in `[recipients]`.
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args(["init", "--env", "prod", "--key", &key2, "--yes"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("--name"));
 
-    let toml_after = fs::read_to_string(EnvlockConfig::path_in(repo.path())).expect("toml after");
+    let toml_after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("toml after");
     assert_eq!(toml_after, toml_before);
 }
 
@@ -735,13 +735,13 @@ fn challenger_init_missing_pub_file_and_spaced_pub_filename() {
     let repo = init_temp_git_repo();
 
     // Missing file path reports file-not-found, NOT InvalidRecipientFormat.
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args(["init", "--key", "missing.pub", "--name", "alice", "--yes"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("failed to read public key file"));
-    assert!(!EnvlockConfig::path_in(repo.path()).exists());
+    assert!(!EnvcrewConfig::path_in(repo.path()).exists());
 
     // Existing `.pub` file whose filename contains spaces loads cleanly.
     let key_dir = TempDir::new().expect("key dir");
@@ -749,7 +749,7 @@ fn challenger_init_missing_pub_file_and_spaced_pub_filename() {
     let spaced_path = key_dir.path().join("my team key.pub");
     fs::write(&spaced_path, format!("# comment\r\n{pub_key}\r\n")).expect("write spaced pub");
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .args([
             "init",
@@ -762,7 +762,7 @@ fn challenger_init_missing_pub_file_and_spaced_pub_filename() {
         .assert()
         .success();
 
-    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
     assert_eq!(
         cfg.recipients.get("team").map(String::as_str),
         Some(pub_key.as_str())
@@ -792,7 +792,7 @@ fn tc_15_03_init_ssh_rsa_emits_non_fatal_warning() {
         .trim()
         .to_string();
 
-    envlock()
+    envcrew()
         .current_dir(repo.path())
         .env("NO_COLOR", "1")
         .args([
@@ -813,7 +813,7 @@ fn tc_15_03_init_ssh_rsa_emits_non_fatal_warning() {
                 .and(predicate::str::contains("v1.0")),
         );
 
-    let cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load config");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
     assert_eq!(
         cfg.recipients.get("rsa-user").map(String::as_str),
         Some(rsa_pub.as_str())

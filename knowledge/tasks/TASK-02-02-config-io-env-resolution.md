@@ -18,12 +18,12 @@ Implement typed `ConfigError` (`thiserror`), disk load/save helpers normalizing 
 ## 2. Implementation Checklist
 
 - [x] Define `ConfigError` enum (`NotFound`, `UnsupportedVersion`, `EnvironmentNotFound`, `UnknownRecipientAlias`, `NoRecipientsConfigured`, `ParseError`, `SerializeError`, `Io`).
-- [x] Implement `EnvlockConfig::load_from_dir(repo_root: &Path)` and `EnvlockConfig::save_to_dir(repo_root: &Path)` with LF normalization.
+- [x] Implement `EnvcrewConfig::load_from_dir(repo_root: &Path)` and `EnvcrewConfig::save_to_dir(repo_root: &Path)` with LF normalization.
 - [x] Implement `resolve_env_profile(env: &str)` returning resolved `file`, `encrypted`, and `example` paths.
 
 ## 3. Verification Criteria
 
-- [x] Unit tests cover missing `.envlock.toml`, invalid `version = 99`, CRLF input config, and LF-only saved config bytes.
+- [x] Unit tests cover missing `.envcrew.toml`, invalid `version = 99`, CRLF input config, and LF-only saved config bytes.
 
 ## 4. Saved Progress & Session Handoff Log
 

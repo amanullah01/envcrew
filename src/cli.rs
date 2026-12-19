@@ -1,4 +1,4 @@
-//! `clap` command-line definitions for `envlock`.
+//! `clap` command-line definitions for `envcrew`.
 
 use std::path::PathBuf;
 
@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "envlock",
+    name = "envcrew",
     version,
     about = "Commit encrypted .env secrets to Git using your team's GitHub SSH keys — zero cloud, zero config."
 )]
@@ -28,7 +28,7 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Initialize envlock in the current repository
+    /// Initialize envcrew in the current repository
     Init {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
@@ -53,7 +53,7 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
-        /// Custom alias for this recipient in .envlock.toml
+        /// Custom alias for this recipient in .envcrew.toml
         #[arg(long)]
         name: Option<String>,
         /// Skip interactive fingerprint confirmation
@@ -65,7 +65,7 @@ pub enum Commands {
     },
     /// Remove a recipient's access from an environment (or all environments)
     Remove {
-        /// Recipient alias in .envlock.toml
+        /// Recipient alias in .envcrew.toml
         alias: String,
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
@@ -88,16 +88,16 @@ pub enum Commands {
         /// Retain inline `# comments` on variable assignments in `.env.example`
         #[arg(long)]
         keep_inline_comments: bool,
-        /// Drop prose comments from `.env.example`, keeping only `# ---` / `## ` section headers; overrides `--keep-inline-comments` (also enabled by `strict_example = true` in `.envlock.toml`)
+        /// Drop prose comments from `.env.example`, keeping only `# ---` / `## ` section headers; overrides `--keep-inline-comments` (also enabled by `strict_example = true` in `.envcrew.toml`)
         #[arg(long)]
         strip_comments: bool,
-        /// Write a detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (also enabled by `sign = true` in `.envlock.toml`)
+        /// Write a detached OpenSSH `SSHSIG` signature `<encrypted>.sig` (also enabled by `sign = true` in `.envcrew.toml`)
         #[arg(long)]
         sign: bool,
-        /// `ssh-ed25519` private key used for signing (default: ENVLOCK_IDENTITY, then ~/.ssh/id_ed25519)
+        /// `ssh-ed25519` private key used for signing (default: ENVCREW_IDENTITY, then ~/.ssh/id_ed25519)
         #[arg(short, long)]
         identity: Option<PathBuf>,
-        /// Plaintext path `.envlock.toml` must use (needed to sign a non-default path that is not pinned locally)
+        /// Plaintext path `.envcrew.toml` must use (needed to sign a non-default path that is not pinned locally)
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
     },
@@ -106,7 +106,7 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
-        /// Print current `.envlock.toml` vs `trusted.toml` audit table (exit 1 if unapproved changes exist)
+        /// Print current `.envcrew.toml` vs `trusted.toml` audit table (exit 1 if unapproved changes exist)
         #[arg(long)]
         status: bool,
         /// Revoke a recipient alias from local `trusted.toml` for `--env`
@@ -133,15 +133,15 @@ pub enum Commands {
         #[arg(short, long, default_value = "dev")]
         env: String,
         /// Explicit path to SSH or age private key
-        #[arg(short, long, env = "ENVLOCK_IDENTITY", hide_env_values = true, value_parser = IdentityPathParser)]
+        #[arg(short, long, env = "ENVCREW_IDENTITY", hide_env_values = true, value_parser = IdentityPathParser)]
         identity: Option<PathBuf>,
         /// Overwrite existing .env without prompting even if modified
         #[arg(short, long)]
         force: bool,
-        /// Require `<encrypted>.sig` from one of these signers (repeatable; overrides the comma-separated ENVLOCK_ALLOWED_SIGNERS)
+        /// Require `<encrypted>.sig` from one of these signers (repeatable; overrides the comma-separated ENVCREW_ALLOWED_SIGNERS)
         #[arg(long = "verify-signer", value_name = "SHA256:...")]
         verify_signers: Vec<String>,
-        /// Plaintext path `.envlock.toml` must use (needed with explicit signers when it is not the default `.env` / `.env.<ENV>`)
+        /// Plaintext path `.envcrew.toml` must use (needed with explicit signers when it is not the default `.env` / `.env.<ENV>`)
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
     },
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn init_defaults_and_flags() {
-        match parse(&["envlock", "init"]) {
+        match parse(&["envcrew", "init"]) {
             Commands::Init {
                 env,
                 hook,
@@ -203,7 +203,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock", "init", "-e", "prod", "--hook", "--name", "me", "--key", "@me", "--yes",
+            "envcrew", "init", "-e", "prod", "--hook", "--name", "me", "--key", "@me", "--yes",
         ]) {
             Commands::Init {
                 env,
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn add_parses_target_and_flags() {
-        match parse(&["envlock", "add", "@alice"]) {
+        match parse(&["envcrew", "add", "@alice"]) {
             Commands::Add {
                 target,
                 env,
@@ -238,7 +238,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock",
+            "envcrew",
             "add",
             "age1abc",
             "--env",
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn remove_parses_alias_and_all() {
-        match parse(&["envlock", "remove", "bob"]) {
+        match parse(&["envcrew", "remove", "bob"]) {
             Commands::Remove { alias, env, all } => {
                 assert_eq!(alias, "bob");
                 assert_eq!(env, "dev");
@@ -274,7 +274,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        match parse(&["envlock", "remove", "bob", "--all"]) {
+        match parse(&["envcrew", "remove", "bob", "--all"]) {
             Commands::Remove { all, .. } => assert!(all),
             other => panic!("unexpected {other:?}"),
         }
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn lock_and_check_default_env() {
-        match parse(&["envlock", "lock"]) {
+        match parse(&["envcrew", "lock"]) {
             Commands::Lock {
                 env,
                 yes,
@@ -302,7 +302,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock",
+            "envcrew",
             "lock",
             "-e",
             "prod",
@@ -336,7 +336,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        match parse(&["envlock", "lock", "-y"]) {
+        match parse(&["envcrew", "lock", "-y"]) {
             Commands::Lock {
                 env,
                 yes,
@@ -355,7 +355,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        match parse(&["envlock", "check", "-e", "prod", "--ci"]) {
+        match parse(&["envcrew", "check", "-e", "prod", "--ci"]) {
             Commands::Check { env, ci } => {
                 assert_eq!(env, "prod");
                 assert!(ci);
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn trust_parses_flags() {
-        match parse(&["envlock", "trust"]) {
+        match parse(&["envcrew", "trust"]) {
             Commands::Trust {
                 env,
                 status,
@@ -385,7 +385,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         match parse(&[
-            "envlock",
+            "envcrew",
             "trust",
             "-e",
             "prod",
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn unlock_parses_identity_and_force() {
         match parse(&[
-            "envlock",
+            "envcrew",
             "unlock",
             "-i",
             "/tmp/key",
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn unlock_allows_empty_identity_string_at_parse_time() {
-        match parse(&["envlock", "unlock", "--identity", ""]) {
+        match parse(&["envcrew", "unlock", "--identity", ""]) {
             Commands::Unlock { identity, .. } => {
                 assert_eq!(identity, Some(PathBuf::from("")));
             }
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn invalid_subcommand_is_rejected() {
-        assert!(Cli::try_parse_from_args(["envlock", "bogus"]).is_err());
-        assert!(Cli::try_parse_from_args(["envlock"]).is_err());
+        assert!(Cli::try_parse_from_args(["envcrew", "bogus"]).is_err());
+        assert!(Cli::try_parse_from_args(["envcrew"]).is_err());
     }
 }

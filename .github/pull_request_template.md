@@ -24,7 +24,7 @@ MANDATORY PR TITLE FORMAT (Conventional Commits):
 - [ ] `refactor` — Internal code restructuring with no behavior change
 - [ ] `test` — Adding or updating unit / integration tests
 - [ ] `chore` / `ci` — Build, dependencies, or GitHub Actions CI update
-- [ ] `BREAKING CHANGE` — Introduces backward-incompatible CLI or `.envlock.toml` schema change
+- [ ] `BREAKING CHANGE` — Introduces backward-incompatible CLI or `.envcrew.toml` schema change
 
 ---
 
@@ -85,7 +85,7 @@ cargo run -- --help
 
 ### Reviewer Manual Checklist
 - [ ] **Interactive / Terminal UX Check:** Verified terminal prompts (e.g., `[y/N]` TOFU fingerprint confirmation, hidden `rpassword` passphrase prompt, or colored diff/warning output) render cleanly. *(Mark N/A if non-interactive PR.)*
-- [ ] **Live External / OS Check:** Verified live GitHub `@username` key fetch (`envlock add @<user>`) or OS file permissions (`0600` on `.env`, `0755` on `.git/hooks/pre-commit`). *(Mark N/A if offline-only PR.)*
+- [ ] **Live External / OS Check:** Verified live GitHub `@username` key fetch (`envcrew add @<user>`) or OS file permissions (`0600` on `.env`, `0755` on `.git/hooks/pre-commit`). *(Mark N/A if offline-only PR.)*
 - [ ] **Code & Documentation Review:** Confirmed implementation, `README.md`, `knowledge/OVERVIEW.md`, and `knowledge/05-TEST-PLAN.md` match.
 - [ ] **Multi-OS GitHub Actions CI:** Confirmed Linux, macOS, and Windows CI checks are all green.
 
@@ -95,7 +95,7 @@ cargo run -- --help
 
 - [ ] Zero `.unwrap()` or `.expect()` in non-test production `src/` code
 - [ ] Zero `std::process::Command` calls (`INV-SEC-04`) and zero custom crypto (`INV-SEC-01`)
-- [ ] Zero network calls outside `src/github.rs` (`envlock add`) (`INV-SEC-03`, `INV-SEC-07`)
+- [ ] Zero network calls outside `src/github.rs` (`envcrew add`) (`INV-SEC-03`, `INV-SEC-07`)
 - [ ] Zero plaintext secret values logged or interpolated in error/debug/diff output (`INV-SEC-08`)
 - [ ] Cross-platform `dirs` / `PathBuf` / `#[cfg(unix)]` and LF output normalization preserved
 

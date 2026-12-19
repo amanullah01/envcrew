@@ -6,7 +6,7 @@
 | **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking — fresh session)* |
 | **Git Branch** | `feat/FEAT-09-e2e-quality-release-docs` |
-| **PR Status** | `MERGED` ([#11](https://github.com/amanullah01/envlock/pull/11) -> `main`, all 5 multi-OS CI checks green) |
+| **PR Status** | `MERGED` ([#11](https://github.com/amanullah01/envcrew/pull/11) -> `main`, all 5 multi-OS CI checks green) |
 | **Required Test Cases** | `TC-09-01` .. `TC-09-05` ([05-TEST-PLAN.md](../05-TEST-PLAN.md)) — *Stay undone & auto-fix until 100% pass* |
 | **Depends On (Features)** | [FEAT-05](./FEAT-05-init-git-guardrails.md), [FEAT-06](./FEAT-06-recipient-management.md), [FEAT-07](./FEAT-07-lock-unlock-commands.md), [FEAT-08](./FEAT-08-drift-checker.md) |
 | **Blocks (Features)** | `None` (v0.1 MVP Release Gate) |
@@ -19,7 +19,7 @@
 Complete v0.1 MVP verification and release readiness:
 1. Build comprehensive end-to-end black-box CLI integration tests in `tests/cli_integration.rs` using ephemeral keys and `tempfile` sandboxes (`init --hook` -> `add` -> `lock` -> delete `.env` -> `unlock` -> verify identical content & `0o600` -> `check` clean & drift -> `remove` -> re-`lock` -> verify revoked recipient cannot decrypt).
 2. Audit all eight security invariants (`INV-SEC-01`..`08`) and code quality rules (zero `.unwrap()` / `.expect()` in `src/`, strict `clippy -D warnings`, `cargo fmt`).
-3. Finalize and polish `README.md` for `v0.1.0` release (demo walkthrough, release binary install instructions, multi-env guide, `.envlock.toml` reference, security & threat model, comparison table) alongside required public OSS root files (`LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md`) per [AGENTS.md](../../AGENTS.md).
+3. Finalize and polish `README.md` for `v0.1.0` release (demo walkthrough, release binary install instructions, multi-env guide, `.envcrew.toml` reference, security & threat model, comparison table) alongside required public OSS root files (`LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md`) per [AGENTS.md](../../AGENTS.md).
 
 ---
 
@@ -45,4 +45,4 @@ Complete v0.1 MVP verification and release readiness:
 ## 4. Doc-Sync & PR History
 
 * **Current Checkpoint:** Merged to `main` via PR #11 (`TASK-09-01..03`, `TC-09-01..05`, 156 tests & multi-OS CI green); ready for `v0.1.0` release tagging.
-* **PR Link:** [#11](https://github.com/amanullah01/envlock/pull/11)
+* **PR Link:** [#11](https://github.com/amanullah01/envcrew/pull/11)

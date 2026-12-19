@@ -31,7 +31,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 /// Environment variable checked in step 2 of private identity discovery.
-pub const ENVLOCK_IDENTITY_VAR: &str = "ENVLOCK_IDENTITY";
+pub const ENVCREW_IDENTITY_VAR: &str = "ENVCREW_IDENTITY";
 
 /// Typed errors for recipient validation, encryption, identity discovery,
 /// decryption, and restrictive secret file writes.
@@ -52,12 +52,12 @@ pub enum CryptoError {
     #[error("encryption failed: {0}")]
     Encrypt(String),
     #[error(
-        "no private key identity found; tried --identity, ENVLOCK_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa, and <config>/envlock/key.txt"
+        "no private key identity found; tried --identity, ENVCREW_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa, and <config>/envcrew/key.txt"
     )]
     IdentityNotFound,
     #[error("explicit identity file `{path}` not found or unreadable: {1}", path = .0.display())]
     ExplicitIdentityUnavailable(PathBuf, #[source] std::io::Error),
-    #[error("ENVLOCK_IDENTITY does not name a readable key file (value hidden because it may be a key; set it to a file path or a bare `AGE-SECRET-KEY-1...`)")]
+    #[error("ENVCREW_IDENTITY does not name a readable key file (value hidden because it may be a key; set it to a file path or a bare `AGE-SECRET-KEY-1...`)")]
     EnvIdentityUnavailable(#[source] std::io::Error),
     #[error("--identity looks like key material, not a file path; save the key to a file and pass its path")]
     InlineKeyInPath,
@@ -294,18 +294,18 @@ impl fmt::Debug for InlineSecretKey {
 pub enum IdentitySource {
     /// Path to an OpenSSH private key or `age` identity file.
     File(PathBuf),
-    /// Inline `AGE-SECRET-KEY-1...` string from `ENVLOCK_IDENTITY`.
+    /// Inline `AGE-SECRET-KEY-1...` string from `ENVCREW_IDENTITY`.
     InlineAgeKey(InlineSecretKey),
 }
 
 /// Resolve the private identity using the 5-step discovery chain:
 /// 1. Explicit `--identity <PATH>` (fails explicitly if missing/unreadable)
-/// 2. `ENVLOCK_IDENTITY` env var (inline `AGE-SECRET-KEY-1...` or file path)
+/// 2. `ENVCREW_IDENTITY` env var (inline `AGE-SECRET-KEY-1...` or file path)
 /// 3. `<HOME>/.ssh/id_ed25519`
 /// 4. `<HOME>/.ssh/id_rsa`
-/// 5. `<CONFIG_DIR>/envlock/key.txt`
+/// 5. `<CONFIG_DIR>/envcrew/key.txt`
 pub fn resolve_identity_source(cli_identity: Option<&Path>) -> Result<IdentitySource, CryptoError> {
-    let env_val = std::env::var(ENVLOCK_IDENTITY_VAR).ok().map(Zeroizing::new);
+    let env_val = std::env::var(ENVCREW_IDENTITY_VAR).ok().map(Zeroizing::new);
     let home_dir = dirs::home_dir();
     let config_dir = dirs::config_dir();
 
@@ -330,7 +330,7 @@ pub fn resolve_identity_source_with(
         return verify_explicit_identity_file(path);
     }
 
-    // Step 2: ENVLOCK_IDENTITY (inline AGE-SECRET-KEY-1... or explicit file path)
+    // Step 2: ENVCREW_IDENTITY (inline AGE-SECRET-KEY-1... or explicit file path)
     if let Some(raw_env) = env_identity {
         let trimmed = raw_env.trim();
         if !trimmed.is_empty() {
@@ -357,9 +357,9 @@ pub fn resolve_identity_source_with(
         }
     }
 
-    // Step 5: <CONFIG_DIR>/envlock/key.txt
+    // Step 5: <CONFIG_DIR>/envcrew/key.txt
     if let Some(config) = config_dir {
-        let age_key = config.join("envlock").join("key.txt");
+        let age_key = config.join("envcrew").join("key.txt");
         if age_key.is_file() {
             return Ok(IdentitySource::File(age_key));
         }
@@ -368,7 +368,7 @@ pub fn resolve_identity_source_with(
     Err(CryptoError::IdentityNotFound)
 }
 
-/// Resolve a file named by `ENVLOCK_IDENTITY`. CI secrets often hold the key
+/// Resolve a file named by `ENVCREW_IDENTITY`. CI secrets often hold the key
 /// itself in some encoding, so a failure never echoes the value (`INV-SEC-08`).
 pub(crate) fn env_identity_file(path: &Path) -> Result<IdentitySource, CryptoError> {
     regular_file(path).map_err(CryptoError::EnvIdentityUnavailable)
@@ -617,12 +617,12 @@ pub fn ensure_path_within_repo(repo_root: &Path, path: &Path) -> Result<(), Cryp
 /// permissions (`INV-SEC-05`).
 ///
 /// - Refuses to write through a symlink at the destination or sibling temp path
-///   (`<filename>.envlock-tmp`) (`SymlinkNotAllowed`).
-/// - Creates `<filename>.envlock-tmp` exclusively (`create_new(true)`), sets
+///   (`<filename>.envcrew-tmp`) (`SymlinkNotAllowed`).
+/// - Creates `<filename>.envcrew-tmp` exclusively (`create_new(true)`), sets
 ///   `0o600` (`rw-------`) at open time and via `set_permissions` on Unix
 ///   (`#[cfg(unix)]`) before writing secret bytes, flushes via `sync_all`, and
 ///   atomically replaces `path` via `fs::rename`.
-/// - Cleans up `<filename>.envlock-tmp` on any write, chmod, sync, or rename error.
+/// - Cleans up `<filename>.envcrew-tmp` on any write, chmod, sync, or rename error.
 /// - On non-Unix platforms (Windows), writes without Unix-only imports.
 pub fn write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError> {
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -637,7 +637,7 @@ pub fn write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError
             format!("invalid secret file path `{}`", path.display()),
         )
     })?;
-    let tmp_path = path.with_file_name(format!("{file_name}.envlock-tmp"));
+    let tmp_path = path.with_file_name(format!("{file_name}.envcrew-tmp"));
 
     if let Ok(meta) = fs::symlink_metadata(&tmp_path) {
         if meta.file_type().is_symlink() {
@@ -893,8 +893,8 @@ mod tests {
         assert!(fp_lower.starts_with("SHA256:"));
     }
 
-    // `age` 0.13 accepts one letter case per key type; envlock keeps accepting
-    // both for pinned recipients and `ENVLOCK_IDENTITY`, but never mixed case.
+    // `age` 0.13 accepts one letter case per key type; envcrew keeps accepting
+    // both for pinned recipients and `ENVCREW_IDENTITY`, but never mixed case.
     #[test]
     fn tc_04_02_single_case_age_keys_round_trip() {
         let id = age::x25519::Identity::generate();
@@ -931,11 +931,11 @@ mod tests {
         let config = tmp.path().join("config");
 
         fs::create_dir_all(home.join(".ssh")).expect("mkdir .ssh");
-        fs::create_dir_all(config.join("envlock")).expect("mkdir config/envlock");
+        fs::create_dir_all(config.join("envcrew")).expect("mkdir config/envcrew");
 
         let ed25519 = home.join(".ssh").join("id_ed25519");
         let rsa = home.join(".ssh").join("id_rsa");
-        let age_cfg = config.join("envlock").join("key.txt");
+        let age_cfg = config.join("envcrew").join("key.txt");
 
         fs::write(&cli_key, "cli").expect("write cli");
         fs::write(&env_key, "env").expect("write env");
@@ -967,7 +967,7 @@ mod tests {
             Err(CryptoError::ExplicitIdentityUnavailable(_, _))
         ));
 
-        // Step 2 (ENVLOCK_IDENTITY file path) wins over steps 3-5
+        // Step 2 (ENVCREW_IDENTITY file path) wins over steps 3-5
         assert_eq!(
             resolve_identity_source_with(
                 None,
@@ -992,7 +992,7 @@ mod tests {
             IdentitySource::File(rsa.clone())
         );
 
-        // Step 5 (<CONFIG_DIR>/envlock/key.txt) is used when SSH keys are absent
+        // Step 5 (<CONFIG_DIR>/envcrew/key.txt) is used when SSH keys are absent
         fs::remove_file(&rsa).expect("rm rsa");
         assert_eq!(
             resolve_identity_source_with(None, None, Some(&home), Some(&config)).expect("step 5"),
@@ -1076,14 +1076,14 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // TC-13-02: Atomic .envlock-tmp secret writer & symlink refusal
+    // TC-13-02: Atomic .envcrew-tmp secret writer & symlink refusal
     // -----------------------------------------------------------------------
 
     #[test]
     fn tc_13_02_write_secret_file_atomic_replaces_stale_tmp_and_leaves_no_tmp() {
         let dir = TempDir::new().expect("tempdir");
         let env_path = dir.path().join(".env");
-        let tmp_path = dir.path().join(".env.envlock-tmp");
+        let tmp_path = dir.path().join(".env.envcrew-tmp");
 
         // Pre-existing regular stale temp file should be cleaned up and replaced.
         fs::write(&tmp_path, b"STALE=old_tmp\n").expect("write stale tmp");
@@ -1091,7 +1091,7 @@ mod tests {
         assert_eq!(fs::read(&env_path).expect("read"), b"SECRET=fresh_one\n");
         assert!(
             !tmp_path.exists(),
-            "no leftover .envlock-tmp file may remain after write"
+            "no leftover .envcrew-tmp file may remain after write"
         );
 
         #[cfg(unix)]
@@ -1111,14 +1111,14 @@ mod tests {
             );
             assert!(
                 !tmp_path.exists(),
-                "no leftover .envlock-tmp file may remain after overwrite"
+                "no leftover .envcrew-tmp file may remain after overwrite"
             );
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn tc_13_02_write_secret_file_refuses_symlinked_envlock_tmp() {
+    fn tc_13_02_write_secret_file_refuses_symlinked_envcrew_tmp() {
         use std::os::unix::fs::symlink;
 
         let dir = TempDir::new().expect("tempdir");
@@ -1127,11 +1127,11 @@ mod tests {
         fs::write(&victim, b"untouched").expect("write victim");
 
         let env_path = dir.path().join(".env");
-        let tmp_path = dir.path().join(".env.envlock-tmp");
+        let tmp_path = dir.path().join(".env.envcrew-tmp");
         symlink(&victim, &tmp_path).expect("symlink tmp");
 
         let err = write_secret_file(&env_path, b"SECRET=leak\n")
-            .expect_err("symlinked .envlock-tmp must be refused");
+            .expect_err("symlinked .envcrew-tmp must be refused");
         assert!(matches!(err, CryptoError::SymlinkNotAllowed(ref p) if p == &tmp_path));
         assert_eq!(fs::read(&victim).expect("read victim"), b"untouched");
         assert!(!env_path.exists());

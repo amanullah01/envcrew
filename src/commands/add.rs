@@ -1,4 +1,4 @@
-//! `envlock add` command handler (`FEAT-06`, `TC-06-02`, `TC-06-03`).
+//! `envcrew add` command handler (`FEAT-06`, `TC-06-02`, `TC-06-03`).
 //!
 //! Supports `@github_user`, local `.pub` file paths, and inline `ssh-ed25519`,
 //! `ssh-rsa`, or `age1...` public keys with interactive TOFU SHA-256
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvlockConfig;
+use crate::config::EnvcrewConfig;
 use crate::crypto::{self, CryptoError, ValidatedRecipient};
 use crate::{github, trust};
 
@@ -47,7 +47,7 @@ pub fn run_with_options(
     run_in_with_options(&repo_root, &target, &env, name.as_deref(), yes, all_keys)
 }
 
-/// Execute `envlock add` rooted at `repo_root` using process `stdin`/`stdout`/`stderr`.
+/// Execute `envcrew add` rooted at `repo_root` using process `stdin`/`stdout`/`stderr`.
 pub fn run_in(
     repo_root: &Path,
     target: &str,
@@ -58,7 +58,7 @@ pub fn run_in(
     run_in_with_options(repo_root, target, env, name, yes, false)
 }
 
-/// Execute `envlock add` rooted at `repo_root` with explicit `all_keys` option.
+/// Execute `envcrew add` rooted at `repo_root` with explicit `all_keys` option.
 pub fn run_in_with_options(
     repo_root: &Path,
     target: &str,
@@ -85,7 +85,7 @@ pub fn run_in_with_options(
     )
 }
 
-/// Deterministic, testable implementation of `envlock add` accepting injected I/O streams.
+/// Deterministic, testable implementation of `envcrew add` accepting injected I/O streams.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
@@ -102,7 +102,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     )
 }
 
-/// Deterministic, testable implementation of `envlock add` accepting an explicit
+/// Deterministic, testable implementation of `envcrew add` accepting an explicit
 /// trust-store `config_dir` and injected I/O streams (`all_keys = false`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
@@ -121,7 +121,7 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     )
 }
 
-/// Deterministic, testable implementation of `envlock add` accepting an explicit
+/// Deterministic, testable implementation of `envcrew add` accepting an explicit
 /// trust-store `config_dir`, `all_keys` option, and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
@@ -136,8 +136,8 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    // 1. Validate inputs and load `.envlock.toml` before any network call or prompt.
-    let mut config = EnvlockConfig::load_from_dir(repo_root)?;
+    // 1. Validate inputs and load `.envcrew.toml` before any network call or prompt.
+    let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
     crate::config::validate_env_name(env)?;
 
     let explicit_name = match name {
@@ -183,7 +183,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     // 4. TOFU Confirmation / Selective Multi-Key Pinning.
     let selected = select_candidates(candidates, env, yes, all_keys, reader, stdout)?;
 
-    // 5. Assign aliases and pin verbatim keys in `.envlock.toml`.
+    // 5. Assign aliases and pin verbatim keys in `.envcrew.toml`.
     let base_alias = determine_base_alias(explicit_name.as_deref(), &origin, &selected);
     let mut pinned = Vec::with_capacity(selected.len());
     let mut used_in_batch = Vec::with_capacity(selected.len());
@@ -218,7 +218,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     if selected.iter().any(|c| c.key_type == "ssh-rsa") {
         writeln!(
             stderr,
-            "{} pinned an `ssh-rsa` key (envlock `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
+            "{} pinned an `ssh-rsa` key (its predecessor `envlock` `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
             "warning:".yellow().bold()
         )?;
     }
@@ -237,12 +237,12 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     if env == "dev" {
         writeln!(
             stdout,
-            "Run 'envlock lock' to re-encrypt secrets for the newly added recipient(s)."
+            "Run 'envcrew lock' to re-encrypt secrets for the newly added recipient(s)."
         )?;
     } else {
         writeln!(
             stdout,
-            "Run 'envlock lock --env {env}' to re-encrypt secrets for the newly added recipient(s)."
+            "Run 'envcrew lock --env {env}' to re-encrypt secrets for the newly added recipient(s)."
         )?;
     }
 
@@ -269,7 +269,7 @@ fn select_candidates<R: BufRead, W: Write>(
             let accepted = bytes_read > 0
                 && matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes");
             if !accepted {
-                return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+                return Err(anyhow!("cancelled — `.envcrew.toml` was not modified"));
             }
         }
         return Ok(candidates);
@@ -300,7 +300,7 @@ fn select_candidates<R: BufRead, W: Write>(
         let accepted =
             bytes_read > 0 && matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !accepted {
-            return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+            return Err(anyhow!("cancelled — `.envcrew.toml` was not modified"));
         }
         return Ok(candidates);
     }
@@ -316,7 +316,7 @@ fn select_candidates<R: BufRead, W: Write>(
         .read_line(&mut response)
         .context("failed to read key selection from stdin")?;
     if bytes_read == 0 {
-        return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+        return Err(anyhow!("cancelled — `.envcrew.toml` was not modified"));
     }
 
     let trimmed = response.trim();
@@ -324,7 +324,7 @@ fn select_candidates<R: BufRead, W: Write>(
         trimmed.to_ascii_lowercase().as_str(),
         "n" | "no" | "q" | "quit" | "cancel"
     ) {
-        return Err(anyhow!("cancelled — `.envlock.toml` was not modified"));
+        return Err(anyhow!("cancelled — `.envcrew.toml` was not modified"));
     }
 
     if trimmed.is_empty() {
@@ -611,7 +611,7 @@ fn determine_base_alias(
 }
 
 fn assign_alias(
-    config: &EnvlockConfig,
+    config: &EnvcrewConfig,
     base: &str,
     idx: usize,
     total: usize,
@@ -676,7 +676,7 @@ mod tests {
 
     fn init_repo() -> TempDir {
         let dir = TempDir::new().expect("tempdir");
-        let cfg = EnvlockConfig::default();
+        let cfg = EnvcrewConfig::default();
         cfg.save_to_dir(dir.path()).expect("save default config");
         dir
     }
@@ -702,7 +702,7 @@ mod tests {
         )
         .expect("add should succeed");
 
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(
             loaded.recipients.get("prod-ci").map(String::as_str),
             Some(SAMPLE_AGE)
@@ -721,14 +721,14 @@ mod tests {
 
         let stdout_str = String::from_utf8(out).expect("utf8");
         assert!(stdout_str.contains("SHA256:"));
-        assert!(stdout_str.contains("envlock lock --env prod"));
+        assert!(stdout_str.contains("envcrew lock --env prod"));
     }
 
     #[test]
     fn add_declined_confirmation_leaves_config_untouched() {
         let dir = init_repo();
         let cfg_dir = TempDir::new().expect("cfg tempdir");
-        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+        let before = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
 
         let mut input = Cursor::new(b"n\n");
         let mut out = Vec::new();
@@ -748,7 +748,7 @@ mod tests {
         .expect_err("declined confirmation must fail");
 
         assert!(err_res.to_string().contains("cancelled"));
-        let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+        let after = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
         assert_eq!(before, after);
         assert!(!trust::trust_store_path(Some(cfg_dir.path()))
             .expect("path")
@@ -759,7 +759,7 @@ mod tests {
     fn add_rejects_plugin_and_ecdsa_without_modifying_config() {
         let dir = init_repo();
         let cfg_dir = TempDir::new().expect("cfg tempdir");
-        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+        let before = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
 
         for bad in ["age1pluginyubikey1qqqqqq", SAMPLE_ECDSA] {
             let mut input = Cursor::new(b"");
@@ -779,7 +779,7 @@ mod tests {
             .expect_err("unsupported key must fail");
         }
 
-        let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+        let after = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
         assert_eq!(before, after);
     }
 
@@ -808,7 +808,7 @@ mod tests {
         )
         .expect("multiline pub file should succeed");
 
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(
             loaded.recipients.get("team").map(String::as_str),
             Some(SAMPLE_ED25519)
@@ -912,7 +912,7 @@ mod tests {
             stdout_str.contains("Select key(s) to add (e.g. 1, 1,2, all, or n to cancel) [1]: ")
         );
 
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(loaded.recipients.len(), 1);
         assert_eq!(
             loaded.recipients.get("team").map(String::as_str),
@@ -945,7 +945,7 @@ mod tests {
         )
         .expect("comma selection should succeed");
 
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(loaded.recipients.len(), 2);
         assert_eq!(
             loaded.recipients.get("alice").map(String::as_str),
@@ -983,7 +983,7 @@ mod tests {
             )
             .expect("all/* should select all keys");
 
-            let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+            let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
             assert_eq!(loaded.recipients.len(), 3);
             assert_eq!(
                 loaded.recipients.get("team").map(String::as_str),
@@ -1014,7 +1014,7 @@ mod tests {
             let cfg_dir = TempDir::new().expect("cfg tempdir");
             write_three_key_pub(dir.path());
             let before =
-                fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+                fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
 
             let mut input = Cursor::new(reply);
             let mut out = Vec::new();
@@ -1036,8 +1036,8 @@ mod tests {
 
             assert!(err_res
                 .to_string()
-                .contains("cancelled — `.envlock.toml` was not modified"));
-            let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+                .contains("cancelled — `.envcrew.toml` was not modified"));
+            let after = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
             assert_eq!(before, after);
             assert!(!trust::trust_store_path(Some(cfg_dir.path()))
                 .expect("trust path")
@@ -1059,7 +1059,7 @@ mod tests {
             let cfg_dir = TempDir::new().expect("cfg tempdir");
             write_three_key_pub(dir.path());
             let before =
-                fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+                fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
 
             let mut input = Cursor::new(bad);
             let mut out = Vec::new();
@@ -1084,7 +1084,7 @@ mod tests {
                 msg.contains("out of range") || msg.contains("invalid key selection"),
                 "unexpected error message: {msg}"
             );
-            let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+            let after = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
             assert_eq!(before, after);
             assert!(!trust::trust_store_path(Some(cfg_dir.path()))
                 .expect("trust path")
@@ -1097,7 +1097,7 @@ mod tests {
         let dir = init_repo();
         let cfg_dir = TempDir::new().expect("cfg tempdir");
         write_three_key_pub(dir.path());
-        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+        let before = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
 
         let mut input = Cursor::new(b"");
         let mut out = Vec::new();
@@ -1123,7 +1123,7 @@ mod tests {
             msg.contains("--all-keys"),
             "should mention --all-keys: {msg}"
         );
-        let after = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+        let after = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
         assert_eq!(before, after);
         assert!(!trust::trust_store_path(Some(cfg_dir.path()))
             .expect("trust path")
@@ -1154,7 +1154,7 @@ mod tests {
         )
         .expect("--yes --all-keys should succeed");
 
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(loaded.recipients.len(), 3);
         let stdout_str = String::from_utf8(out).expect("utf8");
         assert!(!stdout_str.contains("Add all 3"));
@@ -1168,7 +1168,7 @@ mod tests {
         write_three_key_pub(dir.path());
 
         // Cancel on 'n'
-        let before = fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read before");
+        let before = fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read before");
         let mut cancel_in = Cursor::new(b"n\n");
         let mut cancel_out = Vec::new();
         let mut cancel_err = Vec::new();
@@ -1189,7 +1189,7 @@ mod tests {
         let cancel_stdout = String::from_utf8(cancel_out).expect("utf8");
         assert!(cancel_stdout.contains("Add all 3 recipient(s) to environment 'dev'? [y/N]: "));
         let after_cancel =
-            fs::read_to_string(EnvlockConfig::path_in(dir.path())).expect("read after");
+            fs::read_to_string(EnvcrewConfig::path_in(dir.path())).expect("read after");
         assert_eq!(before, after_cancel);
 
         // Confirm on 'y'
@@ -1209,7 +1209,7 @@ mod tests {
             &mut accept_err,
         )
         .expect("accepting all-keys prompt should pin all");
-        let loaded = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let loaded = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(loaded.recipients.len(), 3);
     }
 

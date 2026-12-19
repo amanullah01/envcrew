@@ -1,4 +1,4 @@
-//! `.envlock.toml` schema and environment resolution (`FEAT-02`).
+//! `.envcrew.toml` schema and environment resolution (`FEAT-02`).
 //!
 //! The config stores pinned recipient public keys and per-environment file
 //! mappings. `BTreeMap` keeps key order deterministic so Git diffs never
@@ -18,7 +18,11 @@ use thiserror::Error;
 use crate::env_parser::is_valid_key;
 
 /// Name of the config file at the repository root.
-pub const CONFIG_FILE_NAME: &str = ".envlock.toml";
+pub const CONFIG_FILE_NAME: &str = ".envcrew.toml";
+
+/// Config name used before the project was renamed from `envlock` (`FEAT-18`).
+/// Only its presence is checked, to point at the upgrade steps; it is never read.
+pub const LEGACY_CONFIG_FILE_NAME: &str = ".envlock.toml";
 /// The only schema version this build understands.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 /// Environment name that maps to the unsuffixed `.env` files.
@@ -92,7 +96,7 @@ pub const FORBIDDEN_ROLE_SUFFIXES: &[&str] = &[
     "example",
     "sig",
     "tmp",
-    "envlock-tmp",
+    "envcrew-tmp",
     "bak",
     "swp",
 ];
@@ -110,17 +114,19 @@ const PROTECTED_COMPONENTS: [&str; 2] = [".git", ".github"];
 /// Typed errors for config parsing, validation and mutation.
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("`{}` not found — run `envlock init` first", .0.display())]
+    #[error("`{}` not found — run `envcrew init` first", .0.display())]
     NotFound(PathBuf),
+    #[error("found `.envlock.toml`, but `envlock` is now `envcrew` and no longer reads that file — follow the upgrade steps: https://github.com/amanullah01/envcrew#upgrading-from-envlock")]
+    LegacyConfig,
     #[error(
-        "unsupported `.envlock.toml` version {found} (this envlock supports version {expected})"
+        "unsupported `.envcrew.toml` version {found} (this envcrew supports version {expected})"
     )]
     UnsupportedVersion { found: u32, expected: u32 },
-    #[error("environment {0:?} is not defined in `.envlock.toml`")]
+    #[error("environment {0:?} is not defined in `.envcrew.toml`")]
     EnvironmentNotFound(String),
     #[error("environment {env:?} references unknown recipient alias {alias:?}")]
     UnknownRecipientAlias { env: String, alias: String },
-    #[error("environment {0:?} has no recipients configured — run `envlock add` first")]
+    #[error("environment {0:?} has no recipients configured — run `envcrew add` first")]
     NoRecipientsConfigured(String),
     #[error(
         "invalid environment name {0:?} (use 1..=32 ASCII letters, digits, `-` or `_`; reserved or executable/config suffixes such as `enc`, `example`, `php`, `js`, `sh` are disallowed)"
@@ -138,17 +144,17 @@ pub enum ConfigError {
     /// Location only — never the offending source line or value (serde
     /// messages quote values), which could be a secret if the file is not
     /// really a config.
-    #[error("failed to parse `.envlock.toml` at line {line}, column {column} (invalid TOML, unknown setting or unexpected value)")]
+    #[error("failed to parse `.envcrew.toml` at line {line}, column {column} (invalid TOML, unknown setting or unexpected value)")]
     ParseError { line: usize, column: usize },
-    #[error("failed to serialize `.envlock.toml`: {0}")]
+    #[error("failed to serialize `.envcrew.toml`: {0}")]
     SerializeError(#[from] toml::ser::Error),
-    #[error("I/O error on `.envlock.toml`: {0}")]
+    #[error("I/O error on `.envcrew.toml`: {0}")]
     Io(#[from] std::io::Error),
 }
 
-/// Parsed `.envlock.toml`.
+/// Parsed `.envcrew.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct EnvlockConfig {
+pub struct EnvcrewConfig {
     pub version: u32,
     /// Pinned recipient public keys, keyed by alias.
     #[serde(default)]
@@ -176,7 +182,7 @@ pub struct EnvProfile {
     /// the existing plaintext file (`FEAT-17`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_keys: Vec<String>,
-    /// Policy making `envlock lock` always emit `<encrypted>.sig` (`FEAT-16`).
+    /// Policy making `envcrew lock` always emit `<encrypted>.sig` (`FEAT-16`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub sign: bool,
     /// Policy dropping prose comments from the generated example file (`FEAT-17`).
@@ -224,7 +230,7 @@ impl EnvProfile {
     }
 }
 
-impl Default for EnvlockConfig {
+impl Default for EnvcrewConfig {
     fn default() -> Self {
         Self {
             version: CURRENT_SCHEMA_VERSION,
@@ -241,10 +247,19 @@ struct VersionProbe {
     version: u32,
 }
 
-impl EnvlockConfig {
+impl EnvcrewConfig {
     /// Path of the config file inside `repo_root`.
     pub fn path_in(repo_root: &Path) -> PathBuf {
         repo_root.join(CONFIG_FILE_NAME)
+    }
+
+    /// Error if `repo_root` still has a pre-rename `.envlock.toml`. Call only
+    /// when `.envcrew.toml` is missing.
+    pub fn reject_legacy_config(repo_root: &Path) -> Result<(), ConfigError> {
+        if fs::symlink_metadata(repo_root.join(LEGACY_CONFIG_FILE_NAME)).is_ok() {
+            return Err(ConfigError::LegacyConfig);
+        }
+        Ok(())
     }
 
     /// Parse and validate config text (LF or CRLF).
@@ -271,12 +286,13 @@ impl EnvlockConfig {
         Ok(out)
     }
 
-    /// Load `.envlock.toml` from `repo_root`.
+    /// Load `.envcrew.toml` from `repo_root`.
     pub fn load_from_dir(repo_root: &Path) -> Result<Self, ConfigError> {
         let path = Self::path_in(repo_root);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Self::reject_legacy_config(repo_root)?;
                 return Err(ConfigError::NotFound(path));
             }
             Err(err) => return Err(ConfigError::Io(err)),
@@ -284,7 +300,7 @@ impl EnvlockConfig {
         Self::from_toml_str(&text)
     }
 
-    /// Save `.envlock.toml` into `repo_root` with LF line endings.
+    /// Save `.envcrew.toml` into `repo_root` with LF line endings.
     pub fn save_to_dir(&self, repo_root: &Path) -> Result<(), ConfigError> {
         let text = self.to_toml_string()?;
         let path = Self::path_in(repo_root);
@@ -292,7 +308,7 @@ impl EnvlockConfig {
             if meta.file_type().is_symlink() {
                 return Err(ConfigError::Io(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "`.envlock.toml` is a symlink; refusing to write through it",
+                    "`.envcrew.toml` is a symlink; refusing to write through it",
                 )));
             }
         }
@@ -532,7 +548,7 @@ fn file_name_lower(path: &Path) -> Option<String> {
 
 /// Enforce `.env`-family basenames per role (`FEAT-10` / `TASK-10-01`) and
 /// single-token suffixes + web-root directory refusal (`FEAT-14` / `TASK-14-01`)
-/// so a hostile `.envlock.toml` can never trick `unlock` or `lock` into
+/// so a hostile `.envcrew.toml` can never trick `unlock` or `lock` into
 /// overwriting arbitrary scripts/code, multi-dot web shells (`.env.prod.php`),
 /// or public HTTP document-root directories (`public/`, `www/`, etc.).
 fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), ConfigError> {
@@ -691,8 +707,8 @@ encrypted = ".env.prod.enc"
 recipients = ["aman", "prod-ci"]
 "#;
 
-    fn sample() -> EnvlockConfig {
-        EnvlockConfig::from_toml_str(BRD_TOML).expect("BRD sample parses")
+    fn sample() -> EnvcrewConfig {
+        EnvcrewConfig::from_toml_str(BRD_TOML).expect("BRD sample parses")
     }
 
     // TC-02-01
@@ -700,7 +716,7 @@ recipients = ["aman", "prod-ci"]
     fn round_trip_is_deterministic_lf_only() {
         let config = sample();
         let first = config.to_toml_string().expect("serialize");
-        let second = EnvlockConfig::from_toml_str(&first)
+        let second = EnvcrewConfig::from_toml_str(&first)
             .expect("reparse")
             .to_toml_string()
             .expect("serialize again");
@@ -712,7 +728,7 @@ recipients = ["aman", "prod-ci"]
     #[test]
     fn crlf_input_is_accepted_and_saved_as_lf() {
         let crlf = BRD_TOML.replace('\n', "\r\n");
-        let config = EnvlockConfig::from_toml_str(&crlf).expect("CRLF parses");
+        let config = EnvcrewConfig::from_toml_str(&crlf).expect("CRLF parses");
         assert_eq!(config, sample());
         assert!(!config.to_toml_string().expect("serialize").contains('\r'));
     }
@@ -750,7 +766,7 @@ recipients = ["aman", "prod-ci"]
     // TC-02-03
     #[test]
     fn upsert_creates_env_and_dedupes_aliases() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         config
             .upsert_recipient("dev", "aman", "key-a")
             .expect("add");
@@ -838,7 +854,7 @@ recipients = ["aman", "prod-ci"]
     fn load_missing_file_is_not_found() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(matches!(
-            EnvlockConfig::load_from_dir(dir.path()),
+            EnvcrewConfig::load_from_dir(dir.path()),
             Err(ConfigError::NotFound(_))
         ));
     }
@@ -848,7 +864,7 @@ recipients = ["aman", "prod-ci"]
         for v in [2, 99] {
             let text = format!("version = {v}\n");
             assert!(matches!(
-                EnvlockConfig::from_toml_str(&text),
+                EnvcrewConfig::from_toml_str(&text),
                 Err(ConfigError::UnsupportedVersion { found, expected: 1 }) if found == v
             ));
         }
@@ -856,7 +872,7 @@ recipients = ["aman", "prod-ci"]
 
     #[test]
     fn zero_recipients_is_rejected() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         config.env.insert("dev".into(), EnvProfile::for_env("dev"));
         assert!(matches!(
             config.resolve_env_recipient_keys("dev"),
@@ -885,7 +901,7 @@ recipients = ["aman", "prod-ci"]
     #[test]
     fn malformed_toml_is_parse_error() {
         assert!(matches!(
-            EnvlockConfig::from_toml_str("version = "),
+            EnvcrewConfig::from_toml_str("version = "),
             Err(ConfigError::ParseError { .. })
         ));
     }
@@ -897,7 +913,7 @@ recipients = ["aman", "prod-ci"]
             "version = \"hunter2secret\"\n",
             "version = 1\n[env.dev]\nfile = hunter2secret\n",
         ] {
-            let msg = EnvlockConfig::from_toml_str(text)
+            let msg = EnvcrewConfig::from_toml_str(text)
                 .expect_err("must fail")
                 .to_string();
             assert!(!msg.contains("hunter2secret"), "leaked: {msg}");
@@ -911,8 +927,8 @@ recipients = ["aman", "prod-ci"]
             ("file", ".git/config"),
             ("file", ".GIT/hooks/pre-commit"),
             ("file", ".github/workflows/ci.yml"),
-            ("file", ".envlock.toml"),
-            ("file", "./.EnvLock.toml"),
+            ("file", ".envcrew.toml"),
+            ("file", "./.EnvCrew.toml"),
             ("file", "."),
             ("file", "./"),
             ("file", "C:stream"),
@@ -924,7 +940,7 @@ recipients = ["aman", "prod-ci"]
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "{bad} should be rejected"
@@ -938,14 +954,14 @@ recipients = ["aman", "prod-ci"]
             [env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\nrecipients = []\n\
             [env.prod]\nfile = \".ENV\"\nencrypted = \".env.prod.enc\"\nrecipients = []\n";
         assert!(matches!(
-            EnvlockConfig::from_toml_str(text),
+            EnvcrewConfig::from_toml_str(text),
             Err(ConfigError::InvalidPath { .. })
         ));
     }
 
     #[test]
     fn reserved_env_names_are_rejected() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         for bad in ["enc", "example"] {
             assert!(matches!(
                 config.upsert_recipient(bad, "aman", "k"),
@@ -960,7 +976,7 @@ recipients = ["aman", "prod-ci"]
         let dir = tempfile::tempdir().expect("tempdir");
         let target = dir.path().join("victim.txt");
         fs::write(&target, "keep").expect("write victim");
-        std::os::unix::fs::symlink(&target, EnvlockConfig::path_in(dir.path())).expect("symlink");
+        std::os::unix::fs::symlink(&target, EnvcrewConfig::path_in(dir.path())).expect("symlink");
         assert!(matches!(
             sample().save_to_dir(dir.path()),
             Err(ConfigError::Io(_))
@@ -970,7 +986,7 @@ recipients = ["aman", "prod-ci"]
         let clean = tempfile::tempdir().expect("tempdir");
         sample().save_to_dir(clean.path()).expect("save");
         sample().save_to_dir(clean.path()).expect("overwrite");
-        assert!(!clean.path().join(".envlock.toml.tmp").exists());
+        assert!(!clean.path().join(".envcrew.toml.tmp").exists());
     }
 
     // Security hardening: a hostile config must not point outside the repo.
@@ -982,7 +998,7 @@ recipients = ["aman", "prod-ci"]
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "{bad} should be rejected"
@@ -992,7 +1008,7 @@ recipients = ["aman", "prod-ci"]
 
     #[test]
     fn invalid_env_names_are_rejected() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         for bad in ["", "../x", "a/b", "pro d"] {
             assert!(matches!(
                 config.upsert_recipient(bad, "aman", "k"),
@@ -1001,7 +1017,7 @@ recipients = ["aman", "prod-ci"]
         }
         let text = "version = 1\n[env.\"a/b\"]\nfile = \".env\"\nencrypted = \".env.enc\"\nrecipients = []\n";
         assert!(matches!(
-            EnvlockConfig::from_toml_str(text),
+            EnvcrewConfig::from_toml_str(text),
             Err(ConfigError::InvalidEnvName(_))
         ));
     }
@@ -1011,11 +1027,11 @@ recipients = ["aman", "prod-ci"]
         let dir = tempfile::tempdir().expect("tempdir");
         let config = sample();
         config.save_to_dir(dir.path()).expect("save");
-        let bytes = fs::read(EnvlockConfig::path_in(dir.path())).expect("read");
+        let bytes = fs::read(EnvcrewConfig::path_in(dir.path())).expect("read");
         assert!(!bytes.contains(&b'\r'));
         assert_eq!(bytes, BRD_TOML.as_bytes());
         assert_eq!(
-            EnvlockConfig::load_from_dir(dir.path()).expect("load"),
+            EnvcrewConfig::load_from_dir(dir.path()).expect("load"),
             config
         );
     }
@@ -1036,7 +1052,7 @@ recipients = ["aman", "prod-ci"]
             ".env.enc",
             ".env.prod.enc",
             ".env.tmp",
-            ".env.envlock-tmp",
+            ".env.envcrew-tmp",
         ];
         for bad in bad_plain_files {
             let text = format!(
@@ -1044,7 +1060,7 @@ recipients = ["aman", "prod-ci"]
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "plaintext role must reject `{bad}`"
@@ -1066,7 +1082,7 @@ recipients = ["aman", "prod-ci"]
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "encrypted role must reject `{bad}`"
@@ -1087,7 +1103,7 @@ recipients = ["aman", "prod-ci"]
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "example role must reject `{bad}`"
@@ -1110,7 +1126,7 @@ example = "apps/web/.env.example"
 recipients = []
 "#;
         assert!(
-            EnvlockConfig::from_toml_str(valid_nested).is_ok(),
+            EnvcrewConfig::from_toml_str(valid_nested).is_ok(),
             "nested .env* role filenames must be accepted"
         );
     }
@@ -1146,7 +1162,7 @@ recipients = []
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "plaintext role must reject `{bad}`"
@@ -1160,7 +1176,7 @@ recipients = []
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "encrypted role must reject `{bad}`"
@@ -1174,7 +1190,7 @@ recipients = []
             );
             assert!(
                 matches!(
-                    EnvlockConfig::from_toml_str(&text),
+                    EnvcrewConfig::from_toml_str(&text),
                     Err(ConfigError::InvalidPath { .. })
                 ),
                 "example role must reject `{bad}`"
@@ -1184,7 +1200,7 @@ recipients = []
 
     #[test]
     fn tc_14_01_rejects_unsafe_env_names_in_validator_and_upsert() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         let too_long = "a".repeat(MAX_ENV_SUFFIX_LEN + 1);
         for bad in [
             "php",
@@ -1272,13 +1288,13 @@ recipients = []
 "#
         );
         assert!(
-            EnvlockConfig::from_toml_str(&valid_toml).is_ok(),
+            EnvcrewConfig::from_toml_str(&valid_toml).is_ok(),
             "valid profiles and monorepo folders must pass"
         );
     }
 
-    fn config_with_local_keys(env: &str, local_keys: &str) -> Result<EnvlockConfig, ConfigError> {
-        EnvlockConfig::from_toml_str(&format!(
+    fn config_with_local_keys(env: &str, local_keys: &str) -> Result<EnvcrewConfig, ConfigError> {
+        EnvcrewConfig::from_toml_str(&format!(
             "version = 1\n\n[env.{env}]\nfile = \".env.x\"\nencrypted = \".env.x.enc\"\nlocal_keys = {local_keys}\n"
         ))
     }
@@ -1339,7 +1355,7 @@ recipients = []
     #[test]
     fn tc_17_01_unknown_env_settings_are_rejected() {
         for typo in ["local_key = [\"hunter2\"]", "signed = true"] {
-            let err = EnvlockConfig::from_toml_str(&format!(
+            let err = EnvcrewConfig::from_toml_str(&format!(
                 "version = 1\n[env.dev]\nfile = \".env\"\nencrypted = \".env.enc\"\n{typo}\n"
             ))
             .expect_err(typo);
@@ -1350,7 +1366,7 @@ recipients = []
 
     #[test]
     fn tc_17_01_local_keys_and_strict_example_round_trip_and_stay_optional() {
-        let mut config = EnvlockConfig::default();
+        let mut config = EnvcrewConfig::default();
         config.env.insert("dev".into(), EnvProfile::for_env("dev"));
         let text = config.to_toml_string().expect("serialize defaults");
         assert!(!text.contains("local_keys") && !text.contains("strict_example"));
@@ -1359,6 +1375,6 @@ recipients = []
         profile.local_keys = vec!["DB_HOST".into(), "DB_PASSWORD".into()];
         profile.strict_example = true;
         let text = config.to_toml_string().expect("serialize");
-        assert_eq!(EnvlockConfig::from_toml_str(&text).expect("parse"), config);
+        assert_eq!(EnvcrewConfig::from_toml_str(&text).expect("parse"), config);
     }
 }

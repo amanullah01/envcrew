@@ -1,4 +1,4 @@
-//! `envlock lock` — strictly offline multi-recipient encryption, recipient
+//! `envcrew lock` — strictly offline multi-recipient encryption, recipient
 //! fingerprint audit display, local TOFU trust-store verification (`FEAT-11`),
 //! and lossless `.env.example` synchronization (`FEAT-07` / `TASK-07-01`).
 
@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 use zeroize::Zeroizing;
 
-use crate::config::EnvlockConfig;
+use crate::config::EnvcrewConfig;
 use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, git_index, trust};
@@ -34,28 +34,28 @@ impl ExampleOptions {
     }
 }
 
-/// Detached `SSHSIG` signing options for `envlock lock` (`FEAT-16`).
+/// Detached `SSHSIG` signing options for `envcrew lock` (`FEAT-16`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SigningOptions<'a> {
     /// `--sign`; signing is also enabled by `sign = true` on the environment.
     pub sign: bool,
     /// `--identity`: explicit `ssh-ed25519` private signing key.
     pub identity: Option<&'a Path>,
-    /// `--file`: plaintext path `.envlock.toml` must use.
+    /// `--file`: plaintext path `.envcrew.toml` must use.
     pub expected_file: Option<&'a Path>,
 }
 
-/// Execute `envlock lock [--env <ENV>] [--yes]` in the current working directory.
+/// Execute `envcrew lock [--env <ENV>] [--yes]` in the current working directory.
 pub fn run(env: &str, yes: bool) -> Result<()> {
     run_with_options(env, yes, false)
 }
 
-/// Execute `envlock lock [--env <ENV>] [--yes] [--keep-inline-comments]` in the current working directory.
+/// Execute `envcrew lock [--env <ENV>] [--yes] [--keep-inline-comments]` in the current working directory.
 pub fn run_with_options(env: &str, yes: bool, keep_inline_comments: bool) -> Result<()> {
     run_with_trust_options(env, yes, &[], keep_inline_comments)
 }
 
-/// Execute `envlock lock [--env <ENV>] [--yes] [--trust-fingerprint <FP>...] [--keep-inline-comments]`
+/// Execute `envcrew lock [--env <ENV>] [--yes] [--trust-fingerprint <FP>...] [--keep-inline-comments]`
 /// in the current working directory.
 pub fn run_with_trust_options(
     env: &str,
@@ -72,7 +72,7 @@ pub fn run_with_trust_options(
     )
 }
 
-/// Execute `envlock lock` with all options, including `--sign` / `--identity`,
+/// Execute `envcrew lock` with all options, including `--sign` / `--identity`,
 /// in the current working directory.
 pub fn run_with_signing_options(
     env: &str,
@@ -100,13 +100,13 @@ pub fn run_with_signing_options(
     )
 }
 
-/// Execute `envlock lock` relative to `repo_root` with default interactive
+/// Execute `envcrew lock` relative to `repo_root` with default interactive
 /// untrusted-recipient confirmation (`yes = false`, 100% offline, `INV-SEC-03`).
 pub fn run_in(repo_root: &Path, env: &str) -> Result<()> {
     run_in_with_options(repo_root, None, env, false)
 }
 
-/// Execute `envlock lock` relative to `repo_root` with an optional explicit
+/// Execute `envcrew lock` relative to `repo_root` with an optional explicit
 /// trust-store `config_dir` and `--yes` non-interactive approval flag.
 pub fn run_in_with_options(
     repo_root: &Path,
@@ -130,7 +130,7 @@ pub fn run_in_with_options(
     )
 }
 
-/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// Deterministic, testable implementation of `envcrew lock` accepting an explicit
 /// trust-store `config_dir` and injected I/O streams (omitting inline comments by default).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
@@ -147,7 +147,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     )
 }
 
-/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// Deterministic, testable implementation of `envcrew lock` accepting an explicit
 /// trust-store `config_dir`, `--keep-inline-comments` option, and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
@@ -173,7 +173,7 @@ pub fn run_in_with_io_and_options<R: BufRead, W: Write, E: Write>(
     )
 }
 
-/// Deterministic, testable implementation of `envlock lock` accepting an explicit
+/// Deterministic, testable implementation of `envcrew lock` accepting an explicit
 /// trust-store `config_dir`, `--trust-fingerprint` allowlist, `--keep-inline-comments`
 /// option, and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
@@ -202,7 +202,7 @@ pub fn run_in_with_io_and_trust_options<R: BufRead, W: Write, E: Write>(
     )
 }
 
-/// Deterministic, testable implementation of `envlock lock` accepting every
+/// Deterministic, testable implementation of `envcrew lock` accepting every
 /// option, including detached `SSHSIG` signing (`FEAT-16`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
@@ -217,7 +217,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let config = EnvcrewConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
@@ -233,10 +233,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
     for (alias, key) in recipient_pairs.iter().cloned() {
         crypto::parse_recipient(&key).with_context(|| {
-            format!("invalid pinned recipient key for `{alias}` in `.envlock.toml`")
+            format!("invalid pinned recipient key for `{alias}` in `.envcrew.toml`")
         })?;
         let fingerprint = crypto::compute_fingerprint(&key).with_context(|| {
-            format!("failed to compute fingerprint for recipient `{alias}` in `.envlock.toml`")
+            format!("failed to compute fingerprint for recipient `{alias}` in `.envcrew.toml`")
         })?;
         recipient_keys.push(key);
         alias_fingerprints.push((alias, fingerprint));
@@ -260,7 +260,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             // Untracking alone keeps the suspect values on disk, so point to the
             // last locked copy instead of suggesting to lock again right away.
             let recovery = if paths.encrypted.is_file() {
-                format!("run `envlock unlock --env {env}` to restore the last locked values, redo your edits")
+                format!("run `envcrew unlock --env {env}` to restore the last locked values, redo your edits")
             } else {
                 "check every value in it".to_string()
             };
@@ -277,7 +277,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         Ok(bytes) => Zeroizing::new(bytes),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(anyhow!(
-                "plaintext environment file `{}` not found — create it or run `envlock unlock` first",
+                "plaintext environment file `{}` not found — create it or run `envcrew unlock` first",
                 paths.file.display()
             ));
         }
@@ -407,7 +407,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             }
             if yes {
                 bail!(
-                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envlock trust --env {env}`)"
+                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envcrew trust --env {env}`)"
                 );
             }
             write!(
@@ -442,7 +442,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     if !unapproved_new.is_empty() {
         writeln!(
             stderr,
-            "{} untrusted/new recipient(s) in `.envlock.toml` for environment `{env}`:",
+            "{} untrusted/new recipient(s) in `.envcrew.toml` for environment `{env}`:",
             "warning:".yellow().bold()
         )?;
         for (alias, fingerprint) in &unapproved_new {
@@ -450,7 +450,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
         if yes {
             bail!(
-                "aborted — untrusted/new recipient(s) in `.envlock.toml` for environment `{env}`; `--yes` never auto-approves new fingerprints (pass `--trust-fingerprint <SHA256:...>` or run `envlock trust --env {env}`)"
+                "aborted — untrusted/new recipient(s) in `.envcrew.toml` for environment `{env}`; `--yes` never auto-approves new fingerprints (pass `--trust-fingerprint <SHA256:...>` or run `envcrew trust --env {env}`)"
             );
         }
         write!(
@@ -467,7 +467,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         let approved =
             bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !approved {
-            bail!("aborted — new recipient(s) in `.envlock.toml` were not approved");
+            bail!("aborted — new recipient(s) in `.envcrew.toml` were not approved");
         }
     }
 
@@ -486,7 +486,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     if !removed_entries.is_empty() {
         writeln!(
             stderr,
-            "{} recipient(s) previously trusted for `{env}` were externally removed from `.envlock.toml` (check for potential self-lockout):",
+            "{} recipient(s) previously trusted for `{env}` were externally removed from `.envcrew.toml` (check for potential self-lockout):",
             "warning:".yellow().bold()
         )?;
         for (alias, old_fingerprint) in &removed_entries {
@@ -508,7 +508,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
             if !approved {
                 bail!(
-                    "aborted — external recipient removal in `.envlock.toml` was not confirmed (pass `--yes` to acknowledge)"
+                    "aborted — external recipient removal in `.envcrew.toml` was not confirmed (pass `--yes` to acknowledge)"
                 );
             }
         }
@@ -518,23 +518,23 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     if !report.path_changes.is_empty() {
         writeln!(
             stderr,
-            "{} `.envlock.toml` paths for environment `{env}` differ from locally pinned paths:",
+            "{} `.envcrew.toml` paths for environment `{env}` differ from locally pinned paths:",
             "warning:".yellow().bold()
         )?;
         for change in &report.path_changes {
             writeln!(stderr, "  - {change}")?;
         }
         // A signature vouches for the content, so a script must not be able to
-        // sign whatever file a push points `.envlock.toml` at.
+        // sign whatever file a push points `.envcrew.toml` at.
         if yes && should_sign {
             bail!(
-                "aborted — `--yes` never signs after a path change in `.envlock.toml`; review it and run `envlock trust --env {env}` first"
+                "aborted — `--yes` never signs after a path change in `.envcrew.toml`; review it and run `envcrew trust --env {env}` first"
             );
         }
         if !yes {
             write!(
                 stdout,
-                "Accept changed paths in `.envlock.toml` for environment '{env}' and continue lock? [y/N]: "
+                "Accept changed paths in `.envcrew.toml` for environment '{env}' and continue lock? [y/N]: "
             )?;
             stdout.flush()?;
 
@@ -546,7 +546,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
             if !approved {
                 bail!(
-                    "aborted — changed paths in `.envlock.toml` were not confirmed (pass `--yes` to acknowledge)"
+                    "aborted — changed paths in `.envcrew.toml` were not confirmed (pass `--yes` to acknowledge)"
                 );
             }
         }
@@ -569,7 +569,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         )?;
         if yes {
             bail!(
-                "aborted — `--yes` never shares values that were local; check `git log -p .envlock.toml`, then run `envlock trust --env {env}` to approve"
+                "aborted — `--yes` never shares values that were local; check `git log -p .envcrew.toml`, then run `envcrew trust --env {env}` to approve"
             );
         }
         write!(stdout, "Share these values with every recipient? [y/N]: ")?;
@@ -601,7 +601,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             .collect();
         let key_path = signing::resolve_signing_key_path(
             signing_options.identity,
-            std::env::var_os(crypto::ENVLOCK_IDENTITY_VAR).as_deref(),
+            std::env::var_os(crypto::ENVCREW_IDENTITY_VAR).as_deref(),
             dirs::home_dir().as_deref(),
         )?;
         let signer = CiphertextSigner::load(&key_path, &recipients, crypto::prompt_passphrase_tty)
@@ -650,7 +650,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         if signature_required {
             writeln!(
                 stderr,
-                "{} `{env}` was locked without a signature, but your local trust policy requires one; `envlock unlock` will refuse it (re-run with `--sign`)",
+                "{} `{env}` was locked without a signature, but your local trust policy requires one; `envcrew unlock` will refuse it (re-run with `--sign`)",
                 "warning:".yellow().bold()
             )?;
         }
@@ -720,7 +720,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         if !policy.allowed_signers.contains(fingerprint) {
             writeln!(
                 stderr,
-                "{} {alias} is not an allowed signer in your local trust store, so `envlock unlock` will refuse this file here (run `envlock trust --env {env} --allow-signer {fingerprint}`)",
+                "{} {alias} is not an allowed signer in your local trust store, so `envcrew unlock` will refuse this file here (run `envcrew trust --env {env} --allow-signer {fingerprint}`)",
                 "warning:".yellow().bold()
             )?;
         }
@@ -728,7 +728,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         if git::root_gitignore_ignores(repo_root, &rel_signature)? {
             writeln!(
                 stderr,
-                "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envlock init --env {env}`",
+                "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envcrew init --env {env}`",
                 "warning:".yellow().bold(),
                 rel_signature.display()
             )?;
@@ -849,7 +849,7 @@ mod tests {
         let pub_key = id.to_public().to_string();
         let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
 
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("dev", "alice", &pub_key)
             .expect("upsert");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -875,7 +875,7 @@ mod tests {
     fn lock_fails_when_zero_recipients_configured() {
         let dir = TempDir::new().expect("tempdir");
         let cfg_dir = TempDir::new().expect("cfg tempdir");
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.env
             .insert("dev".to_string(), crate::config::EnvProfile::for_env("dev"));
         cfg.save_to_dir(dir.path()).expect("save");
@@ -936,7 +936,7 @@ mod tests {
         let attacker_pub = attacker_id.to_public().to_string();
         let attacker_fp = crypto::compute_fingerprint(&attacker_pub).expect("fp");
 
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.upsert_recipient("dev", "lead-laptop", &attacker_pub)
             .expect("inject recipient");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -1120,7 +1120,7 @@ mod tests {
         // Inject new recipient bob.
         let bob_pub = age::x25519::Identity::generate().to_public().to_string();
         let bob_fp = crypto::compute_fingerprint(&bob_pub).expect("fp");
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.upsert_recipient("dev", "bob", &bob_pub)
             .expect("upsert");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -1160,7 +1160,7 @@ mod tests {
         // Swap bob's key under the same alias -> KeyChanged.
         let bob2_pub = age::x25519::Identity::generate().to_public().to_string();
         let bob2_fp = crypto::compute_fingerprint(&bob2_pub).expect("fp");
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.upsert_recipient("dev", "bob", &bob2_pub)
             .expect("rotate");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -1224,7 +1224,7 @@ mod tests {
         fs::write(dir.path().join(".env"), "API_KEY=secret\n").expect("write .env");
 
         let bob_pub = age::x25519::Identity::generate().to_public().to_string();
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.upsert_recipient("dev", "bob", &bob_pub)
             .expect("upsert");
         cfg.save_to_dir(dir.path()).expect("save");
@@ -1239,8 +1239,8 @@ mod tests {
         )
         .expect("seed alice + bob");
 
-        // Externally remove bob from .envlock.toml without revoking trust.
-        let mut cfg = EnvlockConfig::load_from_dir(dir.path()).expect("load");
+        // Externally remove bob from .envcrew.toml without revoking trust.
+        let mut cfg = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         cfg.remove_recipient("bob", "dev", false).expect("remove");
         cfg.save_to_dir(dir.path()).expect("save");
 

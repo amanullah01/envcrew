@@ -1,11 +1,21 @@
 # Changelog
 
-All notable changes to `envlock` are documented in this file.
+All notable changes to `envcrew` (called `envlock` up to `0.3.0`) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+`envlock` is now `envcrew` (`FEAT-18`). `envlock` `0.3.0` and older get no more updates or security fixes. Entries for those versions below keep the old name.
+
+### Changed
+
+- **Breaking:** the project, crate, command and release files are renamed from `envlock` to `envcrew`. Follow [Upgrading from `envlock`](./README.md#upgrading-from-envlock). Encrypted `.env*.enc` files still open.
+- **Breaking:** the config file is `.envcrew.toml`, the variables are `ENVCREW_IDENTITY`, `ENVCREW_ALLOWED_SIGNERS` and `ENVCREW_CONFIG_DIR`, and local trust and keys live in `<CONFIG_DIR>/envcrew/`. The old names are not read.
+- **Breaking:** signatures use the label `envcrew-v1:<env>`. Signed environments must be locked again with `--sign`.
+- Commands stop with a link to the upgrade steps when a repository has `.envlock.toml` but no `.envcrew.toml`.
+- Updated `thiserror` to 2 and `similar` to 3.3.
 
 ## [0.3.0] - 2026-12-17
 
@@ -116,8 +126,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envlock/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/amanullah01/envlock/compare/v0.2.1...v0.3.0
-[0.2.1]: https://github.com/amanullah01/envlock/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/amanullah01/envlock/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/amanullah01/envlock/releases/tag/v0.1.0
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/amanullah01/envcrew/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/amanullah01/envcrew/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/amanullah01/envcrew/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/amanullah01/envcrew/releases/tag/v0.1.0

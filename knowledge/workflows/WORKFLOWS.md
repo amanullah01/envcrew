@@ -1,4 +1,4 @@
-# `envlock` — Mermaid Visual Workflows & Diagram Index
+# `envcrew` — Mermaid Visual Workflows & Diagram Index
 
 > **Document ID:** `DOC-WORKFLOWS-05`
 > **Version:** `1.2.0`
@@ -11,7 +11,7 @@ All standalone Mermaid code files (`.mmd`) live inside `knowledge/workflows/` so
 | `WF-01` | [01-system-architecture.mmd](./01-system-architecture.mmd) | End-to-end Rust module dependency graph, storage touchpoints, and network isolation boundary. |
 | `WF-02` | [02-cli-command-workflows.mmd](./02-cli-command-workflows.mmd) | Execution decision trees for `init`, `add`, `remove`, `lock`, `unlock`, and `check`. |
 | `WF-03` | [03-crypto-key-lifecycle.mmd](./03-crypto-key-lifecycle.mmd) | Sequence diagram of TOFU GitHub key pinning, offline multi-recipient encryption, and 5-step private key discovery. |
-| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-17` (Waves 1–8). |
+| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-18` (Waves 1–9). |
 | `WF-05` | [05-git-branch-test-pr-ci-workflow.mmd](./05-git-branch-test-pr-ci-workflow.mmd) | Mandatory Git feature-branch, task checkpointing, feature test gate, doc-sync, CI, and PR merge workflow. |
 
 ---
@@ -25,19 +25,19 @@ flowchart TD
     User["Developer / CI Runner"] --> Main["src/main.rs (Entrypoint & Exit Codes)"]
     Main --> CLI["src/cli.rs (Clap Subcommands & Flags)"]
 
-    CLI --> CmdInit["Command: envlock init"]
-    CLI --> CmdAdd["Command: envlock add"]
-    CLI --> CmdRemove["Command: envlock remove"]
-    CLI --> CmdLock["Command: envlock lock"]
-    CLI --> CmdUnlock["Command: envlock unlock"]
-    CLI --> CmdCheck["Command: envlock check"]
-    CLI --> CmdTrust["Command: envlock trust (Wave 7)"]
+    CLI --> CmdInit["Command: envcrew init"]
+    CLI --> CmdAdd["Command: envcrew add"]
+    CLI --> CmdRemove["Command: envcrew remove"]
+    CLI --> CmdLock["Command: envcrew lock"]
+    CLI --> CmdUnlock["Command: envcrew unlock"]
+    CLI --> CmdCheck["Command: envcrew check"]
+    CLI --> CmdTrust["Command: envcrew trust (Wave 7)"]
 
     subgraph Domain["Core Rust Domain Modules (In-Process, Zero Shelling Out)"]
-        Config["src/config.rs (.envlock.toml Schema, Strict Roles & local_keys)"]
+        Config["src/config.rs (.envcrew.toml Schema, Strict Roles & local_keys)"]
         EnvParser["src/env_parser.rs (Lossless LF/CRLF Parser, Stripper & local_keys Merge)"]
         Crypto["src/crypto.rs (age v1 Armor, SSH/age Key Validation & 0600 Writer)"]
-        Signing["src/signing.rs (OpenSSH SSHSIG envlock-v1:<env> Signing, Wave 8)"]
+        Signing["src/signing.rs (OpenSSH SSHSIG envcrew-v1:<env> Signing, Wave 8)"]
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
         GitGuard["src/git.rs & git_index.rs (Hierarchical ignore Guard, Tracked-File Check & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
@@ -79,7 +79,7 @@ flowchart TD
     GitHub --> Crypto
 
     subgraph Storage["Local Repository & OS Filesystem"]
-        TomlFile[".envlock.toml (Pinned Keys & Env Map)"]
+        TomlFile[".envcrew.toml (Pinned Keys & Env Map)"]
         PlainEnv[".env / .env.<env> (0600 Local Plaintext)"]
         EncEnv[".env.enc / .env.<env>.enc & .sig (age Armor + SSHSIG)"]
         ExampleEnv[".env.example (LF Value-Stripped Template)"]
@@ -88,10 +88,10 @@ flowchart TD
     end
 
     subgraph UserConfig["User Config Directory (Outside the Repository)"]
-        TrustFile["envlock/trusted.toml (0600)"]
+        TrustFile["envcrew/trusted.toml (0600)"]
     end
 
-    subgraph External["External Network (ONLY during envlock add @user)"]
+    subgraph External["External Network (ONLY during envcrew add @user)"]
         GHKeys["HTTPS GET github.com/<username>.keys"]
     end
 
@@ -116,9 +116,9 @@ Source: [02-cli-command-workflows.mmd](./02-cli-command-workflows.mmd)
 
 ```mermaid
 flowchart TD
-    Start["Developer runs envlock <subcommand> [-e <env>]"] --> Dispatch{"Select Subcommand"}
+    Start["Developer runs envcrew <subcommand> [-e <env>]"] --> Dispatch{"Select Subcommand"}
 
-    Dispatch -->|"init [--hook]"| InitCheck{"Does .envlock.toml exist?"}
+    Dispatch -->|"init [--hook]"| InitCheck{"Does .envcrew.toml exist?"}
     InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
     InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config & Check Guardrails"]
     DetectKey --> ValidateInitKey["Validate Public Key & Pin in [recipients] + [env.dev]"]
@@ -145,24 +145,24 @@ flowchart TD
     MultiGate -->|"Yes"| AbortMulti["Exit 1: Require Interactive Selection or --yes --all-keys"]
     MultiGate -->|"No"| ConfirmAdd{"Select [1] / 1,2 / all or Confirm --all-keys?"}
     ConfirmAdd -->|"No / Cancel"| AbortAdd["Exit 1: Cancelled without Modifying Config"]
-    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envlock.toml & [env.<env>]"]
+    ConfirmAdd -->|"Yes / Selected"| PinKey["Pin Selected Key(s) in .envcrew.toml & [env.<env>]"]
     PinKey --> SeedAddTrust["Record Fingerprint(s) in trusted.toml"]
-    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envlock lock"]
+    SeedAddTrust --> AddRemind["Exit 0: Print Reminder to Run envcrew lock"]
 
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
     RemoveAlias --> RevokeTrust["Revoke Alias from Out-of-Repo trusted.toml"]
-    RevokeTrust --> SaveRemove["Save Deterministic .envlock.toml"]
+    RevokeTrust --> SaveRemove["Save Deterministic .envcrew.toml"]
     SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
 
-    Dispatch -->|"trust [--status|--revoke]"| LoadTrust["Load .envlock.toml & trusted.toml v2 (100% Offline)"]
+    Dispatch -->|"trust [--status|--revoke]"| LoadTrust["Load .envcrew.toml & trusted.toml v2 (100% Offline)"]
     LoadTrust --> TrustAction{"--status / --revoke / Approve?"}
     TrustAction -->|"--status"| PrintTrustTable["Print TRUSTED / NEW / KEY CHANGED / REMOVED & Exit 0 or 1"]
     TrustAction -->|"--revoke <alias>"| RevokeOne["Delete Alias from trusted.toml & Exit 0"]
     TrustAction -->|"Approve"| SeedClone["Confirm Fingerprints (Type Alias on KEY CHANGED) & Save trusted.toml v2"]
 
-    Dispatch -->|"lock [--sign]"| LoadLockCfg["Load .envlock.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
+    Dispatch -->|"lock [--sign]"| LoadLockCfg["Load .envcrew.toml, Enforce Role/Web-Root Paths & Hierarchical .gitignore (Offline)"]
     LoadLockCfg --> TrackedEnv{"Signing & plaintext .env tracked by Git?"}
-    TrackedEnv -->|"Yes"| RefuseTracked["Exit 1: Untrack, then envlock unlock Restores Last Locked Values"]
+    TrackedEnv -->|"Yes"| RefuseTracked["Exit 1: Untrack, then envcrew unlock Restores Last Locked Values"]
     TrackedEnv -->|"No (Unsigned lock Only Warns)"| CheckRecip{"Recipients > 0?"}
     CheckRecip -->|"No (0)"| FailZero["Exit 1: Error - No Recipients Configured"]
     CheckRecip -->|"Yes"| ScanComments["Parse .env, Scrub # KEY=VAL, Strip local_keys (if set) & Scan Comments"]
@@ -177,18 +177,18 @@ flowchart TD
     SaveTrust --> LockDone["Exit 0: Locked & Synced"]
 
     Dispatch -->|"unlock [--verify-signer]"| VerifyUnlockPre["Check Hierarchical .gitignore, Warn if .env Is Tracked by Git, Pinned Paths"]
-    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVLOCK_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
+    VerifyUnlockPre --> SigNeeded{"Signature required? (--verify-signer / ENVCREW_ALLOWED_SIGNERS / trusted.toml / sign = true / .sig present)"}
     SigNeeded -->|"Yes"| CheckSig{"Valid .enc.sig for this env by an allowed signer?"}
     CheckSig -->|"No"| RefuseSig["Exit 1: Nothing Decrypted or Written"]
     CheckSig -->|"Yes (Pin Policy if Local Trust Exists)"| FindIdentity
-    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVLOCK_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVCREW_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]
     RPassword --> DecryptMem
     DecryptMem -->|"Zeroizing + Merge local_keys"| DiffExisting{"Does .env exist & differ from merged output?"}
     DiffExisting -->|"Yes & no --force"| ConfirmOverwrite["Warn & Prompt Overwrite Confirmation"]
-    DiffExisting -->|"No or --force"| Write600["Atomic .envlock-tmp -> .env (0600 on Unix, Symlink Safe)"]
+    DiffExisting -->|"No or --force"| Write600["Atomic .envcrew-tmp -> .env (0600 on Unix, Symlink Safe)"]
     ConfirmOverwrite -->|"Confirmed"| Write600
     ConfirmOverwrite -->|"Declined"| UnlockAbort["Exit 1: Aborted Overwrite"]
     Write600 --> UnlockDone["Exit 0: Unlocked Safely (Zeroized on Drop)"]
@@ -211,15 +211,15 @@ sequenceDiagram
     autonumber
     actor Lead as "Tech Lead"
     actor Dev as "Teammate"
-    participant CLI as "envlock CLI"
+    participant CLI as "envcrew CLI"
     participant GH as "github.com/<user>.keys"
-    participant Toml as ".envlock.toml"
+    participant Toml as ".envcrew.toml"
     participant Crypto as "src/crypto.rs & signing.rs"
     participant Trust as "trusted.toml v2 (Out-of-Repo)"
     participant FS as "Local Disk (.env / .env.enc / .sig / .env.example)"
 
     Note over Lead,Toml: Phase A — Trust-On-First-Use (TOFU) Key Pinning (ONLY Network Operation)
-    Lead->>CLI: envlock add @teammate
+    Lead->>CLI: envcrew add @teammate
     CLI->>GH: HTTPS GET /teammate.keys (rustls-tls)
     GH-->>CLI: Raw SSH Public Keys
     CLI->>Crypto: Filter ssh-ed25519 / ssh-rsa (Reject plugins, skip ecdsa/sk)
@@ -230,24 +230,24 @@ sequenceDiagram
     CLI->>Trust: Seed Approved Alias -> SHA256 Fingerprint & Pinned Paths
 
     Note over Lead,FS: Phase B — 100% Offline Multi-Recipient Encryption, Optional SSHSIG & Example Sync
-    Lead->>CLI: envlock lock [--sign]
+    Lead->>CLI: envcrew lock [--sign]
     CLI->>Toml: Load Pinned Recipients, Role Paths & Optional local_keys (Zero Network Calls)
     CLI->>Trust: Audit Alias -> Fingerprint Map (Block KeyChanged / Untrusted Unless Approved)
     CLI->>FS: Read Plaintext .env (Strip local_keys Into Zeroizing Buffer Before Encrypting)
-    CLI->>Crypto: Encrypt with age v1 + ASCII Armor (+ Optional SSHSIG envlock-v1:<env> .enc.sig)
+    CLI->>Crypto: Encrypt with age v1 + ASCII Armor (+ Optional SSHSIG envcrew-v1:<env> .enc.sig)
     Crypto-->>FS: Write .env.enc (+ .env.enc.sig when signed)
     CLI->>FS: Write Lossless Value-Stripped .env.example (LF Normalized)
 
     Note over Dev,FS: Phase C — Sender Signature Check, 5-Step Identity Discovery & Restricted Decryption
-    Dev->>CLI: git pull && envlock unlock [--verify-signer SHA256:...]
+    Dev->>CLI: git pull && envcrew unlock [--verify-signer SHA256:...]
     CLI->>FS: Read .env.enc (+ Verify .env.enc.sig Against Allowed Signers When Policy Active)
-    CLI->>FS: Locate Private Key (--identity -> ENVLOCK_IDENTITY -> ~/.ssh/id_ed25519 -> id_rsa -> config/envlock/key.txt)
+    CLI->>FS: Locate Private Key (--identity -> ENVCREW_IDENTITY -> ~/.ssh/id_ed25519 -> id_rsa -> config/envcrew/key.txt)
     alt SSH Private Key is Passphrase-Protected
         CLI->>Dev: Secure No-Echo Passphrase Prompt (Zeroizing<String>)
         Dev-->>CLI: Passphrase
     end
     CLI->>Crypto: Decrypt Payload & Merge Existing local_keys Into Zeroizing Buffer
-    CLI->>FS: Check Overwrite Safety & Atomic .envlock-tmp -> .env (0600 on Unix)
+    CLI->>FS: Check Overwrite Safety & Atomic .envcrew-tmp -> .env (0600 on Unix)
 ```
 
 ---
@@ -331,6 +331,12 @@ flowchart TD
     F14 --> F15
     F15 --> F16
     F16 --> F17
+
+    subgraph Wave9["Wave 9 — v0.4.0 Rename to envcrew"]
+        F18["FEAT-18: Project Rename from envlock to envcrew (TASK-18-01..03)"]
+    end
+
+    F17 --> F18
 ```
 
 ---

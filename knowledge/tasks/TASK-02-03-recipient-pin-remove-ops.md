@@ -13,7 +13,7 @@
 
 ## 1. Objective
 
-Implement mutation and lookup methods on `EnvlockConfig` for pinning recipients into `[recipients]` + `[env.<name>].recipients`, resolving pinned public key strings for an environment (failing on `0` recipients or dangling aliases), and removing aliases from one environment or `--all` environments.
+Implement mutation and lookup methods on `EnvcrewConfig` for pinning recipients into `[recipients]` + `[env.<name>].recipients`, resolving pinned public key strings for an environment (failing on `0` recipients or dangling aliases), and removing aliases from one environment or `--all` environments.
 
 ## 2. Implementation Checklist
 

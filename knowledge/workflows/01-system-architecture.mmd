@@ -2,19 +2,19 @@ flowchart TD
     User["Developer / CI Runner"] --> Main["src/main.rs (Entrypoint & Exit Codes)"]
     Main --> CLI["src/cli.rs (Clap Subcommands & Flags)"]
 
-    CLI --> CmdInit["Command: envlock init"]
-    CLI --> CmdAdd["Command: envlock add"]
-    CLI --> CmdRemove["Command: envlock remove"]
-    CLI --> CmdLock["Command: envlock lock"]
-    CLI --> CmdUnlock["Command: envlock unlock"]
-    CLI --> CmdCheck["Command: envlock check"]
-    CLI --> CmdTrust["Command: envlock trust (Wave 7)"]
+    CLI --> CmdInit["Command: envcrew init"]
+    CLI --> CmdAdd["Command: envcrew add"]
+    CLI --> CmdRemove["Command: envcrew remove"]
+    CLI --> CmdLock["Command: envcrew lock"]
+    CLI --> CmdUnlock["Command: envcrew unlock"]
+    CLI --> CmdCheck["Command: envcrew check"]
+    CLI --> CmdTrust["Command: envcrew trust (Wave 7)"]
 
     subgraph Domain["Core Rust Domain Modules (In-Process, Zero Shelling Out)"]
-        Config["src/config.rs (.envlock.toml Schema, Strict Roles & local_keys)"]
+        Config["src/config.rs (.envcrew.toml Schema, Strict Roles & local_keys)"]
         EnvParser["src/env_parser.rs (Lossless LF/CRLF Parser, Stripper & local_keys Merge)"]
         Crypto["src/crypto.rs (age v1 Armor, SSH/age Key Validation & 0600 Writer)"]
-        Signing["src/signing.rs (OpenSSH SSHSIG envlock-v1:<env> Signing, Wave 8)"]
+        Signing["src/signing.rs (OpenSSH SSHSIG envcrew-v1:<env> Signing, Wave 8)"]
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
         GitGuard["src/git.rs & git_index.rs (Hierarchical ignore Guard, Tracked-File Check & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
@@ -56,7 +56,7 @@ flowchart TD
     GitHub --> Crypto
 
     subgraph Storage["Local Repository & OS Filesystem"]
-        TomlFile[".envlock.toml (Pinned Keys & Env Map)"]
+        TomlFile[".envcrew.toml (Pinned Keys & Env Map)"]
         PlainEnv[".env / .env.<env> (0600 Local Plaintext)"]
         EncEnv[".env.enc / .env.<env>.enc & .sig (age Armor + SSHSIG)"]
         ExampleEnv[".env.example (LF Value-Stripped Template)"]
@@ -65,10 +65,10 @@ flowchart TD
     end
 
     subgraph UserConfig["User Config Directory (Outside the Repository)"]
-        TrustFile["envlock/trusted.toml (0600)"]
+        TrustFile["envcrew/trusted.toml (0600)"]
     end
 
-    subgraph External["External Network (ONLY during envlock add @user)"]
+    subgraph External["External Network (ONLY during envcrew add @user)"]
         GHKeys["HTTPS GET github.com/<username>.keys"]
     end
 

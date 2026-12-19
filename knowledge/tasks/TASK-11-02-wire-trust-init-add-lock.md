@@ -13,17 +13,17 @@
 
 ## 1. Objective
 
-Integrate `src/trust.rs` across `init`, `add`, and `lock`, add `--yes` (`-y`) to `envlock lock`, and ensure `envlock lock` always prints every recipient alias and `SHA256:...` fingerprint (`Finding 1 [High]`).
+Integrate `src/trust.rs` across `init`, `add`, and `lock`, add `--yes` (`-y`) to `envcrew lock`, and ensure `envcrew lock` always prints every recipient alias and `SHA256:...` fingerprint (`Finding 1 [High]`).
 
 ## 2. Implementation Checklist
 
 - [x] Add `--yes` (`-y`) flag to `Commands::Lock` in `src/cli.rs`.
-- [x] Record approved recipient fingerprints into `trusted.toml` during `envlock init` and `envlock add` (injecting `config_dir`).
+- [x] Record approved recipient fingerprints into `trusted.toml` during `envcrew init` and `envcrew add` (injecting `config_dir`).
 - [x] Update `commands::lock` to print all `(alias, fingerprint)` entries, detect untrusted fingerprints against `trusted.toml`, prompt `[y/N]` (aborting on decline or EOF unless `--yes` is passed), and persist newly approved fingerprints after successful encryption.
 
 ## 3. Verification Criteria
 
-- [x] Normal `init` -> `add` -> `lock` workflow succeeds without redundant prompts; externally injected `.envlock.toml` recipient triggers warning + confirmation gate.
+- [x] Normal `init` -> `add` -> `lock` workflow succeeds without redundant prompts; externally injected `.envcrew.toml` recipient triggers warning + confirmation gate.
 
 ## 4. Saved Progress & Session Handoff Log
 

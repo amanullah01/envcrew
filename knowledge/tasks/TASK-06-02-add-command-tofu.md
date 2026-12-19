@@ -1,4 +1,4 @@
-# `TASK-06-02` — Implement `envlock add` Handler with TOFU Fingerprint Confirmation
+# `TASK-06-02` — Implement `envcrew add` Handler with TOFU Fingerprint Confirmation
 
 | Field | Value |
 | :--- | :--- |
@@ -13,14 +13,14 @@
 
 ## 1. Objective
 
-Implement `envlock add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` supporting `@username`, `.pub` file paths, and inline public key strings (`ssh-ed25519 ...`, `ssh-rsa ...`, `age1...`), displaying key(s) + SHA-256 fingerprint(s) for TOFU confirmation (`--yes` to bypass), pinning verbatim in `.envlock.toml`, and reminding the user to run `envlock lock`.
+Implement `envcrew add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes]` supporting `@username`, `.pub` file paths, and inline public key strings (`ssh-ed25519 ...`, `ssh-rsa ...`, `age1...`), displaying key(s) + SHA-256 fingerprint(s) for TOFU confirmation (`--yes` to bypass), pinning verbatim in `.envcrew.toml`, and reminding the user to run `envcrew lock`.
 
 ## 2. Implementation Checklist
 
 - [x] Classify `<TARGET>` (`@username` vs existing `.pub`/file path vs inline `ssh-*` / `age1*` key string).
 - [x] Display key preview and `SHA256:...` fingerprint; prompt `[y/N]` unless `--yes` is set.
 - [x] Pin key(s) into `[recipients]` and add alias(es) into `[env.<ENV>].recipients` via `config.rs`.
-- [x] Print actionable reminder to run `envlock lock` (or `envlock lock --env <ENV>`).
+- [x] Print actionable reminder to run `envcrew lock` (or `envcrew lock --env <ENV>`).
 
 ## 3. Verification Criteria
 

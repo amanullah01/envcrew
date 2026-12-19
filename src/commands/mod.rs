@@ -18,7 +18,7 @@ use crate::config::EnvProfile;
 use crate::git_index;
 use crate::trust::normalize_rel_path;
 
-/// Check `file` from `.envlock.toml` against `--file`, or against the default
+/// Check `file` from `.envcrew.toml` against `--file`, or against the default
 /// path of `env` when the operator gave none.
 ///
 /// Signatures do not cover this path. Without a locally pinned one, a push could
@@ -33,7 +33,7 @@ fn ensure_expected_file(
     let expected = expected.map_or_else(|| EnvProfile::for_env(env).file, normalize_rel_path);
     if file != expected {
         bail!(
-            "refusing to {action} `{env}`: `.envlock.toml` uses `{}`, not the expected `{}` (if that is correct, pass `--file {}`)",
+            "refusing to {action} `{env}`: `.envcrew.toml` uses `{}`, not the expected `{}` (if that is correct, pass `--file {}`)",
             file.display(),
             expected.display(),
             file.display()

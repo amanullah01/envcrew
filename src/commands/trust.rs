@@ -1,7 +1,7 @@
-//! `envlock trust` command handler (`FEAT-15` / `N9`).
+//! `envcrew trust` command handler (`FEAT-15` / `N9`).
 //!
 //! 100% offline subcommand (`INV-SEC-03`) to inspect, seed/approve, or revoke
-//! out-of-repo alias-bound recipient and path trust in `<config_dir>/envlock/trusted.toml`.
+//! out-of-repo alias-bound recipient and path trust in `<config_dir>/envcrew/trusted.toml`.
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
@@ -10,11 +10,11 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvlockConfig;
+use crate::config::EnvcrewConfig;
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, signing, trust};
 
-/// `--require-signature` / `--allow-signer` changes for `envlock trust` (`FEAT-16`).
+/// `--require-signature` / `--allow-signer` changes for `envcrew trust` (`FEAT-16`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SignerPolicyUpdate<'a> {
     pub require_signature: bool,
@@ -30,12 +30,12 @@ impl SignerPolicyUpdate<'_> {
     }
 }
 
-/// Execute `envlock trust` in the current working directory.
+/// Execute `envcrew trust` in the current working directory.
 pub fn run(env: &str, status: bool, revoke: Option<&str>, yes: bool) -> Result<()> {
     run_with_signer_policy(env, status, revoke, yes, SignerPolicyUpdate::default())
 }
 
-/// Execute `envlock trust`, optionally tightening the local signature policy,
+/// Execute `envcrew trust`, optionally tightening the local signature policy,
 /// in the current working directory.
 pub fn run_with_signer_policy(
     env: &str,
@@ -60,7 +60,7 @@ pub fn run_with_signer_policy(
     )
 }
 
-/// Execute `envlock trust` relative to `repo_root` using process `stdin`/`stdout`/`stderr`.
+/// Execute `envcrew trust` relative to `repo_root` using process `stdin`/`stdout`/`stderr`.
 pub fn run_in(
     repo_root: &Path,
     env: &str,
@@ -85,7 +85,7 @@ pub fn run_in(
     )
 }
 
-/// Run `envlock trust` and then apply `update` to the local signature policy.
+/// Run `envcrew trust` and then apply `update` to the local signature policy.
 ///
 /// Signers are resolved up front so bad input changes nothing, but recorded only
 /// after recipient approval (including any typed `KEY CHANGED` confirmation), so
@@ -137,7 +137,7 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
         return Ok(());
     }
 
-    // If this folder replaced a signed one, its `.envlock.toml` is untrusted, so
+    // If this folder replaced a signed one, its `.envcrew.toml` is untrusted, so
     // neither its aliases nor its recipients may choose the new signers.
     if let Some(original) = trust::redirected_signer_policy(repo_root, env, config_dir)
         .context("failed to check local trust store for moved projects")?
@@ -166,7 +166,7 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
         // First policy: freeze today's recipients as the signers, so approving a
         // recipient later does not quietly let them sign.
         if !policy.is_active() {
-            let config = EnvlockConfig::load_from_dir(repo_root)?;
+            let config = EnvcrewConfig::load_from_dir(repo_root)?;
             signers = signing::signing_capable(&config.resolve_env_recipient_keys(env)?)?;
             if signers.is_empty() {
                 bail!(
@@ -190,7 +190,7 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
 
     writeln!(
         stdout,
-        "{} `envlock unlock --env {env}` now requires a valid signature in this repository.",
+        "{} `envcrew unlock --env {env}` now requires a valid signature in this repository.",
         "trusted:".green().bold()
     )?;
     for signer in &signers {
@@ -222,7 +222,7 @@ fn report_forgotten_policies<E: Write>(
 /// Resolve `--allow-signer` values to fingerprints. Aliases must name an
 /// `ssh-ed25519` recipient of `env`, the only key type that can sign.
 fn resolve_signers(repo_root: &Path, env: &str, values: &[String]) -> Result<BTreeSet<String>> {
-    let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let config = EnvcrewConfig::load_from_dir(repo_root)?;
     let recipients = config.resolve_env_recipient_keys(env)?;
     values
         .iter()
@@ -244,7 +244,7 @@ fn resolve_signers(repo_root: &Path, env: &str, values: &[String]) -> Result<BTr
         .collect()
 }
 
-/// Deterministic, testable implementation of `envlock trust` accepting an explicit
+/// Deterministic, testable implementation of `envcrew trust` accepting an explicit
 /// trust-store `config_dir` and injected I/O streams.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
@@ -273,7 +273,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             .context("failed to read local trust store")?
             .allowed_signers
             .is_empty();
-        let fp = EnvlockConfig::load_from_dir(repo_root)
+        let fp = EnvcrewConfig::load_from_dir(repo_root)
             .ok()
             .and_then(|cfg| {
                 cfg.recipients
@@ -305,14 +305,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if had_allowed_signers && policy.allowed_signers.is_empty() {
             writeln!(
                 stderr,
-                "{} no allowed signer remains for `{env}`, so `envlock unlock` will refuse it until you run `envlock trust --env {env} --allow-signer <ALIAS_OR_FP>`",
+                "{} no allowed signer remains for `{env}`, so `envcrew unlock` will refuse it until you run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`",
                 "warning:".yellow().bold()
             )?;
         }
         return Ok(());
     }
 
-    let config = EnvlockConfig::load_from_dir(repo_root)?;
+    let config = EnvcrewConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
 
     if status {
@@ -404,7 +404,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
 
         if report.has_unapproved_changes() || !removed_local_keys.is_empty() {
             bail!(
-                "local trust store for environment `{env}` has unapproved changes (run `envlock trust --env {env}` to review and approve)"
+                "local trust store for environment `{env}` has unapproved changes (run `envcrew trust --env {env}` to review and approve)"
             );
         }
         return Ok(());
@@ -456,7 +456,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     if !new_diffs.is_empty() {
         writeln!(
             stderr,
-            "{} new/untrusted recipient(s) in `.envlock.toml` for environment `{env}`:",
+            "{} new/untrusted recipient(s) in `.envcrew.toml` for environment `{env}`:",
             "warning:".yellow().bold()
         )?;
         for (alias, fp) in &new_diffs {
@@ -478,7 +478,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     if !removed_diffs.is_empty() {
         writeln!(
             stderr,
-            "{} recipient(s) previously trusted for `{env}` were removed from `.envlock.toml` (check for external removal / potential self-lockout):",
+            "{} recipient(s) previously trusted for `{env}` were removed from `.envcrew.toml` (check for external removal / potential self-lockout):",
             "warning:".yellow().bold()
         )?;
         for (alias, fp) in &removed_diffs {
@@ -489,7 +489,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     if !report.path_changes.is_empty() {
         writeln!(
             stderr,
-            "{} `.envlock.toml` paths for `{env}` differ from locally pinned paths:",
+            "{} `.envcrew.toml` paths for `{env}` differ from locally pinned paths:",
             "warning:".yellow().bold()
         )?;
         for pc in &report.path_changes {
@@ -500,7 +500,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     if !removed_local_keys.is_empty() {
         writeln!(
             stderr,
-            "{} no longer in `local_keys` for `{env}`: {}\n  after approval, `envlock lock` encrypts your own values for every recipient",
+            "{} no longer in `local_keys` for `{env}`: {}\n  after approval, `envcrew lock` encrypts your own values for every recipient",
             "warning:".yellow().bold(),
             removed_local_keys.join(", ")
         )?;
@@ -597,15 +597,15 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     Ok(())
 }
 
-fn resolve_alias_fingerprints(config: &EnvlockConfig, env: &str) -> Result<Vec<(String, String)>> {
+fn resolve_alias_fingerprints(config: &EnvcrewConfig, env: &str) -> Result<Vec<(String, String)>> {
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
     for (alias, key) in recipient_pairs {
         crypto::parse_recipient(&key).with_context(|| {
-            format!("invalid pinned recipient key for `{alias}` in `.envlock.toml`")
+            format!("invalid pinned recipient key for `{alias}` in `.envcrew.toml`")
         })?;
         let fingerprint = crypto::compute_fingerprint(&key).with_context(|| {
-            format!("failed to compute fingerprint for recipient `{alias}` in `.envlock.toml`")
+            format!("failed to compute fingerprint for recipient `{alias}` in `.envcrew.toml`")
         })?;
         alias_fingerprints.push((alias, fingerprint));
     }
@@ -627,7 +627,7 @@ mod tests {
         let pub_key = id.to_public().to_string();
         let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
 
-        let mut cfg = EnvlockConfig::default();
+        let mut cfg = EnvcrewConfig::default();
         cfg.upsert_recipient("dev", "alice", &pub_key)
             .expect("upsert");
         cfg.save_to_dir(repo.path()).expect("save");
@@ -798,9 +798,9 @@ mod tests {
         )
         .expect("initial trust");
 
-        // Rotate alice's key in .envlock.toml.
+        // Rotate alice's key in .envcrew.toml.
         let new_pub = age::x25519::Identity::generate().to_public().to_string();
-        let mut cfg = EnvlockConfig::load_from_dir(repo.path()).expect("load");
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
         cfg.upsert_recipient("dev", "alice", &new_pub)
             .expect("upsert");
         cfg.save_to_dir(repo.path()).expect("save");

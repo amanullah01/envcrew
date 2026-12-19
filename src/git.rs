@@ -32,13 +32,13 @@ pub const REQUIRED_GITIGNORE_PATTERNS: [&str; 8] = [
     "!.env.*.enc.sig",
 ];
 
-const GITIGNORE_HEADER: &str = "# envlock — protect plaintext secrets";
-const HOOK_START_MARKER: &str = "# >>> envlock pre-commit hook >>>";
-const HOOK_END_MARKER: &str = "# <<< envlock pre-commit hook <<<";
+const GITIGNORE_HEADER: &str = "# envcrew — protect plaintext secrets";
+const HOOK_START_MARKER: &str = "# >>> envcrew pre-commit hook >>>";
+const HOOK_END_MARKER: &str = "# <<< envcrew pre-commit hook <<<";
 
 const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
-    "# >>> envlock pre-commit hook >>>\n",
-    "# Managed by envlock — blocks committing unencrypted .env files (INV-SEC-06).\n",
+    "# >>> envcrew pre-commit hook >>>\n",
+    "# Managed by envcrew — blocks committing unencrypted .env files (INV-SEC-06).\n",
     "git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | (\n",
     "    blocked=0\n",
     "    while IFS= read -r file; do\n",
@@ -102,11 +102,11 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "        esac\n",
     "    done\n",
     "    if [ \"$blocked\" -ne 0 ]; then\n",
-    "        printf \"hint: encrypt secrets with 'envlock lock' and commit '*.enc' / '*.example' instead.\\n\" >&2\n",
+    "        printf \"hint: encrypt secrets with 'envcrew lock' and commit '*.enc' / '*.example' instead.\\n\" >&2\n",
     "        exit 1\n",
     "    fi\n",
     ") || exit 1\n",
-    "# <<< envlock pre-commit hook <<<",
+    "# <<< envcrew pre-commit hook <<<",
 );
 
 /// Typed errors for `.gitignore` and Git hook guardrails.
@@ -119,12 +119,12 @@ pub enum GitError {
     #[error("target path `{}` escapes repository root `{}`", .path.display(), .repo_root.display())]
     PathEscapesRepo { path: PathBuf, repo_root: PathBuf },
     #[error(
-        "existing pre-commit hook `{}` does not use a recognized POSIX sh/bash shebang; chain `envlock` manually to avoid overwriting your hook",
+        "existing pre-commit hook `{}` does not use a recognized POSIX sh/bash shebang; chain `envcrew` manually to avoid overwriting your hook",
         .0.display()
     )]
     UnsupportedExistingHook(PathBuf),
     #[error(
-        "`.gitignore` in `{}` does not protect plaintext `.env` / `.env.*` secrets ({reason}) — run `envlock init` to restore secret-protection patterns",
+        "`.gitignore` in `{}` does not protect plaintext `.env` / `.env.*` secrets ({reason}) — run `envcrew init` to restore secret-protection patterns",
         .repo_root.display()
     )]
     UnprotectedPlaintextSecrets { repo_root: PathBuf, reason: String },
@@ -159,7 +159,7 @@ pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitErro
 
 /// Hierarchical `gitignore(5)` defense-in-depth check (`FEAT-14` / `TASK-14-02`, `INV-SEC-06`):
 /// when `repo_root` is a Git repository (`.git` exists), verify that `rel_file`,
-/// its sibling `<filename>.envlock-tmp` temp path, root `.env`, and root `.env.local`
+/// its sibling `<filename>.envcrew-tmp` temp path, root `.env`, and root `.env.local`
 /// are all ignored according to Git's per-scope precedence:
 /// `.git/info/exclude` < `<repo_root>/.gitignore` < nested `<subdir>/.gitignore`.
 ///
@@ -297,7 +297,7 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
         });
     }
 
-    let rel_temp = rel_clean.with_file_name(format!("{file_name}.envlock-tmp"));
+    let rel_temp = rel_clean.with_file_name(format!("{file_name}.envcrew-tmp"));
     let temp_probe = repo_root.join(&rel_temp);
     if !eval_match(&target_matchers, &temp_probe) {
         return Err(GitError::UnprotectedPlaintextSecrets {
@@ -435,7 +435,7 @@ fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitErr
     }
 }
 
-/// Ensure all required `envlock` secret-protection patterns are present in
+/// Ensure all required `envcrew` secret-protection patterns are present in
 /// `<repo_root>/.gitignore`.
 ///
 /// Preserves existing entries, supports LF and CRLF inputs, writes LF-only
@@ -880,8 +880,8 @@ mod tests {
 
         let legacy_hook = concat!(
             "#!/bin/sh\r\n\r\n",
-            "# >>> envlock pre-commit hook >>>\r\n",
-            "# Managed by envlock — blocks committing unencrypted .env files (INV-SEC-06).\r\n",
+            "# >>> envcrew pre-commit hook >>>\r\n",
+            "# Managed by envcrew — blocks committing unencrypted .env files (INV-SEC-06).\r\n",
             "git diff --cached --name-only --diff-filter=ACM | (\r\n",
             "    blocked=0\r\n",
             "    while IFS= read -r file; do\r\n",
@@ -903,8 +903,8 @@ mod tests {
             "        exit 1\r\n",
             "    fi\r\n",
             ") || exit 1\r\n",
-            "# <<< envlock pre-commit hook <<<\r\n\r\n",
-            "echo \"custom post-envlock check\"\r\n",
+            "# <<< envcrew pre-commit hook <<<\r\n\r\n",
+            "echo \"custom post-envcrew check\"\r\n",
         );
         fs::write(&hook_path, legacy_hook).expect("write legacy hook");
 
@@ -934,7 +934,7 @@ mod tests {
         assert_eq!(text.matches(HOOK_START_MARKER).count(), 1);
         assert_eq!(text.matches(HOOK_END_MARKER).count(), 1);
         assert_eq!(
-            text.matches("echo \"custom post-envlock check\"").count(),
+            text.matches("echo \"custom post-envcrew check\"").count(),
             1
         );
 
@@ -1025,7 +1025,7 @@ mod tests {
             .expect_err("git repo missing .env.* must fail");
         assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
 
-        // Git repo with `envlock init` patterns passes
+        // Git repo with `envcrew init` patterns passes
         ensure_gitignore_patterns(repo.path()).expect("ensure patterns");
         verify_gitignore_protects_secrets(repo.path()).expect("guarded git repo passes");
 
@@ -1115,14 +1115,14 @@ mod tests {
     fn tc_14_02_temp_probe_valid_nested_and_path_escape() {
         let repo = init_fake_git_repo();
 
-        // Unprotected `.envlock-tmp` fails
+        // Unprotected `.envcrew-tmp` fails
         fs::write(
             repo.path().join(".gitignore"),
-            ".env\n.env.*\n!.env.envlock-tmp\n",
+            ".env\n.env.*\n!.env.envcrew-tmp\n",
         )
         .expect("write");
         let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
-            .expect_err("unignored .env.envlock-tmp must fail");
+            .expect_err("unignored .env.envcrew-tmp must fail");
         assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
 
         // Valid `.gitignore` with root `.env` and `apps/api/.env.staging` passes

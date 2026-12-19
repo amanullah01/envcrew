@@ -29,6 +29,6 @@ Implement full end-to-end black-box CLI workflow tests in `tests/cli_integration
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Added `tests/cli_integration.rs` with 5 offline E2E tests covering `TC-09-01` (full Alice `ssh-ed25519` + Bob `age1` lifecycle, drift check without secret leakage, and `--env prod` isolation), `TC-09-02` (Carol `ssh-rsa` onboarding, Bob revocation with rotation warning, re-lock, Bob denied, Alice & Carol decrypt rotated secret), and `TC-09-03` (Git `pre-commit` hook blocking staged `.env` and allowing `.env.enc`/`.env.example`/`.envlock.toml`). All 5 tests pass (`cargo test --test cli_integration`).
+* **Completed Items:** Added `tests/cli_integration.rs` with 5 offline E2E tests covering `TC-09-01` (full Alice `ssh-ed25519` + Bob `age1` lifecycle, drift check without secret leakage, and `--env prod` isolation), `TC-09-02` (Carol `ssh-rsa` onboarding, Bob revocation with rotation warning, re-lock, Bob denied, Alice & Carol decrypt rotated secret), and `TC-09-03` (Git `pre-commit` hook blocking staged `.env` and allowing `.env.enc`/`.env.example`/`.envcrew.toml`). All 5 tests pass (`cargo test --test cli_integration`).
 * **Next Exact Resume Step:** Proceed to `TASK-09-02` security invariant audit.
 * **Last Updated:** `2026-12-11`

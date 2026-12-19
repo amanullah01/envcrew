@@ -16,7 +16,7 @@
 
 ## 1. Objective & Scope
 
-Implement `src/git.rs` and the `envlock init` subcommand (`--env`, `--hook`, `--name`, `--key`, `--yes`). Automatically detect the user's local SSH public key via `dirs::home_dir()` (`<HOME>/.ssh/id_ed25519.pub`, falling back to `<HOME>/.ssh/id_rsa.pub`) or accept/prompt a key target, create `.envlock.toml` with the initializer pinned in `[env.dev]`, enforce `.gitignore` rules protecting plaintext `.env` / `.env.*` while tracking `.env.example` and `.env*.enc`, and optionally install an LF-normalized (`\n`), Unix-executable (`0o755`) `.git/hooks/pre-commit` hook blocking staged unencrypted `.env` commits (`INV-SEC-06`).
+Implement `src/git.rs` and the `envcrew init` subcommand (`--env`, `--hook`, `--name`, `--key`, `--yes`). Automatically detect the user's local SSH public key via `dirs::home_dir()` (`<HOME>/.ssh/id_ed25519.pub`, falling back to `<HOME>/.ssh/id_rsa.pub`) or accept/prompt a key target, create `.envcrew.toml` with the initializer pinned in `[env.dev]`, enforce `.gitignore` rules protecting plaintext `.env` / `.env.*` while tracking `.env.example` and `.env*.enc`, and optionally install an LF-normalized (`\n`), Unix-executable (`0o755`) `.git/hooks/pre-commit` hook blocking staged unencrypted `.env` commits (`INV-SEC-06`).
 
 ---
 
@@ -26,16 +26,16 @@ Implement `src/git.rs` and the `envlock init` subcommand (`--env`, `--hook`, `--
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-05-01` | Implement `.gitignore` secret-pattern checker and idempotent updater (`src/git.rs`) | `TASK-02-04`, `TASK-04-04` | `TASK-05-03` | `COMPLETED` | [TASK-05-01-gitignore-guard.md](../tasks/TASK-05-01-gitignore-guard.md) |
 | `TASK-05-02` | Implement cross-platform LF-normalized `.git/hooks/pre-commit` installer (`--hook`) | `TASK-05-01` | `TASK-05-03` | `COMPLETED` | [TASK-05-02-precommit-hook-installer.md](../tasks/TASK-05-02-precommit-hook-installer.md) |
-| `TASK-05-03` | Wire `envlock init` command handler with local SSH `.pub` auto-detection | `TASK-05-01`, `TASK-05-02` | `TASK-05-04` | `COMPLETED` | [TASK-05-03-init-command-handler.md](../tasks/TASK-05-03-init-command-handler.md) |
+| `TASK-05-03` | Wire `envcrew init` command handler with local SSH `.pub` auto-detection | `TASK-05-01`, `TASK-05-02` | `TASK-05-04` | `COMPLETED` | [TASK-05-03-init-command-handler.md](../tasks/TASK-05-03-init-command-handler.md) |
 | `TASK-05-04` | Unit & CLI tests for `init`, `.gitignore`, and pre-commit hook, doc sync & PR (`FEAT-05`) | `TASK-05-03` | `FEAT-09` | `COMPLETED` | [TASK-05-04-test-docsync-pr.md](../tasks/TASK-05-04-test-docsync-pr.md) |
 
 ---
 
 ## 3. Mandatory Feature-End Test & Quality Gate
 
-- [x] `.gitignore` updater appends missing patterns once and is 100% idempotent on repeated `envlock init` runs.
+- [x] `.gitignore` updater appends missing patterns once and is 100% idempotent on repeated `envcrew init` runs.
 - [x] Pre-commit hook file contains zero `\r` bytes (strict LF) and has `0o755` mode on Unix (`#[cfg(unix)]`).
-- [x] `envlock init` initializes `.envlock.toml` cleanly using `dirs::home_dir()` / explicit key in isolated `tempfile` sandboxes without performing network calls (`INV-SEC-03`).
+- [x] `envcrew init` initializes `.envcrew.toml` cleanly using `dirs::home_dir()` / explicit key in isolated `tempfile` sandboxes without performing network calls (`INV-SEC-03`).
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` all pass.
 
 ---

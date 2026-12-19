@@ -1,4 +1,4 @@
-# `TASK-08-02` — Wire `envlock check [--env <ENV>] [--ci]` with Exit Codes `0` / `1`
+# `TASK-08-02` — Wire `envcrew check [--env <ENV>] [--ci]` with Exit Codes `0` / `1`
 
 | Field | Value |
 | :--- | :--- |
@@ -13,11 +13,11 @@
 
 ## 1. Objective
 
-Wire the `envlock check` subcommand (`--env`, `--ci`) to resolve target `.env` and `.env.example` paths, print the formatted drift summary, and return exit code `0` when in sync and exit code `1` when drift or missing files are detected.
+Wire the `envcrew check` subcommand (`--env`, `--ci`) to resolve target `.env` and `.env.example` paths, print the formatted drift summary, and return exit code `0` when in sync and exit code `1` when drift or missing files are detected.
 
 ## 2. Implementation Checklist
 
-- [x] Resolve `.env` and `.env.example` paths via `.envlock.toml` `[env.<ENV>]` (or default `.env` / `.env.example` fallback when `.envlock.toml` is absent in lightweight CI checks).
+- [x] Resolve `.env` and `.env.example` paths via `.envcrew.toml` `[env.<ENV>]` (or default `.env` / `.env.example` fallback when `.envcrew.toml` is absent in lightweight CI checks).
 - [x] Execute `diff::compute_drift`, render formatted output, and propagate non-zero exit code (`1`) on drift.
 
 ## 3. Verification Criteria
@@ -27,6 +27,6 @@ Wire the `envlock check` subcommand (`--env`, `--ci`) to resolve target `.env` a
 ## 4. Saved Progress & Session Handoff Log
 
 * **Status:** `COMPLETED`
-* **Completed Items:** Implemented `src/commands/mod.rs`, `src/commands/check.rs` (`run`, `run_in`, `run_in_with_writer`, `.envlock.toml` + `EnvProfile::for_env` fallback, `.env.<env>.example` / `.env.example` fallback, `ensure_path_within_repo`, color gating, and unit tests), wired `Commands::Check` in `src/lib.rs`, and verified `assert_cmd` tests in `tests/check_cli.rs` (Gate 1 + Gate 2 verified 82 tests passing).
+* **Completed Items:** Implemented `src/commands/mod.rs`, `src/commands/check.rs` (`run`, `run_in`, `run_in_with_writer`, `.envcrew.toml` + `EnvProfile::for_env` fallback, `.env.<env>.example` / `.env.example` fallback, `ensure_path_within_repo`, color gating, and unit tests), wired `Commands::Check` in `src/lib.rs`, and verified `assert_cmd` tests in `tests/check_cli.rs` (Gate 1 + Gate 2 verified 82 tests passing).
 * **Next Exact Resume Step:** Completed on `feat/FEAT-08-drift-checker`.
 * **Last Updated:** `2026-12-11`
