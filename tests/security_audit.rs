@@ -757,6 +757,43 @@ fn assert_all_uses_sha_pinned(workflow_name: &str, text: &str) {
     assert!(count > 0, "{workflow_name} must contain `uses:` steps");
 }
 
+/// Every Cargo command that resolves dependencies must use the committed `Cargo.lock`.
+fn assert_cargo_commands_locked(workflow_name: &str, text: &str) {
+    let mut count = 0usize;
+    for (idx, line) in text.lines().enumerate() {
+        let resolves = ["build", "test", "clippy", "publish", "install"]
+            .iter()
+            .any(|sub| line.contains(&format!("run: cargo {sub} ")));
+        if resolves {
+            count += 1;
+            assert!(
+                line.contains(" --locked"),
+                "{workflow_name}:{} cargo command lacks `--locked`: {line}",
+                idx + 1
+            );
+        }
+    }
+    assert!(count > 0, "{workflow_name} must contain cargo commands");
+}
+
+/// The text of one job, from its key up to the next job.
+fn workflow_job<'a>(text: &'a str, job: &str) -> &'a str {
+    let key = format!("\n  {job}:\n");
+    let start = text
+        .find(&key)
+        .unwrap_or_else(|| panic!("workflow must define `{job}:` job"))
+        + key.len();
+    let body = &text[start..];
+    let mut end = 0usize;
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("  ") && !line.starts_with("   ") {
+            break;
+        }
+        end += line.len();
+    }
+    &body[..end]
+}
+
 #[test]
 fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     let root = manifest_dir();
@@ -793,6 +830,34 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
         "release.yml must attest build provenance"
     );
     assert_all_uses_sha_pinned("release.yml", &release_yml);
+    assert_cargo_commands_locked("release.yml", &release_yml);
+
+    // Nothing is built or published unless the tagged commit is on `main` and tests pass.
+    let verify_tag = workflow_job(&release_yml, "verify-tag");
+    assert!(verify_tag.contains("fetch-depth: 0"));
+    assert!(
+        verify_tag.contains("git merge-base --is-ancestor HEAD refs/remotes/origin/main"),
+        "release.yml must check that the tagged commit is on main"
+    );
+    for job in ["test", "build"] {
+        assert!(
+            workflow_job(&release_yml, job).contains("\n    needs: verify-tag\n"),
+            "release.yml `{job}` must wait for `verify-tag`"
+        );
+    }
+    assert!(workflow_job(&release_yml, "test").contains("run: cargo test "));
+    let publish_job = workflow_job(&release_yml, "publish");
+    assert!(
+        publish_job.contains("\n    needs: [test, build]\n"),
+        "release.yml `publish` must wait for `test` and `build`"
+    );
+    assert!(
+        publish_job.contains(
+            "subject-path: |\n            dist/envcrew-*\n            dist/SHA256SUMS.txt\n"
+        ),
+        "release.yml must attest the archives and SHA256SUMS.txt"
+    );
+    assert!(workflow_job(&release_yml, "publish-crate").contains("\n    needs: publish\n"));
 
     // 2. `.github/workflows/ci.yml`
     let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml"))
@@ -818,7 +883,12 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
         ci_yml.contains("cargo audit"),
         "ci.yml must run `cargo audit`"
     );
+    assert!(
+        ci_yml.contains("cargo install --locked cargo-audit --version "),
+        "ci.yml must pin the cargo-audit version"
+    );
     assert_all_uses_sha_pinned("ci.yml", &ci_yml);
+    assert_cargo_commands_locked("ci.yml", &ci_yml);
 
     // 3. `.github/dependabot.yml`
     let dependabot = fs::read_to_string(root.join(".github/dependabot.yml"))
