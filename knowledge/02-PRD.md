@@ -96,7 +96,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
 
 * **Synopsis:** `envcrew add <TARGET> [--env <ENV>] [--name <ALIAS>] [--yes] [--all-keys]`
 * **Supported `<TARGET>` Inputs:**
-  1. **GitHub Handle (`@username`):** Performs `GET https://github.com/<username>.keys`. Filters for `ssh-ed25519` and `ssh-rsa`. Emits a clear notice for any ignored `ecdsa-*` or `sk-*` keys. Fails cleanly if user does not exist or has 0 compatible keys.
+  1. **GitHub Handle (`@username`):** Performs `GET https://github.com/<username>.keys` over HTTPS only, without following redirects, and refuses oversized or slow responses. Filters for `ssh-ed25519` and `ssh-rsa`. Emits a clear notice for any ignored `ecdsa-*` or `sk-*` keys. Fails cleanly if user does not exist, has 0 compatible keys, or GitHub is limiting requests.
   2. **File Path (`path/to/key.pub`):** Reads public key(s) from disk.
   3. **Direct Key String:** Inline `ssh-ed25519 AAAA...`, `ssh-rsa AAAA...`, or `age1...`.
 * **Functional Behavior:**

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `envcrew add @username` explains that GitHub is probably limiting requests when it answers with HTTP `403` or `429` ([#57](https://github.com/amanullah01/envcrew/issues/57)).
 - `envcrew lock --sign` no longer fails after writing all files when it cannot check whether Git ignores the signature; it warns instead ([#79](https://github.com/amanullah01/envcrew/issues/79)).
 - `envcrew init` keeps the meaning of `.gitignore` lines that end in several carriage returns, and explains why it cannot update a file that is not valid UTF-8 ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - When a `!` rule exposes a plaintext file, the error names the rule and its file instead of suggesting `envcrew init`, which could not help. An invalid pattern in `.gitignore` no longer blocks `lock` and `unlock` ([#77](https://github.com/amanullah01/envcrew/issues/77)).
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `envcrew add @username` uses HTTPS only, does not follow redirects, and refuses a response over 256 KiB, with more than 1000 keys, or that takes too long to arrive. Before, a hostile proxy or server could exhaust memory ([#57](https://github.com/amanullah01/envcrew/issues/57)).
 - `envcrew add --name <ALIAS>` no longer silently replaces a teammate's key in every environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
 - `envcrew trust --revoke <ALIAS>` and `envcrew remove` take the key to revoke from your local `trusted.toml`, so an edited `.envcrew.toml` can no longer make them revoke another signer ([#58](https://github.com/amanullah01/envcrew/issues/58)).
 - `envcrew remove` warns about every environment where the key in `.envcrew.toml` can still sign ([#73](https://github.com/amanullah01/envcrew/issues/73)).

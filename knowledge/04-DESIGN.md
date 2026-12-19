@@ -360,9 +360,11 @@ Parsing, Passphrase & Memory Zeroization:
 ## 5. GitHub Key Fetcher (`src/github.rs` — `FEAT-06`)
 
 * **Endpoint:** `https://github.com/{username}.keys` (validate `username` matches GitHub handle regex `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$` to prevent URL path traversal or SSRF!).
-* **HTTP Client:** `reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).user_agent("envcrew/0.1").build()`.
+* **HTTP Client:** `reqwest::blocking::Client` with `.timeout(10s)`, `.https_only(true)`, `.redirect(Policy::none())` and the user agent `envcrew/<version>`.
+* **Response Limits:** the body is read in chunks up to `MAX_KEYS_BODY_BYTES` (256 KiB) and stops at the first read that ends more than 10 seconds after the headers, because the client timeout applies to each read on its own. `parse_github_keys_body` enforces the same size and at most `MAX_KEY_LINES` (1000) key lines. Exceeding a limit is an error, never a partial list.
 * **Response Classification:**
   * `404 Not Found` -> actionable error: `GitHub user '@{username}' not found`.
+  * `403` / `429` -> `RateLimited`; any `3xx` -> `UnexpectedRedirect`; other statuses -> `HttpStatus`. Response bodies and redirect targets are never printed.
   * `200 OK` -> split lines:
     * Compatible (`ssh-ed25519`, `ssh-rsa`) -> `FetchedKey { key_type, raw_key, fingerprint }`.
     * Skipped (`ecdsa-*`, `sk-*`, etc.) -> recorded in `skipped_notices: Vec<String>` so CLI informs user cleanly.

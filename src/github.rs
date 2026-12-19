@@ -7,14 +7,27 @@
 //!   isolated exclusively to this module during `envcrew add @username`.
 //! - `INV-SEC-07`: Zero telemetry; only fetches public `.keys` endpoint with a
 //!   short timeout and static user-agent.
+//!
+//! The response is untrusted: only HTTPS is used, redirects are not followed, and
+//! the body size, number of keys and total time are limited.
 
-use std::time::Duration;
+use std::io::{self, Read};
+use std::time::{Duration, Instant};
 
-use reqwest::blocking::Client;
-use reqwest::StatusCode;
+use reqwest::blocking::{Client, ClientBuilder};
+use reqwest::{redirect, StatusCode};
 use thiserror::Error;
 
 use crate::crypto::{self, CryptoError, ValidatedRecipient};
+
+/// Largest `.keys` response accepted. Real ones are a few KiB at most.
+const MAX_KEYS_BODY_BYTES: usize = 256 * 1024;
+
+/// Most key lines accepted in one response, including unsupported ones.
+const MAX_KEY_LINES: usize = 1000;
+
+/// Limit for connecting and receiving headers, and again for the whole body.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Typed errors for GitHub handle validation, HTTP fetching, and key parsing.
 #[derive(Debug, Error)]
@@ -25,8 +38,18 @@ pub enum GitHubError {
     UserNotFound(String),
     #[error("GitHub returned HTTP {status} while fetching keys for `@{username}`")]
     HttpStatus { status: u16, username: String },
+    #[error("GitHub refused to return keys for `@{username}` (HTTP {status}), probably because of rate limiting; wait a few minutes and try again, or add the teammate's `.pub` file instead")]
+    RateLimited { status: u16, username: String },
+    #[error("refused to follow a redirect (HTTP {status}) while fetching keys for `@{username}`; check your network or proxy, or add the teammate's `.pub` file instead")]
+    UnexpectedRedirect { status: u16, username: String },
+    #[error("the key list for `@{username}` is larger than {} KiB; add the teammate's `.pub` file instead", MAX_KEYS_BODY_BYTES / 1024)]
+    BodyTooLarge { username: String },
+    #[error("the key list for `@{username}` has more than {MAX_KEY_LINES} keys; add the teammate's `.pub` file instead")]
+    TooManyKeys { username: String },
     #[error("failed to fetch GitHub keys: {0}")]
     Request(#[from] reqwest::Error),
+    #[error("failed to read the GitHub key list: {0}")]
+    ReadBody(#[source] io::Error),
     #[error(transparent)]
     Crypto(#[from] CryptoError),
     #[error("{}", format_no_compatible_keys(.username, .skipped_types))]
@@ -94,18 +117,33 @@ pub fn validate_github_username(raw: &str) -> Result<&str, GitHubError> {
 /// Accepts LF or CRLF line endings, skips blank/comment lines, keeps valid
 /// `ssh-ed25519` and `ssh-rsa` keys with SHA-256 fingerprints, and records
 /// human-readable skip notices for unsupported key types (e.g. `ecdsa-*`, `sk-*`).
+///
+/// Fails, rather than returning a partial list, if `body` is over
+/// `MAX_KEYS_BODY_BYTES` or has more than `MAX_KEY_LINES` key lines.
 pub fn parse_github_keys_body(username: &str, body: &str) -> Result<GitHubKeysReport, GitHubError> {
     let username = validate_github_username(username)?;
+    if body.len() > MAX_KEYS_BODY_BYTES {
+        return Err(GitHubError::BodyTooLarge {
+            username: username.to_string(),
+        });
+    }
     let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
 
     let mut keys = Vec::new();
     let mut skipped_types = Vec::new();
     let mut skipped_notices = Vec::new();
+    let mut key_lines = 0_usize;
 
     for raw_line in normalized.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
+        }
+        key_lines += 1;
+        if key_lines > MAX_KEY_LINES {
+            return Err(GitHubError::TooManyKeys {
+                username: username.to_string(),
+            });
         }
 
         match crypto::parse_recipient(line) {
@@ -162,29 +200,90 @@ pub fn parse_github_keys_body(username: &str, body: &str) -> Result<GitHubKeysRe
     })
 }
 
+/// HTTP client settings for GitHub: HTTPS only and no redirects, so the keys can
+/// only come from the requested address.
+fn client_builder() -> ClientBuilder {
+    Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .https_only(true)
+        .redirect(redirect::Policy::none())
+        .user_agent(concat!("envcrew/", env!("CARGO_PKG_VERSION")))
+}
+
+/// Turn every status other than success into an error, without reading the body.
+fn check_status(status: StatusCode, username: &str) -> Result<(), GitHubError> {
+    if status.is_success() {
+        return Ok(());
+    }
+    let username = username.to_string();
+    let code = status.as_u16();
+    Err(match status {
+        StatusCode::NOT_FOUND => GitHubError::UserNotFound(username),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN => GitHubError::RateLimited {
+            status: code,
+            username,
+        },
+        _ if status.is_redirection() => GitHubError::UnexpectedRedirect {
+            status: code,
+            username,
+        },
+        _ => GitHubError::HttpStatus {
+            status: code,
+            username,
+        },
+    })
+}
+
+/// Read a response body of at most `MAX_KEYS_BODY_BYTES`.
+///
+/// `deadline` is needed because the client timeout applies to each read on its
+/// own, so a server that sends one byte at a time could hold the command open.
+fn read_body(
+    mut reader: impl Read,
+    username: &str,
+    deadline: Instant,
+) -> Result<String, GitHubError> {
+    let mut body = Vec::new();
+    let mut chunk = [0_u8; 8 * 1024];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(GitHubError::ReadBody(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the server took too long to send it",
+            )));
+        }
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(GitHubError::ReadBody(err)),
+        };
+        if body.len() + read > MAX_KEYS_BODY_BYTES {
+            return Err(GitHubError::BodyTooLarge {
+                username: username.to_string(),
+            });
+        }
+        body.extend(chunk.iter().take(read));
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Fetch and filter public SSH keys from `https://github.com/<username>.keys`.
 pub fn fetch_github_keys(username: &str) -> Result<GitHubKeysReport, GitHubError> {
     let username = validate_github_username(username)?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent(concat!("envcrew/", env!("CARGO_PKG_VERSION")))
-        .build()?;
-
+    let client = client_builder().build()?;
     let url = format!("https://github.com/{username}.keys");
-    let response = client.get(&url).send()?;
-    let status = response.status();
+    fetch_keys_from(&client, &url, username)
+}
 
-    if status == StatusCode::NOT_FOUND {
-        return Err(GitHubError::UserNotFound(username.to_string()));
-    }
-    if !status.is_success() {
-        return Err(GitHubError::HttpStatus {
-            status: status.as_u16(),
-            username: username.to_string(),
-        });
-    }
-
-    let body = response.text()?;
+fn fetch_keys_from(
+    client: &Client,
+    url: &str,
+    username: &str,
+) -> Result<GitHubKeysReport, GitHubError> {
+    let response = client.get(url).send()?;
+    check_status(response.status(), username)?;
+    let body = read_body(response, username, Instant::now() + FETCH_TIMEOUT)?;
     parse_github_keys_body(username, &body)
 }
 
@@ -294,6 +393,142 @@ mod tests {
                 );
             }
             other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    /// Serve `response` once on a local port, and return the URL.
+    fn serve_once(response: Vec<u8>) -> String {
+        use std::io::Write;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/alice.keys", listener.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).expect("read") == 1 {
+                request.push(byte[0]);
+            }
+            // The client may hang up early, for example when the body is too large.
+            let _ = stream.write_all(&response);
+        });
+        url
+    }
+
+    /// The real client settings, except that plain HTTP to a local port is allowed.
+    fn local_client() -> Client {
+        client_builder()
+            .https_only(false)
+            .no_proxy()
+            .build()
+            .expect("client")
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_client_refuses_plain_http() {
+        let url = serve_once(format!("HTTP/1.1 200 OK\r\n\r\n{SAMPLE_ED25519}\n").into_bytes());
+        let client = client_builder().no_proxy().build().expect("client");
+        let err = fetch_keys_from(&client, &url, "alice").expect_err("must refuse http://");
+        assert!(
+            matches!(&err, GitHubError::Request(e) if e.is_builder()),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_fetches_keys_but_does_not_follow_redirects() {
+        let keys = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{SAMPLE_ED25519}\n");
+        let target = serve_once(keys.clone().into_bytes());
+        let redirect = serve_once(
+            format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n")
+                .into_bytes(),
+        );
+
+        let err = fetch_keys_from(&local_client(), &redirect, "alice")
+            .expect_err("must not follow the redirect");
+        assert!(
+            matches!(err, GitHubError::UnexpectedRedirect { status: 302, .. }),
+            "unexpected error: {err:?}"
+        );
+
+        let report = fetch_keys_from(&local_client(), &serve_once(keys.into_bytes()), "alice")
+            .expect("a direct response works");
+        assert_eq!(report.keys.len(), 1);
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_rejects_oversized_response() {
+        let mut response = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        response.resize(response.len() + 4 * MAX_KEYS_BODY_BYTES, b'#');
+        let err = fetch_keys_from(&local_client(), &serve_once(response), "alice")
+            .expect_err("must reject oversized body");
+        assert!(
+            matches!(err, GitHubError::BodyTooLarge { .. }),
+            "unexpected error: {err:?}"
+        );
+        assert!(err.to_string().contains("256 KiB"), "{err}");
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_read_body_stops_at_size_limit_and_deadline() {
+        let later = Instant::now() + Duration::from_secs(60);
+        let max = MAX_KEYS_BODY_BYTES as u64;
+
+        let body = read_body(io::repeat(b'a').take(max), "alice", later).expect("exactly max");
+        assert_eq!(body.len(), MAX_KEYS_BODY_BYTES);
+        for endless_or_one_over in [u64::MAX, max + 1] {
+            assert!(matches!(
+                read_body(io::repeat(b'a').take(endless_or_one_over), "alice", later),
+                Err(GitHubError::BodyTooLarge { .. })
+            ));
+        }
+
+        assert!(matches!(
+            read_body(io::repeat(b'a'), "alice", Instant::now()),
+            Err(GitHubError::ReadBody(err)) if err.kind() == io::ErrorKind::TimedOut
+        ));
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_parser_limits_body_size_and_key_count() {
+        let oversized = "#".repeat(MAX_KEYS_BODY_BYTES + 1);
+        assert!(matches!(
+            parse_github_keys_body("alice", &oversized),
+            Err(GitHubError::BodyTooLarge { .. })
+        ));
+
+        let mut body = format!("{SAMPLE_ED25519}\n").repeat(MAX_KEY_LINES);
+        let report = parse_github_keys_body("alice", &body).expect("exactly the limit");
+        assert_eq!(report.keys.len(), MAX_KEY_LINES);
+
+        // Unsupported lines count too, because each one prints a notice.
+        body.push_str("ssh-dss AAAA\n");
+        assert!(matches!(
+            parse_github_keys_body("alice", &body),
+            Err(GitHubError::TooManyKeys { .. })
+        ));
+    }
+
+    // TC-06-01
+    #[test]
+    fn tc_06_01_classifies_http_status() {
+        let check = |code: u16| check_status(StatusCode::from_u16(code).expect("code"), "alice");
+
+        assert!(check(200).is_ok());
+        assert!(matches!(check(404), Err(GitHubError::UserNotFound(_))));
+        assert!(matches!(
+            check(500),
+            Err(GitHubError::HttpStatus { status: 500, .. })
+        ));
+        for code in [403, 429] {
+            let err = check(code).expect_err("must fail");
+            assert!(matches!(err, GitHubError::RateLimited { .. }), "{err:?}");
+            assert!(err.to_string().contains("rate limiting"), "{err}");
         }
     }
 }
