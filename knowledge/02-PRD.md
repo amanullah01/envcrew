@@ -59,7 +59,7 @@
 
 ### 3.0 Rename from `envlock` (`FEAT-18`)
 
-All commands that need the config, including `init` and `check`, exit `1` when the folder has `.envlock.toml` but no `.envcrew.toml`. The message says the project was renamed and links to the README upgrade steps. `envcrew` never reads the old config, `ENVLOCK_*` variables, the old trust store, or `envlock-v1:` signatures.
+All commands that need the config, including `init` and `check`, exit `1` when the folder has `.envlock.toml` but no `.envcrew.toml`. The message says the project was renamed and links to the upgrade steps in `docs/GUIDE.md`. `envcrew` never reads the old config, `ENVLOCK_*` variables, the old trust store, or `envlock-v1:` signatures.
 
 ### 3.1 `envcrew init` (`FEAT-05`)
 

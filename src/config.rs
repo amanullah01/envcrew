@@ -116,7 +116,7 @@ const PROTECTED_COMPONENTS: [&str; 2] = [".git", ".github"];
 pub enum ConfigError {
     #[error("`{}` not found — run `envcrew init` first", .0.display())]
     NotFound(PathBuf),
-    #[error("found `.envlock.toml`, but `envlock` is now `envcrew` and no longer reads that file — follow the upgrade steps: https://github.com/amanullah01/envcrew#upgrading-from-envlock")]
+    #[error("found `.envlock.toml`, but `envlock` is now `envcrew` and no longer reads that file — follow the upgrade steps: https://github.com/amanullah01/envcrew/blob/main/docs/GUIDE.md#10-upgrading-from-envlock")]
     LegacyConfig,
     #[error(
         "unsupported `.envcrew.toml` version {found} (this envcrew supports version {expected})"

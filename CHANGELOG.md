@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** the project, crate, command and release files are renamed from `envlock` to `envcrew`. Follow [Upgrading from `envlock`](./README.md#upgrading-from-envlock). Encrypted `.env*.enc` files still open.
+- **Breaking:** the project, crate, command and release files are renamed from `envlock` to `envcrew`. Follow [Upgrading from `envlock`](./docs/GUIDE.md#10-upgrading-from-envlock). Encrypted `.env*.enc` files still open.
 - **Breaking:** the config file is `.envcrew.toml`, the variables are `ENVCREW_IDENTITY`, `ENVCREW_ALLOWED_SIGNERS` and `ENVCREW_CONFIG_DIR`, and local trust and keys live in `<CONFIG_DIR>/envcrew/`. The old names are not read.
 - **Breaking:** signatures use the label `envcrew-v1:<env>`. Signed environments must be locked again with `--sign`.
 - Commands stop with a link to the upgrade steps when a repository has `.envlock.toml` but no `.envcrew.toml`.

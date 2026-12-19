@@ -219,7 +219,7 @@ pub struct EnvProfile {
 ### 2.3 `ConfigError` (`thiserror`) & Wave 7–8 Path/Schema Hardening (`FEAT-14`, `FEAT-17`)
 
 * `NotFound(PathBuf)` — instructs user to run `envcrew init`.
-* `LegacyConfig` *(Wave 9: `FEAT-18`)* — `.envcrew.toml` is missing but a pre-rename `.envlock.toml` exists. Links to the README upgrade steps. The old file is never read, and `init` refuses to create a second config next to it.
+* `LegacyConfig` *(Wave 9: `FEAT-18`)* — `.envcrew.toml` is missing but a pre-rename `.envlock.toml` exists. Links to the upgrade steps in `docs/GUIDE.md`. The old file is never read, and `init` refuses to create a second config next to it.
 * `UnsupportedVersion { found: u32, expected: u32 }`
 * `EnvironmentNotFound(String)`
 * `UnknownRecipientAlias { env: String, alias: String }`

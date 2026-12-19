@@ -15,6 +15,7 @@ This guide walks you through everything you need to start using `envcrew` with y
 7. [Offboarding a Teammate Safely](#7-offboarding-a-teammate-safely)
 8. [Using `envcrew` in CI/CD (Native `age` Key)](#8-using-envcrew-in-cicd-native-age-key)
 9. [Troubleshooting & Common Mistakes](#9-troubleshooting--common-mistakes)
+10. [Upgrading from `envlock`](#10-upgrading-from-envlock)
 
 ---
 
@@ -474,7 +475,7 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `decryption failed: no matching identity or incorrect passphrase` | Either your public key wasn't pinned before the last `envcrew lock`, you typed the wrong passphrase, or `envcrew` picked a different SSH key than the one on GitHub. | 1) Run `envcrew unlock -i ~/.ssh/<your-matching-key>`.<br>2) Confirm your alias is in `[env.<name>].recipients` in `.envcrew.toml`.<br>3) Ask a teammate who can unlock to run `envcrew add @you && envcrew lock` and push. |
 | `no private key identity found` | No key exists at `~/.ssh/id_ed25519`, `~/.ssh/id_rsa`, or `<CONFIG_DIR>/envcrew/key.txt`. | Pass `-i <path-to-private-key>`, set `ENVCREW_IDENTITY`, or generate a key (see [Section 1](#1-before-you-start-check-or-generate-an-ssh-key)). |
 | `envcrew add @user` skips a key (`ecdsa-*` or `sk-*`) | GitHub account only has ECDSA or hardware-backed `sk-*` keys, which `age` SSH encryption does not support. | Generate an `ssh-ed25519` key (`ssh-keygen -t ed25519`) and add it to GitHub, or use a native `age` key. |
-| ``found `.envlock.toml`, but `envlock` is now `envcrew` `` | The repository was set up with the old `envlock` version. | Follow [Upgrading from `envlock`](../README.md#upgrading-from-envlock). |
+| ``found `.envlock.toml`, but `envlock` is now `envcrew` `` | The repository was set up with the old `envlock` version. | Follow [Upgrading from `envlock`](#10-upgrading-from-envlock). |
 | `envcrew init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
 | `git commit` blocked by `envcrew` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, a staged `.env*.enc` file is not complete `age` armor, or a staged `.env*.example` file contains a value. | Unstage it with `git reset HEAD -- <file>`, run `envcrew lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. For a hand-written example file, empty the values (`KEY=`); defaults can go in a comment. Run `envcrew init --hook` to upgrade older hooks. |
 | `invalid local_keys for environment ...` | The list is on a production environment, repeats a name, has more than 200 entries, or contains something other than a variable name. | Fix `local_keys` in `.envcrew.toml`. List names only, never `KEY=value`. |
@@ -495,3 +496,40 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `refusing to sign ... is tracked by Git` | The plaintext `.env` file was committed, by accident or by someone who wants you to sign their values. `git pull` replaces your ignored copy with the committed one. | 1) Run `git log -- <file>` to see who added it.<br>2) Run `git rm --cached <file>` and commit. The suspect values are still in the file.<br>3) Run `envcrew unlock --env <env>` to restore your last locked values, then redo any later edits. If nothing was locked yet, check every value by hand.<br>4) Lock again.<br>5) Rotate any real secrets that were committed; they stay in the Git history. |
 | `warning: plaintext ... is tracked by Git` | Same cause, shown by `unlock` and unsigned `lock`, which still work. | Follow the steps above. |
 | `failed to read the Git index` | `lock --sign` could not check whether the file is tracked. | Run `git status`; if Git reports a damaged index too, repair it first. |
+
+---
+
+## 10. Upgrading from `envlock`
+
+`envcrew` was called `envlock` up to version `0.3.0`. Those versions get no more updates or security fixes.
+
+`envcrew` does not read `.envlock.toml`, `ENVLOCK_*` variables, or the old local trust store, and stops with a link to this page when it finds an old config. Your existing `.env*.enc` files still open.
+
+**One person, once per repository:**
+
+1. While you still have the old version, run `envlock unlock --env <ENV>` for each environment so your local values are current. This also checks old signatures, which `envcrew` does not accept.
+2. [Install `envcrew`](../README.md#installation) and rename the config:
+
+   ```bash
+   git mv .envlock.toml .envcrew.toml
+   envcrew init --hook
+   ```
+
+3. For each environment, check every fingerprint, then lock again:
+
+   ```bash
+   envcrew trust --env dev
+   envcrew lock --env dev          # add --sign if the environment is signed
+   ```
+
+4. Commit `.envcrew.toml` and the updated `.env*.enc`, `.env*.enc.sig` and `.env*.example` files. Tell your team to switch at the same time, because `envlock` cannot read the renamed config.
+
+**Everyone, on each machine:**
+
+1. Install `envcrew`, pull the change, then run `envcrew init --hook` and `envcrew trust` in each repository. If you required signatures, set that again with `envcrew trust --env <ENV> --require-signature --allow-signer <ALIAS>`.
+2. In `.git/hooks/pre-commit`, delete everything from `# >>> envlock pre-commit hook >>>` to `# <<< envlock pre-commit hook <<<`.
+3. Rename `ENVLOCK_IDENTITY`, `ENVLOCK_ALLOWED_SIGNERS` and `ENVLOCK_CONFIG_DIR` to `ENVCREW_*` in shells, servers and CI. If you keep a key in `<CONFIG_DIR>/envlock/key.txt`, move it to `<CONFIG_DIR>/envcrew/key.txt`.
+4. Delete the old program (`/usr/local/bin/envlock`, `%LOCALAPPDATA%\envlock`, or `cargo uninstall envlock`).
+
+> [!WARNING]
+> The `envlock` package on crates.io is a different project by another author. Do not install it expecting this tool.

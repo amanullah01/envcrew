@@ -9,12 +9,12 @@ use predicates::prelude::*;
 use tempfile::TempDir;
 
 const OLD_CONFIG: &str = "version = 1\n";
-const UPGRADE_LINK: &str = "https://github.com/amanullah01/envcrew#upgrading-from-envlock";
+const UPGRADE_LINK: &str =
+    "https://github.com/amanullah01/envcrew/blob/main/docs/GUIDE.md#10-upgrading-from-envlock";
 
 /// Files that may mention the old name: history, upgrade help and this feature.
-const ALLOWED: [&str; 18] = [
+const ALLOWED: [&str; 17] = [
     "CHANGELOG.md",
-    "README.md",
     "SECURITY.md",
     "docs/GUIDE.md",
     "knowledge/01-BRD.md",
