@@ -55,7 +55,7 @@ pub enum CryptoError {
         "no private key identity found; tried --identity, ENVCREW_IDENTITY, ~/.ssh/id_ed25519, ~/.ssh/id_rsa, and <config>/envcrew/key.txt"
     )]
     IdentityNotFound,
-    #[error("explicit identity file `{}` not found or unreadable: {1}", .0.display())]
+    #[error("explicit identity file `{path}` not found or unreadable: {1}", path = .0.display())]
     ExplicitIdentityUnavailable(PathBuf, #[source] std::io::Error),
     #[error("ENVCREW_IDENTITY does not name a readable key file (value hidden because it may be a key; set it to a file path or a bare `AGE-SECRET-KEY-1...`)")]
     EnvIdentityUnavailable(#[source] std::io::Error),
