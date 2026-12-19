@@ -495,7 +495,7 @@ Key `src/trust.rs` API functions:
 * `check_pinned_paths(repo_root, env, current_paths, config_dir) -> Result<Vec<PathChange>, TrustError>`
 * `record_trusted_env(repo_root, env, recipients, paths, config_dir)` (persists full approved `(alias, fingerprint)` snapshot + normalized `(file, encrypted)` paths, clears `legacy_fingerprints`, preserves `allowed_signers` and `require_signature`)
 * `upsert_trusted_env(repo_root, env, recipients, paths, config_dir)` (incremental insert/update used by `init` and `add` without pruning existing trusted entries or overwriting diverging pinned paths)
-* `revoke_trusted_recipient` / `revoke_trusted_recipient_with_fingerprint(repo_root, alias, fingerprint, env_opt, config_dir)`
+* `revoke_trusted_recipient` / `revoke_trusted_recipient_with_fingerprint(repo_root, alias, config_fingerprint, env_opt, config_dir)` (revokes the fingerprint bound to `alias` in `trusted.toml`; `config_fingerprint` comes from the untrusted `.envcrew.toml` and only matches `legacy_fingerprints` when `alias` has no binding; a key shared with another alias loses its signing rights, so revocation fails closed)
 * Backward-compatible wrappers: `find_untrusted_recipients`, `record_trusted_recipients`
 
 Example `version = 2` `<config_dir>/envcrew/trusted.toml` (`0o600` on Unix, LF-only):

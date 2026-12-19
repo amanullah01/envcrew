@@ -605,15 +605,111 @@ fn boundary_add_multikey_plugin_rejection_and_alias_collisions() {
         .success()
         .stdout(predicate::str::contains("Pinned recipient `alice`"));
 
-    // Adding `key3` WITH explicit `--name alice` updates `alice -> key3`.
+    // Adding `key3` WITH explicit `--name alice` is refused and changes nothing.
+    let trust_path = envcrew::trust::trust_store_path(Some(&repo.path().join(".test-config")))
+        .expect("trust path");
+    let read_both = || {
+        (
+            fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("read config"),
+            fs::read_to_string(&trust_path).expect("read trust store"),
+        )
+    };
+    let before_collision = read_both();
+    for env in ["dev", "staging"] {
+        envcrew_in(repo.path())
+            .args(["add", &key3, "--env", env, "--name", "alice", "--yes"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("`alice` already exists")
+                    .and(predicate::str::contains("envcrew remove alice --all")),
+            );
+        assert_eq!(read_both(), before_collision);
+    }
+
+    // With several keys, a collision on a numbered alias is refused as well.
+    let two_keys = repo.path().join("two.pub");
+    fs::write(&two_keys, format!("{key1}\n{key3}\n")).expect("write two.pub");
+    envcrew_in(repo.path())
+        .args(["add", "two.pub", "--name", "alice", "--yes", "--all-keys"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("`alice-2` already exists"));
+    assert_eq!(read_both(), before_collision);
+
+    // The same key is not a collision, even if its comment differs.
+    let blob: Vec<&str> = key1.split_whitespace().take(2).collect();
+    envcrew_in(repo.path())
+        .args(["add", &format!("{} other@host", blob.join(" "))])
+        .args(["--env", "staging", "--name", "alice", "--yes"])
+        .assert()
+        .success();
+
+    // Following the advice in the error replaces the key.
+    envcrew_in(repo.path())
+        .args(["remove", "alice", "--all"])
+        .assert()
+        .success();
     envcrew_in(repo.path())
         .args(["add", &key3, "--name", "alice", "--yes"])
         .assert()
-        .success()
-        .stdout(predicate::str::contains("Pinned recipient `alice`"));
-    let cfg_overwritten = EnvcrewConfig::load_from_dir(repo.path()).expect("load after --name");
-    assert_eq!(cfg_overwritten.recipients.get("alice"), Some(&key3));
-    assert_eq!(cfg_overwritten.recipients.get("alice-2"), Some(&key2));
+        .success();
+    let replaced = EnvcrewConfig::load_from_dir(repo.path()).expect("load after replace");
+    assert_eq!(replaced.recipients.get("alice"), Some(&key3));
+}
+
+#[test]
+fn add_name_rejects_whitespace() {
+    let repo = TempDir::new().expect("repo");
+    let before = init_empty_config(repo.path());
+    for bad in ["  ", "my laptop"] {
+        envcrew_in(repo.path())
+            .args(["add", &generate_ephemeral_age_pub(), "--yes"])
+            .args(["--name", bad])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("empty or contain whitespace"));
+    }
+    let after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("read");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn remove_all_names_every_environment_to_re_encrypt() {
+    let repo = TempDir::new().expect("repo");
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    let mut cfg = EnvcrewConfig::default();
+    for (env, alias, key) in [
+        ("dev", "alice", &alice),
+        ("dev", "bob", &bob),
+        ("prod", "bob", &bob),
+        ("staging", "alice", &alice),
+        ("qa", "alice", &alice),
+        ("qa", "carol", &bob),
+    ] {
+        cfg.upsert_recipient(env, alias, key).expect("upsert");
+    }
+    cfg.save_to_dir(repo.path()).expect("save");
+    let lock_lines = |alias: &str| -> Vec<String> {
+        let out = envcrew_in(repo.path())
+            .args(["remove", alias, "--all"])
+            .assert()
+            .success();
+        String::from_utf8_lossy(&out.get_output().stderr)
+            .lines()
+            .filter_map(|line| line.find("envcrew lock").map(|at| line[at..].to_string()))
+            .collect()
+    };
+
+    let bob_lines = lock_lines("bob");
+    assert_eq!(bob_lines.len(), 2, "{bob_lines:?}");
+    assert!(!bob_lines[0].contains("--env"), "{bob_lines:?}");
+    assert!(bob_lines[1].contains("--env prod"), "{bob_lines:?}");
+
+    // One affected environment that is not `dev` must be named.
+    let carol_lines = lock_lines("carol");
+    assert_eq!(carol_lines.len(), 1, "{carol_lines:?}");
+    assert!(carol_lines[0].contains("--env qa"), "{carol_lines:?}");
 }
 
 #[test]

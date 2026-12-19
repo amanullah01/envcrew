@@ -983,16 +983,23 @@ pub fn revoke_trusted_recipient(
     revoke_trusted_recipient_with_fingerprint(repo_root, alias, None, env_opt, config_dir)
 }
 
-/// Remove `alias` (and optionally an unmigrated `v1` `fingerprint` from
-/// `legacy_fingerprints`) from local trust for `env_opt` (`Some(env)`) or
-/// all environments (`None`) of `repo_root`.
+/// Remove `alias`, and the signing rights of the key bound to it, from local
+/// trust for `env_opt` (`Some(env)`) or all environments (`None`) of `repo_root`.
+///
+/// The key comes from `trusted.toml`. `config_fingerprint` is read from the
+/// untrusted `.envcrew.toml`, so it is used only where `alias` has no binding and
+/// the fingerprint is an unmigrated `v1` one, which was stored without an alias.
+/// Otherwise a pushed config could name another signer's key and revoke it.
+///
+/// Revocation fails closed: if another alias shares the key, it keeps its
+/// recipient trust but the key can no longer sign.
 ///
 /// Returns `Ok(true)` if any entry was removed and persisted, or `Ok(false)`
 /// when `trusted.toml` does not exist or contained no matching entry.
 pub fn revoke_trusted_recipient_with_fingerprint(
     repo_root: &Path,
     alias: &str,
-    fingerprint: Option<&str>,
+    config_fingerprint: Option<&str>,
     env_opt: Option<&str>,
     config_dir: Option<&Path>,
 ) -> Result<bool, TrustError> {
@@ -1004,7 +1011,9 @@ pub fn revoke_trusted_recipient_with_fingerprint(
         return Ok(false);
     };
 
-    let fp_clean = fingerprint.map(str::trim).filter(|fp| !fp.is_empty());
+    let config_fp = config_fingerprint
+        .map(str::trim)
+        .filter(|fp| !fp.is_empty());
     let mut changed = false;
 
     let mut revoke_in_record = |record: &mut EnvTrustRecord| {
@@ -1012,10 +1021,11 @@ pub fn revoke_trusted_recipient_with_fingerprint(
             changed = true;
             record.legacy_fingerprints.remove(&removed_fp);
             remove_allowed_signer(record, &removed_fp);
-        }
-        if let Some(fp) = fp_clean {
-            changed |= record.legacy_fingerprints.remove(fp);
-            changed |= remove_allowed_signer(record, fp);
+        } else if let Some(fp) = config_fp {
+            if record.legacy_fingerprints.remove(fp) {
+                changed = true;
+                remove_allowed_signer(record, fp);
+            }
         }
     };
 

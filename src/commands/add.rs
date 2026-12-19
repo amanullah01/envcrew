@@ -142,11 +142,8 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
 
     let explicit_name = match name {
         Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                bail!("recipient alias `--name` cannot be empty");
-            }
-            Some(trimmed.to_string())
+            super::init::validate_explicit_alias(raw)?;
+            Some(raw.trim().to_string())
         }
         None => None,
     };
@@ -198,6 +195,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
             &candidate.raw_key,
             &used_in_batch,
         );
+        ensure_alias_keeps_its_key(&config, &alias, &candidate.fingerprint)?;
         used_in_batch.push(alias.clone());
         config.upsert_recipient(env, &alias, &candidate.raw_key)?;
         pinned.push((alias, candidate.fingerprint.clone()));
@@ -608,6 +606,24 @@ fn determine_base_alias(
     }
 
     "recipient".to_string()
+}
+
+/// Refuse to point an existing alias at a different key: aliases are shared by
+/// all environments, so this would silently replace the key in each of them.
+fn ensure_alias_keeps_its_key(
+    config: &EnvcrewConfig,
+    alias: &str,
+    fingerprint: &str,
+) -> Result<()> {
+    let Some(existing) = config.recipients.get(alias) else {
+        return Ok(());
+    };
+    if crypto::compute_fingerprint(existing).is_ok_and(|fp| fp == fingerprint) {
+        return Ok(());
+    }
+    bail!(
+        "recipient alias `{alias}` already exists in `.envcrew.toml` with a different key; nothing was changed. Pass a different `--name`, or to replace the key run `envcrew remove {alias} --all` and add the new one to each environment"
+    )
 }
 
 fn assign_alias(

@@ -52,20 +52,40 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     stderr: &mut E,
 ) -> Result<()> {
     let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
-    let removed_fp = config
+    let config_fp = match config
         .recipients
         .get(alias)
-        .and_then(|key| crypto::compute_fingerprint(key).ok());
+        .map(|key| crypto::compute_fingerprint(key))
+    {
+        Some(Ok(fp)) => Some(fp),
+        Some(Err(err)) => {
+            writeln!(
+                stderr,
+                "{} could not read the key of `{alias}` in `.envcrew.toml` ({err}); run `envcrew trust --status --env <ENV>` to check that no trust for it remains",
+                "warning:".yellow().bold()
+            )?;
+            None
+        }
+        None => None,
+    };
+    let affected = affected_envs(&config, alias, env, all);
     config.remove_recipient(alias, env, all)?;
     config.save_to_dir(repo_root)?;
     trust::revoke_trusted_recipient_with_fingerprint(
         repo_root,
         alias,
-        removed_fp.as_deref(),
+        config_fp.as_deref(),
         if all { None } else { Some(env) },
         config_dir,
     )
-    .context("failed to revoke recipient in local trust store")?;
+    .with_context(|| {
+        format!("`{alias}` was removed from `.envcrew.toml`, but revoking it in the local trust store failed; run `envcrew trust --revoke {alias} --env <ENV>` for each affected environment, then re-encrypt with `envcrew lock`")
+    })?;
+    if let Some(fp) = config_fp.as_deref() {
+        for name in &affected {
+            super::warn_if_still_signer(repo_root, name, alias, fp, config_dir, stderr)?;
+        }
+    }
 
     if all {
         writeln!(
@@ -81,12 +101,6 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         )?;
     }
 
-    let lock_cmd = if all || env == "dev" {
-        "envcrew lock".to_string()
-    } else {
-        format!("envcrew lock --env {env}")
-    };
-
     writeln!(stderr)?;
     writeln!(
         stderr,
@@ -96,12 +110,23 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
             .yellow()
             .bold()
     )?;
-    writeln!(
-        stderr,
-        "  {} Run `{}` immediately to re-encrypt without `{alias}`.",
-        "1.".red().bold(),
-        lock_cmd.yellow().bold()
-    )?;
+    if let [only] = affected.as_slice() {
+        writeln!(
+            stderr,
+            "  {} Run `{}` immediately to re-encrypt without `{alias}`.",
+            "1.".red().bold(),
+            lock_command(only).yellow().bold()
+        )?;
+    } else {
+        writeln!(
+            stderr,
+            "  {} Run all of these immediately to re-encrypt every environment without `{alias}`:",
+            "1.".red().bold()
+        )?;
+        for name in &affected {
+            writeln!(stderr, "       {}", lock_command(name).yellow().bold())?;
+        }
+    }
     writeln!(
         stderr,
         "  {} Rotate all sensitive credentials `{alias}` previously had access to (historical `.env.enc` commits remain in Git history).",
@@ -110,6 +135,37 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     )?;
 
     Ok(())
+}
+
+/// Environments whose encrypted file must be rewritten. Call before removal.
+///
+/// An alias that no environment lists may have been dropped by hand without
+/// re-encrypting, so then every environment is returned.
+fn affected_envs(config: &EnvcrewConfig, alias: &str, env: &str, all: bool) -> Vec<String> {
+    if !all {
+        return vec![env.to_string()];
+    }
+    let listed: Vec<String> = config
+        .env
+        .iter()
+        .filter(|(_, profile)| profile.recipients.iter().any(|a| a == alias))
+        .map(|(name, _)| name.clone())
+        .collect();
+    if !listed.is_empty() {
+        listed
+    } else if config.env.is_empty() {
+        vec![env.to_string()]
+    } else {
+        config.env.keys().cloned().collect()
+    }
+}
+
+fn lock_command(env: &str) -> String {
+    if env == "dev" {
+        "envcrew lock".to_string()
+    } else {
+        format!("envcrew lock --env {env}")
+    }
 }
 
 #[cfg(test)]

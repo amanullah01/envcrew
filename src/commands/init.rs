@@ -256,7 +256,7 @@ fn check_repo_target_safe(repo_root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_explicit_alias(alias: &str) -> Result<()> {
+pub(super) fn validate_explicit_alias(alias: &str) -> Result<()> {
     let trimmed = alias.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         bail!("recipient alias `--name` cannot be empty or contain whitespace");
