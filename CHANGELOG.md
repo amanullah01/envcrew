@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ignore files over 1 MiB are refused. Git skips very large ones, which left `.env` unprotected, and a hostile one could hang `envcrew` ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - `envcrew init` reads `.gitignore` spaces as Git does, and warns when a rule still lets Git track a plaintext `.env` file, including wildcard and nested paths ([#62](https://github.com/amanullah01/envcrew/issues/62)).
 - `envcrew lock` checks again for symlinks right before replacing each file ([#63](https://github.com/amanullah01/envcrew/issues/63)).
+- Releases are published only if the tagged commit is on `main` and the test suite passes, and the build provenance attestation also covers `SHA256SUMS.txt` ([#65](https://github.com/amanullah01/envcrew/issues/65)).
 - The security model documents that signatures are not bound to a repository or a version ([#60](https://github.com/amanullah01/envcrew/issues/60)).
 
 ## [0.5.0] - 2026-12-19
