@@ -81,7 +81,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
      !.env.enc.sig
      !.env.*.enc.sig
      ```
-     Spaces count as in Git. If other rules cancel the patterns, moves them to the end of the file. Warns, without changing the rule, about other `!.env.<name>` exceptions and when the environment's plaintext file is still not ignored.
+     Spaces count as in Git. If other rules cancel the patterns, moves them to the end of the file. Warns, without changing the rule, about other `!` rules that expose a plaintext `.env` file, including wildcard and nested paths, and when the environment's plaintext file is still not ignored.
   5. When `--hook` is passed:
      * Verifies `.git/hooks` exists (fails with clear guidance if not a Git repository).
      * Writes `.git/hooks/pre-commit` strictly with LF (`\n`) line endings so it runs on Linux, macOS, and Git for Windows.
@@ -139,7 +139,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
 
 * **Synopsis:** `envcrew lock [--env <ENV>] [--yes|-y] [--trust-fingerprint <SHA256:...>]... [--keep-inline-comments] [--strip-comments] [--sign] [--identity <PATH>] [--file <PATH>]`
 * **Functional Behavior:**
-  1. Loads `.envcrew.toml` (enforcing single-token `.env.<suffix>` role basenames and refusing executable/web suffixes and HTTP web-root folders per `FEAT-10` / `FEAT-14`), evaluates hierarchical `.gitignore` rules via `ignore::gitignore::GitignoreBuilder` when inside a Git repository (`FEAT-14`), and looks up `[env.<ENV>]`.
+  1. Loads `.envcrew.toml` (enforcing single-token `.env.<suffix>` role basenames and refusing executable/web suffixes and HTTP web-root folders per `FEAT-10` / `FEAT-14`), evaluates hierarchical `.gitignore` rules as Git does (`src/gitignore.rs`) when inside a Git repository (`FEAT-14`), and looks up `[env.<ENV>]`.
   2. Resolves all pinned recipient public keys for `<ENV>`. Fails immediately with an actionable error if `recipients` is empty (`0` recipients).
   3. **Offline Guarantee:** Never performs any network call.
   4. Reads plaintext env file (e.g., `.env` or `.env.prod`) into `Zeroizing<Vec<u8>>`. Fails cleanly if plaintext file does not exist.

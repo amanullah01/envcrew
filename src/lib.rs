@@ -10,6 +10,7 @@ pub mod env_parser;
 pub mod git;
 pub mod git_index;
 pub mod github;
+pub mod gitignore;
 pub mod signing;
 pub mod trust;
 

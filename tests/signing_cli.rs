@@ -1373,7 +1373,9 @@ fn init_repairs_a_gitignore_that_other_rules_defeat() {
     fs::write(f.file(".gitignore"), text).expect("write");
     init()
         .stdout(predicate::str::contains("already up to date"))
-        .stderr(predicate::str::contains("lets Git track `.env.ci`"));
+        .stderr(predicate::str::contains(
+            "let Git track plaintext `.env` files: `!.env.ci`",
+        ));
     assert!(!ignored(".env.ci"));
 }
 
@@ -1390,4 +1392,40 @@ fn init_warns_when_a_nested_gitignore_exposes_the_plaintext() {
         .assert()
         .success()
         .stderr(predicate::str::contains("not protected yet"));
+}
+
+/// `lock` must refuse whenever Git would add the plaintext file.
+#[test]
+fn lock_refuses_gitignore_rules_that_only_git_understands() {
+    for (rules, ignore_case) in [
+        ("!.env.prod\n.{env}.prod\n", "false"),
+        ("!.ENV.prod\n", "true"),
+        ("!.ENV.prod\n.[E]nv.prod\n", "true"),
+    ] {
+        let f = Fixture::new();
+        let repo = f.repo.path();
+        git_ok(repo, &["init", "-q"]);
+        git_ok(repo, &["config", "core.ignorecase", ignore_case]);
+        let init = || {
+            f.cmd(&["init", "-e", "prod", "-y"]).assert().success();
+        };
+        let git_ignores = || {
+            git_in(repo, &["check-ignore", "-q", "--no-index", ".env.prod"])
+                .status
+                .success()
+        };
+        init();
+        let patterns = fs::read_to_string(f.file(".gitignore")).expect("read");
+        fs::write(f.file(".gitignore"), format!("{patterns}{rules}")).expect("write");
+        assert!(!git_ignores(), "{rules}");
+        f.cmd(&["lock", "-e", "prod"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("run `envcrew init`"));
+        assert!(!f.file(".env.prod.enc").exists());
+
+        init();
+        assert!(git_ignores(), "{rules}");
+        f.cmd(&["lock", "-e", "prod"]).assert().success();
+    }
 }

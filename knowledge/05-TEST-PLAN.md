@@ -35,7 +35,7 @@
 | `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03` |
 | `INV-SEC-04` | No shelling out (`std::process::Command` prohibited in `src/`) | `TC-09-04`, `TC-14-02`, `TC-16-01` + GitHub CI `rust-lint-and-security` |
 | `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` & `trusted.toml` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05`, `TC-13-02`, `TC-15-01` |
-| `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `ignore` `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03` + GitHub CI `repo-guardrails` |
+| `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03` + GitHub CI `repo-guardrails` |
 | `INV-SEC-07` | Zero telemetry or background network requests | `TC-09-04` |
 | `INV-SEC-08` | Zero plaintext secret values leaked in errors, diffs, `Debug` output, `local_keys` merges, or `.env.example` | `TC-03-03`, `TC-03-04`, `TC-08-02`, `TC-09-04`, `TC-12-01..02`, `TC-17-01..02` |
 
@@ -189,7 +189,7 @@
 | Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-14-01` | Unit (`config.rs`) | Single-token `.env.<suffix>` & web-root refusal (`N1`) | Validate `public/.env.php`, `.env.prod.php`, `.env.js`, `.env.html`, `.env.sh`, `www/.env`, `static/.env.prod`, and `--env php` vs `.env`, `.env.prod`, `apps/web/.env`, `apps/api/.env.staging` | All executable/web suffixes, multi-dot basenames, web-root folders, and `--env php` fail with `ConfigError`; valid `.env` & monorepo app subfolders succeed | `PASSED` |
-| `TC-14-02` | Unit (`git.rs`) | Hierarchical `ignore` `.gitignore` matcher (`N6`) | Evaluate `verify_gitignore_protects_file` against `!**/.env`, `[.]env` negation, anchored `/.env.*` with `apps/api/.env.staging`, and nested `apps/api/.gitignore` `!.env` override | All four bypasses fail with `GitError::UnprotectedPlaintextSecrets`; properly ignored root & nested `.env` paths pass | `PASSED` |
+| `TC-14-02` | Unit (`git.rs`, `gitignore.rs`), `tests/gitignore_parity.rs` | Hierarchical `.gitignore` matcher (`N6`) | Compare `gitignore::evaluate` with `git check-ignore` on known edge cases and random rules, with and without `core.ignorecase`; check that hostile patterns finish quickly; evaluate `verify_gitignore_protects_file` against `!**/.env`, `[.]env` negation, anchored `/.env.*` with `apps/api/.env.staging`, and nested `apps/api/.gitignore` `!.env` override | All four bypasses fail with `GitError::UnprotectedPlaintextSecrets`; properly ignored root & nested `.env` paths pass | `PASSED` |
 | `TC-14-03` | E2E Security (`security_audit.rs`) | Web-shell & `.gitignore` bypass reproduction (`N1`, `N6`) | Black-box CLI reproduction of `file = "public/.env.php"` on `unlock --force` and `!**/.env` / nested `.gitignore` negation on `lock`/`unlock` | CLI exits `1` refusing both attacks; `public/.env.php` is never created | `PASSED` |
 
 ---

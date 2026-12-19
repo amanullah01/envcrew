@@ -422,12 +422,12 @@ fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdat
         git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
     if !update.exposed.is_empty() {
         eprintln!(
-            "{} `.gitignore` lets Git track {}; remove the `!` rule if such a file holds secrets",
+            "{} these `.gitignore` rules let Git track plaintext `.env` files: {}; remove them if such files hold secrets",
             "warning:".yellow().bold(),
             update
                 .exposed
                 .iter()
-                .map(|path| format!("`{path}`"))
+                .map(|rule| format!("`{rule}`"))
                 .collect::<Vec<_>>()
                 .join(", ")
         );

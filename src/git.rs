@@ -14,11 +14,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use thiserror::Error;
 
 use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
+use crate::gitignore::{evaluate, GitBehavior, Rule, RuleSet, Verdict};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
 /// while keeping encrypted envelopes and example templates tracked.
@@ -129,6 +129,15 @@ pub enum GitError {
         .repo_root.display()
     )]
     UnprotectedPlaintextSecrets { repo_root: PathBuf, reason: String },
+    /// The `envcrew` patterns are in effect, so `envcrew init` would not help.
+    #[error(
+        "plaintext file `{path}` is not ignored: the rule `{rule}` in `{source_file}` lets Git track it — remove that rule"
+    )]
+    PlaintextReincluded {
+        path: String,
+        rule: String,
+        source_file: String,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -140,7 +149,7 @@ pub struct GitignoreUpdate {
     pub added_patterns: Vec<&'static str>,
     /// The patterns were moved to the end because other rules cancelled them.
     pub moved: bool,
-    /// Plaintext `.env.<name>` files that a `!` rule still lets Git track.
+    /// `!` rules that still let Git track some plaintext `.env` file.
     pub exposed: Vec<String>,
 }
 
@@ -186,10 +195,16 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
         Err(err) => return Err(GitError::Io(err)),
     };
 
-    let mut rel_clean = PathBuf::new();
+    let non_utf8 = || {
+        GitError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid non-UTF-8 target path `{}`", rel_file.display()),
+        ))
+    };
+    let mut parts: Vec<&str> = Vec::new();
     for component in rel_file.components() {
         match component {
-            Component::Normal(part) => rel_clean.push(part),
+            Component::Normal(part) => parts.push(part.to_str().ok_or_else(non_utf8)?),
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(GitError::PathEscapesRepo {
@@ -199,21 +214,12 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
             }
         }
     }
-    if rel_clean.as_os_str().is_empty() {
+    let Some((_, folders)) = parts.split_last() else {
         return Err(GitError::PathEscapesRepo {
             path: rel_file.to_path_buf(),
             repo_root: repo_root.to_path_buf(),
         });
-    }
-    let file_name = rel_clean
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            GitError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("invalid non-UTF-8 target path `{}`", rel_file.display()),
-            ))
-        })?;
+    };
 
     let root_gitignore = repo_root.join(".gitignore");
     match fs::symlink_metadata(&root_gitignore) {
@@ -238,111 +244,84 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
     }
     crypto::ensure_path_within_repo(repo_root, &root_gitignore).map_err(map_path_check)?;
 
-    let exclude_matcher = if git_meta.is_dir() {
-        load_git_info_exclude(repo_root, &git_entry)?
-    } else {
-        None
-    };
+    // Lowest precedence first. Like Git, deeper ignore files win.
+    let mut sets = Vec::with_capacity(folders.len() + 2);
+    if git_meta.is_dir() {
+        sets.extend(load_git_info_exclude(&git_entry)?);
+    }
+    let root_rules = RuleSet::parse("", &fs::read(&root_gitignore)?);
+    sets.push(root_rules.clone());
 
-    let root_matcher = build_gitignore_from_file(repo_root, repo_root, &root_gitignore)?;
+    let mut cur_dir = repo_root.to_path_buf();
+    for (depth, part) in folders.iter().enumerate() {
+        cur_dir.push(part);
+        match fs::symlink_metadata(&cur_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(GitError::SymlinkNotAllowed(cur_dir));
+            }
+            Ok(meta) if !meta.is_dir() => break,
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => return Err(GitError::Io(err)),
+        }
 
-    let mut nested_matchers: Vec<Gitignore> = Vec::new();
-    if let Some(parent) = rel_clean.parent() {
-        let mut cur_dir = repo_root.to_path_buf();
-        for component in parent.components() {
-            if let Component::Normal(part) = component {
-                cur_dir.push(part);
-                match fs::symlink_metadata(&cur_dir) {
-                    Ok(meta) => {
-                        if meta.file_type().is_symlink() {
-                            return Err(GitError::SymlinkNotAllowed(cur_dir));
-                        }
-                        if !meta.is_dir() {
-                            break;
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
-                    Err(err) => return Err(GitError::Io(err)),
-                }
+        let sub_gi = cur_dir.join(".gitignore");
+        match fs::symlink_metadata(&sub_gi) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(GitError::SymlinkNotAllowed(sub_gi));
+            }
+            Ok(meta) if meta.is_file() => {
+                let base = folders[..=depth].join("/");
+                sets.push(RuleSet::parse(&base, &fs::read(&sub_gi)?));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(GitError::Io(err)),
+        }
+    }
 
-                let sub_gi = cur_dir.join(".gitignore");
-                match fs::symlink_metadata(&sub_gi) {
-                    Ok(gi_meta) => {
-                        if gi_meta.file_type().is_symlink() {
-                            return Err(GitError::SymlinkNotAllowed(sub_gi));
-                        }
-                        if gi_meta.is_file() {
-                            nested_matchers
-                                .push(build_gitignore_from_file(repo_root, &cur_dir, &sub_gi)?);
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => return Err(GitError::Io(err)),
-                }
+    let sets: Vec<&RuleSet> = sets.iter().collect();
+    let target = parts.join("/");
+    let temp = format!("{target}.envcrew-tmp");
+    let init_helps = !patterns_in_effect(&root_rules);
+    for (path, description) in [
+        (target.as_str(), "plaintext file"),
+        (temp.as_str(), "temporary secret file"),
+        (".env", "root file"),
+        (".env.local", "root file"),
+        (".env.prod", "root file"),
+    ] {
+        match why_trackable(&sets, path) {
+            None => {}
+            Some(Verdict::Included { base, rule }) if !init_helps => {
+                return Err(GitError::PlaintextReincluded {
+                    path: escape_unsafe(path),
+                    rule: escape_unsafe(rule.text()),
+                    source_file: if base.is_empty() {
+                        ".gitignore".to_string()
+                    } else {
+                        escape_unsafe(&format!("{base}/.gitignore"))
+                    },
+                });
+            }
+            Some(_) => {
+                return Err(GitError::UnprotectedPlaintextSecrets {
+                    repo_root: repo_root.to_path_buf(),
+                    reason: format!("{description} `{}` is not ignored", escape_unsafe(path)),
+                });
             }
         }
     }
 
-    let mut target_matchers: Vec<&Gitignore> = Vec::with_capacity(nested_matchers.len() + 2);
-    for nested in nested_matchers.iter().rev() {
-        target_matchers.push(nested);
-    }
-    target_matchers.push(&root_matcher);
-    if let Some(ref exclude) = exclude_matcher {
-        target_matchers.push(exclude);
-    }
-
-    let mut root_matchers: Vec<&Gitignore> = Vec::with_capacity(2);
-    root_matchers.push(&root_matcher);
-    if let Some(ref exclude) = exclude_matcher {
-        root_matchers.push(exclude);
-    }
-
-    let target_probe = repo_root.join(&rel_clean);
-    if !eval_match(&target_matchers, &target_probe) {
-        return Err(GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: format!("plaintext file `{}` is not ignored", rel_clean.display()),
-        });
-    }
-
-    let rel_temp = rel_clean.with_file_name(format!("{file_name}.envcrew-tmp"));
-    let temp_probe = repo_root.join(&rel_temp);
-    if !eval_match(&target_matchers, &temp_probe) {
-        return Err(GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: format!(
-                "temporary secret file `{}` is not ignored",
-                rel_temp.display()
-            ),
-        });
-    }
-
-    let root_env_probe = repo_root.join(".env");
-    if !eval_match(&root_matchers, &root_env_probe) {
-        return Err(GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: "root `.env` is not ignored".to_string(),
-        });
-    }
-
-    let root_env_local_probe = repo_root.join(".env.local");
-    if !eval_match(&root_matchers, &root_env_local_probe) {
-        return Err(GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: "root `.env.*` (`.env.local`) is not ignored".to_string(),
-        });
-    }
-
-    let root_env_prod_probe = repo_root.join(".env.prod");
-    if !eval_match(&root_matchers, &root_env_prod_probe) {
-        return Err(GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: "root `.env.*` (`.env.prod`) is not ignored".to_string(),
-        });
-    }
-
     Ok(())
+}
+
+/// Why Git could track the file `path`, or `None` if every Git setup ignores it.
+fn why_trackable<'a>(sets: &[&'a RuleSet], path: &str) -> Option<Verdict<'a>> {
+    GitBehavior::ALL
+        .into_iter()
+        .map(|git| evaluate(sets, path, git))
+        .find(|verdict| *verdict != Verdict::Ignored)
 }
 
 /// Whether the root `.gitignore` of a Git repository ignores `rel_path`, e.g. a
@@ -357,11 +336,23 @@ pub fn root_gitignore_ignores(repo_root: &Path, rel_path: &Path) -> Result<bool,
     if !gitignore.is_file() {
         return Ok(false);
     }
-    let matcher = build_gitignore_from_file(repo_root, repo_root, &gitignore)?;
-    Ok(eval_match(&[&matcher], &repo_root.join(rel_path)))
+    let rules = RuleSet::parse("", &fs::read(&gitignore)?);
+    let path: Vec<_> = rel_path
+        .components()
+        .filter(|component| !matches!(component, Component::CurDir))
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect();
+    Ok(is_ignored_by(&rules, &path.join("/")))
 }
 
-fn load_git_info_exclude(repo_root: &Path, git_dir: &Path) -> Result<Option<Gitignore>, GitError> {
+/// Whether `rules` alone ignore `path` in some Git setup.
+fn is_ignored_by(rules: &RuleSet, path: &str) -> bool {
+    GitBehavior::ALL
+        .into_iter()
+        .any(|git| evaluate(&[rules], path, git) == Verdict::Ignored)
+}
+
+fn load_git_info_exclude(git_dir: &Path) -> Result<Option<RuleSet>, GitError> {
     let info_dir = git_dir.join("info");
     match fs::symlink_metadata(&info_dir) {
         Ok(meta) => {
@@ -390,65 +381,7 @@ fn load_git_info_exclude(repo_root: &Path, git_dir: &Path) -> Result<Option<Giti
         Err(err) => return Err(GitError::Io(err)),
     }
 
-    let raw = fs::read_to_string(&exclude_path)?;
-    let normalized = normalize_lf(&raw);
-    let mut builder = GitignoreBuilder::new(repo_root);
-    for (idx, line) in normalized.split('\n').enumerate() {
-        let line = if idx == 0 {
-            line.trim_start_matches('\u{feff}')
-        } else {
-            line
-        };
-        builder
-            .add_line(None, line)
-            .map_err(|err| map_ignore_error(repo_root, &exclude_path, err))?;
-    }
-    let matcher = builder
-        .build()
-        .map_err(|err| map_ignore_error(repo_root, &exclude_path, err))?;
-    Ok(Some(matcher))
-}
-
-fn build_gitignore_from_file(
-    repo_root: &Path,
-    scope_dir: &Path,
-    gitignore_path: &Path,
-) -> Result<Gitignore, GitError> {
-    let mut builder = GitignoreBuilder::new(scope_dir);
-    if let Some(err) = builder.add(gitignore_path) {
-        return Err(map_ignore_error(repo_root, gitignore_path, err));
-    }
-    builder
-        .build()
-        .map_err(|err| map_ignore_error(repo_root, gitignore_path, err))
-}
-
-fn eval_match(matchers_high_to_low: &[&Gitignore], probe: &Path) -> bool {
-    for matcher in matchers_high_to_low {
-        let matched = matcher.matched_path_or_any_parents(probe, false);
-        if !matched.is_none() {
-            return matched.is_ignore();
-        }
-    }
-    false
-}
-
-fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitError {
-    if err.is_io() {
-        GitError::Io(std::io::Error::other(format!(
-            "failed to read `{}`: {err}",
-            path.display()
-        )))
-    } else {
-        GitError::UnprotectedPlaintextSecrets {
-            repo_root: repo_root.to_path_buf(),
-            reason: format!(
-                "invalid pattern in `{}`: {}",
-                path.display(),
-                escape_unsafe(&err.to_string())
-            ),
-        }
-    }
+    Ok(Some(RuleSet::parse("", &fs::read(&exclude_path)?)))
 }
 
 /// Ensure all required `envcrew` secret-protection patterns are present in
@@ -470,7 +403,8 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         Err(err) => return Err(GitError::Io(err)),
     };
 
-    let existing_normalized = existing.as_deref().map(normalize_lf).unwrap_or_default();
+    // Git treats a lone CR as part of the line, so only CRLF is converted.
+    let existing_normalized = existing.unwrap_or_default().replace("\r\n", "\n");
     let existing_entries: BTreeSet<&str> = existing_normalized
         .split('\n')
         .map(gitignore_entry)
@@ -484,7 +418,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         .collect();
 
     let mut out = append_patterns(&existing_normalized, &missing);
-    let moved = !patterns_in_effect(repo_root, &out);
+    let moved = !patterns_in_effect(&RuleSet::parse("", out.as_bytes()));
     if moved {
         let kept: Vec<&str> = existing_normalized
             .split('\n')
@@ -495,7 +429,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
             .collect();
         out = append_patterns(&kept.join("\n"), &REQUIRED_GITIGNORE_PATTERNS);
     }
-    let exposed = exposed_env_files(repo_root, &out);
+    let exposed = exposing_rules(&RuleSet::parse("", out.as_bytes()));
 
     if missing.is_empty() && !moved {
         return Ok(GitignoreUpdate {
@@ -549,26 +483,12 @@ fn append_patterns(text: &str, patterns: &[&str]) -> String {
     out
 }
 
-/// Matcher for unsaved root `.gitignore` content, or `None` if it cannot be
-/// built. Invalid lines are skipped here and reported by the `verify_*` checks.
-fn matcher_for_text(repo_root: &Path, text: &str) -> Option<Gitignore> {
-    let mut builder = GitignoreBuilder::new(repo_root);
-    for line in text.trim_start_matches('\u{feff}').split('\n') {
-        let _ = builder.add_line(None, line);
-    }
-    builder.build().ok()
-}
-
-/// Whether the rules in `text` ignore plaintext `.env` files and keep encrypted,
+/// Whether the root rules ignore plaintext `.env` files and keep encrypted,
 /// signature and example files tracked.
-fn patterns_in_effect(repo_root: &Path, text: &str) -> bool {
-    let Some(matcher) = matcher_for_text(repo_root, text) else {
-        return true;
-    };
-    let ignored = |name: &str| eval_match(&[&matcher], &repo_root.join(name));
+fn patterns_in_effect(rules: &RuleSet) -> bool {
     [".env", ".env.local", ".env.prod", ".env.envcrew-tmp"]
         .into_iter()
-        .all(ignored)
+        .all(|path| why_trackable(&[rules], path).is_none())
         && ![
             ".env.example",
             ".env.prod.example",
@@ -578,33 +498,50 @@ fn patterns_in_effect(repo_root: &Path, text: &str) -> bool {
             ".env.prod.enc.sig",
         ]
         .into_iter()
-        .any(ignored)
+        .any(|path| is_ignored_by(rules, path))
 }
 
-/// Plaintext `.env.<name>` files named by a `!` rule in `text` that Git would
-/// track. These can be deliberate (`!.env.test`), so they are only reported.
-fn exposed_env_files(repo_root: &Path, text: &str) -> Vec<String> {
-    let Some(matcher) = matcher_for_text(repo_root, text) else {
-        return Vec::new();
-    };
-    let names: BTreeSet<&str> = text
-        .split('\n')
-        .filter_map(|line| gitignore_entry(line).strip_prefix('!'))
-        .map(|pattern| pattern.trim_start_matches("**/").trim_start_matches('/'))
-        .filter(|path| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            name.starts_with(".env.")
-                && !path.contains(['*', '?', '[', '\\'])
-                && ![".example", ".enc", ".enc.sig"]
-                    .iter()
-                    .any(|allowed| name.ends_with(allowed))
+/// `!` rules that let Git track a plaintext `.env` file somewhere. These can be
+/// deliberate (`!.env.test`), so they are only reported. Wildcard rules are
+/// checked with common file names.
+fn exposing_rules(rules: &RuleSet) -> Vec<String> {
+    const COMMON_NAMES: [&str; 9] = [
+        ".env",
+        ".env.local",
+        ".env.dev",
+        ".env.development",
+        ".env.test",
+        ".env.staging",
+        ".env.prod",
+        ".env.production",
+        ".env.ci",
+    ];
+    let exposes = |rule: &Rule| {
+        rule.sample_paths(&COMMON_NAMES).iter().any(|path| {
+            is_plaintext_env_name(path.rsplit('/').next().unwrap_or(path))
+                && matches!(
+                    why_trackable(&[rules], path),
+                    Some(Verdict::Included { rule: by, .. }) if by == rule
+                )
         })
+    };
+    let found: BTreeSet<String> = rules
+        .rules()
+        .iter()
+        .filter(|rule| rule.is_negated() && exposes(rule))
+        .map(|rule| escape_unsafe(rule.text()))
         .collect();
-    names
-        .into_iter()
-        .filter(|path| !eval_match(&[&matcher], &repo_root.join(path)))
-        .map(escape_unsafe)
-        .collect()
+    found.into_iter().collect()
+}
+
+/// Whether `name` is `.env` or `.env.<name>`, but not an encrypted, signature or
+/// example file.
+fn is_plaintext_env_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    (name == ".env" || name.starts_with(".env."))
+        && ![".example", ".enc", ".enc.sig"]
+            .iter()
+            .any(|allowed| name.ends_with(allowed))
 }
 
 /// Install or idempotently update `<repo_root>/.git/hooks/pre-commit` with an
@@ -935,6 +872,13 @@ mod tests {
             ("later broad rule", format!("{all}\n.env*\n")),
             ("leading space", format!(" {}\n", all.replace('\n', "\n "))),
             ("trailing tab", ".env\t\n.env.*\t\n".to_string()),
+            ("braces", format!("{all}\n!.env\n.{{env}}\n")),
+            ("other case", format!("{all}\n!.ENV\n")),
+            ("other case hidden", format!("{all}\n!.ENV\n.[E]nv\n")),
+            (
+                "other Git version",
+                format!("{all}\n!.env\n!.env.prod\n.**/env*\n"),
+            ),
         ] {
             let repo = init_fake_git_repo();
             let path = repo.path().join(".gitignore");
@@ -961,35 +905,78 @@ mod tests {
     }
 
     #[test]
-    fn gitignore_reports_other_negated_env_files_without_changing_them() {
+    fn gitignore_reports_rules_that_expose_env_files_without_changing_them() {
         let repo = init_fake_git_repo();
         let path = repo.path().join(".gitignore");
+        let exposing = [
+            "!.env.ci",
+            "!.env.stag*",
+            "!/apps/web/.env.test",
+            "!apps/*/.env",
+            "!apps/api/.env",
+            "!apps/api/.env.\u{1b}]0;pwn",
+            "!services/**",
+        ];
+        let harmless = [
+            "!.env.old.example",
+            "!.env.x.enc",
+            "!*.md",
+            "!*/",
+            "!docs/",
+            "!.envrc",
+            "!src/*.rs",
+        ];
         let text = format!(
-            "!.env.old\n{}\n!.env.test\n!/apps/web/.env.ci\n!.env.x.example\n",
-            REQUIRED_GITIGNORE_PATTERNS.join("\n")
+            "!.env.old\n{}\n{}\n{}\n",
+            REQUIRED_GITIGNORE_PATTERNS.join("\n"),
+            exposing.join("\n"),
+            harmless.join("\n")
         );
         fs::write(&path, &text).expect("write");
         let update = ensure_gitignore_patterns(repo.path()).expect("update");
         assert!(!update.changed);
-        assert_eq!(update.exposed, [".env.test", "apps/web/.env.ci"]);
+        assert_eq!(update.exposed, exposing.map(escape_unsafe));
+        assert!(!update.exposed.concat().contains('\u{1b}'));
         assert_eq!(fs::read_to_string(&path).expect("read"), text);
     }
 
+    // The advice must name the rule when `envcrew init` cannot help.
     #[test]
-    fn gitignore_messages_escape_control_characters() {
+    fn reincluded_file_errors_name_the_rule() {
         let repo = init_fake_git_repo();
-        let text = format!(
-            "{}\n!.env.\u{1b}]0;pwn\nx\u{1b}]0;pwn[z-a]\n",
-            REQUIRED_GITIGNORE_PATTERNS.join("\n")
-        );
-        fs::write(repo.path().join(".gitignore"), text).expect("write");
-        let update = ensure_gitignore_patterns(repo.path()).expect("update");
-        assert_eq!(update.exposed, [".env.\\u{1b}]0;pwn"]);
-        let err = verify_gitignore_protects_secrets(repo.path())
-            .expect_err("invalid pattern")
+        ensure_gitignore_patterns(repo.path()).expect("patterns");
+        fs::create_dir_all(repo.path().join("apps/api")).expect("mkdir");
+        fs::write(repo.path().join("apps/.gitignore"), "!.en[v]\n").expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new("apps/api/.env"))
+            .expect_err("nested rule")
             .to_string();
-        assert!(!err.contains('\u{1b}'), "{err:?}");
-        assert!(err.contains("\\u{1b}]0;pwn[z-a]"), "{err}");
+        assert!(
+            err.contains("`!.en[v]` in `apps/.gitignore`") && !err.contains("envcrew init"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn gitignore_lone_cr_is_not_a_line_break() {
+        let repo = init_fake_git_repo();
+        let path = repo.path().join(".gitignore");
+        fs::write(&path, "# note\r.env\nfoo\rbar\n").expect("write");
+        let update = ensure_gitignore_patterns(repo.path()).expect("update");
+        assert!(update.added_patterns.contains(&".env"));
+        verify_gitignore_protects_secrets(repo.path()).expect("protected");
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(text.starts_with("# note\r.env\nfoo\rbar\n"), "{text:?}");
+    }
+
+    // A range Git cannot match protects nothing, but must not block the team.
+    #[test]
+    fn gitignore_invalid_patterns_are_harmless_like_in_git() {
+        let repo = init_fake_git_repo();
+        ensure_gitignore_patterns(repo.path()).expect("patterns");
+        let path = repo.path().join(".gitignore");
+        let text = fs::read_to_string(&path).expect("read") + "x[z-a]\ny[\n";
+        fs::write(&path, text).expect("write");
+        verify_gitignore_protects_secrets(repo.path()).expect("still protected");
     }
 
     #[cfg(unix)]
