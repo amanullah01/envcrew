@@ -342,6 +342,7 @@ Parsing, Passphrase & Memory Zeroization:
 * Native `age` identity files (`AGE-SECRET-KEY-1...`): parsed via `age::IdentityFile::from_buffer(...)`.
 * SSH private keys (`-----BEGIN OPENSSH PRIVATE KEY-----` / PEM): parsed via `age::ssh::Identity::from_buffer(...)`.
   * `prompt_passphrase_tty` wraps `rpassword::prompt_password(...)` in `Zeroizing<String>`, and `PassphraseCallbacks` returns `Result<Zeroizing<String>, std::io::Error>` moved cleanly into `SecretString::from(std::mem::take(&mut *s))`.
+* `decrypt_bytes_with_identities` uses `age::Decryptor::new_buffered`, because `Decryptor::new` takes quadratic time in the number of recipients.
 * `decrypt_bytes` and `decrypt_bytes_with_identities` return `Result<Zeroizing<Vec<u8>>, CryptoError>`, and `lock.rs` / `unlock.rs` hold plaintext file reads in `Zeroizing<Vec<u8>>` so secret buffers are wiped on drop.
 
 ### 4.5 Atomic Symlink-Safe Restrictive Secret File Writer (`INV-SEC-05`, `FEAT-13`)
@@ -370,6 +371,7 @@ Parsing, Passphrase & Memory Zeroization:
     * Skipped (`ecdsa-*`, `sk-*`, etc.) -> recorded in `skipped_notices: Vec<String>` so CLI informs user cleanly.
   * If `0` compatible keys remain -> clear error explaining which key types were found (if any) and how to add an `ed25519`/`rsa` or `age1` key.
 
+* **Repeated Keys:** for every `add` target, `drop_repeated_keys` keeps the first copy of each key, compared by fingerprint.
 * **Key Comments Are Untrusted:** for every `add` target, `key_preview` shows only the key type and key data, because a comment could imitate or overwrite the fingerprint. A comment with control, bidi or zero-width characters (`config::is_display_unsafe`) is dropped before pinning; other comments are pinned unchanged.
 
 ---

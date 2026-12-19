@@ -4,6 +4,7 @@
 //! `ssh-rsa`, or `age1...` public keys with interactive TOFU SHA-256
 //! fingerprint confirmation (`--yes` to skip).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -158,9 +159,17 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     for candidate in &mut candidates {
         candidate.raw_key = drop_unsafe_comment(&candidate.raw_key);
     }
+    let repeated = drop_repeated_keys(&mut candidates);
 
     for notice in &skipped_notices {
         writeln!(stderr, "{} {notice}", "note:".yellow().bold())?;
+    }
+    if repeated > 0 {
+        writeln!(
+            stderr,
+            "{} ignored {repeated} repeated key line(s)",
+            "note:".yellow().bold()
+        )?;
     }
 
     // 3. Display candidate keys + SHA-256 fingerprints.
@@ -663,6 +672,16 @@ fn assign_alias(
         }
         suffix += 1;
     }
+}
+
+/// Keep the first copy of each key, compared by fingerprint, and return how many
+/// were dropped. Otherwise each copy would be pinned under its own alias, and
+/// removing one alias would leave the key in place.
+fn drop_repeated_keys(candidates: &mut Vec<CandidateKey>) -> usize {
+    let before = candidates.len();
+    let mut seen = BTreeSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.fingerprint.clone()));
+    before - candidates.len()
 }
 
 /// `raw_key` without its comment if that contains characters that rewrite or
@@ -1336,8 +1355,8 @@ mod tests {
             let dir = init_repo();
             let line = format!("{key} x {unsafe_text}");
             let pub_path = dir.path().join("alice.pub");
-            // Two lines, as in an attack that hides its other rows.
-            fs::write(&pub_path, format!("{line}\n{line}\n")).expect("write pub");
+            // Two keys, to cover the multi-key prompt as well.
+            fs::write(&pub_path, format!("{line}\n{SAMPLE_AGE}\n")).expect("write pub");
 
             for (target, input) in [(line.as_str(), "y\n"), ("alice.pub", "1\n")] {
                 let shown = add_and_capture(dir.path(), target, input);
@@ -1364,5 +1383,38 @@ mod tests {
         assert!(shown.contains(&key[key.len() - 16..]), "{shown}");
         let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
         assert_eq!(config.recipients.get("alice"), Some(&line));
+    }
+
+    // TC-13-01
+    #[test]
+    fn repeated_keys_are_offered_and_pinned_once() {
+        let key = key_without_comment(SAMPLE_ED25519);
+        let age_upper = SAMPLE_AGE.to_ascii_uppercase();
+
+        // One distinct key left: the plain `[y/N]` prompt is used.
+        let dir = init_repo();
+        let pub_path = dir.path().join("alice.pub");
+        fs::write(&pub_path, format!("{SAMPLE_ED25519}\n{key} other\n{key}\n")).expect("write");
+        let shown = add_and_capture(dir.path(), "alice.pub", "y\n");
+        assert!(shown.contains("ignored 2 repeated key line(s)"), "{shown}");
+        assert!(!shown.contains("[2]"), "{shown}");
+        let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(config.recipients.len(), 1);
+        assert_eq!(config.recipients["alice"], SAMPLE_ED25519);
+
+        // Distinct keys are all kept, in order.
+        let dir = init_repo();
+        let pub_path = dir.path().join("alice.pub");
+        fs::write(
+            &pub_path,
+            format!("{key}\n{SAMPLE_AGE}\n{key} again\n{age_upper}\n"),
+        )
+        .expect("write");
+        let shown = add_and_capture(dir.path(), "alice.pub", "all\n");
+        assert!(shown.contains("ignored 2 repeated key line(s)"), "{shown}");
+        let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(config.recipients.len(), 2);
+        assert_eq!(config.recipients["alice"], key);
+        assert_eq!(config.recipients["alice-2"], SAMPLE_AGE);
     }
 }

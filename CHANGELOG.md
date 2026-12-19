@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `envcrew unlock` is much faster with hundreds of recipients. Its time grew with the square of their number ([#85](https://github.com/amanullah01/envcrew/issues/85)).
+- `envcrew add` offers and pins a key once, even if a `.pub` file or GitHub lists it several times. Before, each copy got its own alias, so removing one left the others ([#85](https://github.com/amanullah01/envcrew/issues/85)).
+
 ## [0.5.1] - 2026-12-20
 
 ### Changed

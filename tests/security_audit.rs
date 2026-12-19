@@ -70,6 +70,32 @@ fn rel(path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// The scans in this file skip everything from `mod tests` on, so nothing may
+/// follow that module.
+#[test]
+fn tc_09_04_unit_tests_come_last_in_every_source_file() {
+    let mut checked = 0;
+    for file in all_sources() {
+        // Git may check sources out with CRLF on Windows.
+        let text = fs::read_to_string(&file)
+            .expect("read source file")
+            .replace("\r\n", "\n");
+        let Some((_, tests)) = text.split_once("#[cfg(test)]\nmod tests") else {
+            continue;
+        };
+        checked += 1;
+        assert!(tests.starts_with(" {\n"), "{}: odd test module", rel(&file));
+        // rustfmt puts only the end of the module at the start of a line.
+        let (_, after) = tests.split_once("\n}\n").expect("end of test module");
+        assert!(
+            after.trim().is_empty(),
+            "{}: code after the unit tests is not audited",
+            rel(&file)
+        );
+    }
+    assert!(checked > 0, "no unit test modules found");
+}
+
 #[test]
 fn tc_09_04_zero_panics_shelling_out_or_unsafe_in_production_src() {
     const FORBIDDEN: &[&str] = &[
@@ -143,7 +169,13 @@ fn tc_09_04_network_io_confined_to_github_module() {
         !github.contains("http://"),
         "github.rs must never use plain HTTP"
     );
-    for required in [".https_only(true)", ".redirect(redirect::Policy::none())"] {
+    for required in [
+        ".https_only(true)",
+        ".redirect(redirect::Policy::none())",
+        ".timeout(FETCH_TIMEOUT)",
+        "const FETCH_TIMEOUT: Duration = Duration::from_secs(10);",
+        "Instant::now() + FETCH_TIMEOUT",
+    ] {
         assert!(github.contains(required), "github.rs must set `{required}`");
     }
     assert_eq!(
@@ -151,7 +183,19 @@ fn tc_09_04_network_io_confined_to_github_module() {
         1,
         "github.rs must build its client in one place"
     );
-    for forbidden in ["Client::new(", "https_only(false)", "blocking::get("] {
+    for forbidden in [
+        "Client::new(",
+        "Client::default(",
+        "ClientBuilder::new(",
+        "ClientBuilder::default(",
+        "reqwest::get(",
+        "blocking::get(",
+        "https_only(false)",
+        "danger_accept",
+        "tls_built_in",
+        "use_preconfigured_tls",
+        "add_root_certificate",
+    ] {
         assert!(
             !github.contains(forbidden),
             "github.rs must not use `{forbidden}`"
