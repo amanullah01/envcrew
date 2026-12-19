@@ -3,7 +3,7 @@
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
 > **Total Tracked Test Cases:** `65` (`TC-01-01` – `TC-18-03`)
-> **Test Cases Passed:** `64 / 65` (`TC-18-03` runs on the `FEAT-18` PR)
+> **Test Cases Passed:** `65 / 65` (`100%` — `TC-01-01`..`TC-18-03` `PASSED`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -232,4 +232,4 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TC-18-01` | CLI (`rename_guard.rs`) | Old config message | Run `init`, `add`, `remove`, `lock`, `unlock`, `check` and `trust` in a folder with only `.envlock.toml`; repeat with both config files | With only the old file: exit `1`, upgrade link shown, old file unchanged, no `.envcrew.toml` created. With both: the old file is ignored | `PASSED` |
 | `TC-18-02` | Static Audit (`rename_guard.rs`) | No leftover old name | Scan every source, test, doc and workflow file for `envlock` in any case | Only files on the explicit allowlist (history, upgrade steps, this feature) contain it | `PASSED` |
-| `TC-18-03` | Multi-OS GitHub CI | Full Wave 1–9 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features` and `cargo build --release` on Linux, macOS and Windows | `TC-01-01`..`TC-18-03` pass on all 3 OS targets | `PENDING` |
+| `TC-18-03` | Multi-OS GitHub CI | Full Wave 1–9 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features` and `cargo build --release` on Linux, macOS and Windows | `TC-01-01`..`TC-18-03` pass on all 3 OS targets | `PASSED` |
