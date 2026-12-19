@@ -38,9 +38,11 @@ Small engineering teams (2–20 developers) often skip heavy enterprise secret m
 
 ### Linux (x86_64 / ARM64)
 
+The Linux binary is fully static, so it runs on any distribution, including Alpine and older Ubuntu, Debian and RHEL releases.
+
 ```bash
 # Linux x86_64 (for ARM64, replace x86_64 with aarch64)
-ARCHIVE="envcrew-x86_64-unknown-linux-gnu.tar.gz"
+ARCHIVE="envcrew-x86_64-unknown-linux-musl.tar.gz"
 curl -fsSLO "https://github.com/amanullah01/envcrew/releases/latest/download/${ARCHIVE}"
 curl -fsSLO "https://github.com/amanullah01/envcrew/releases/latest/download/SHA256SUMS.txt"
 grep " ${ARCHIVE}$" SHA256SUMS.txt | sha256sum -c -

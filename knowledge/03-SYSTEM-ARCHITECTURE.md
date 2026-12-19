@@ -167,6 +167,7 @@ Every finding and suggested fix in `.local/envcrew-security-review-v2.md` was an
 | **Home Directory** | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`$HOME`) | `dirs::home_dir()` (`%USERPROFILE%`) |
 | **Fallback `age` Key Path** | `~/.config/envcrew/key.txt` | `~/Library/Application Support/envcrew/key.txt` | `%APPDATA%\envcrew\key.txt` |
 | **Local Trust Store (`trusted.toml`)** | `$ENVCREW_CONFIG_DIR` / `$XDG_CONFIG_HOME` / `~/.config/envcrew/trusted.toml` (`0o600`) | `$ENVCREW_CONFIG_DIR` / `$XDG_CONFIG_HOME` / `~/Library/Application Support/envcrew/trusted.toml` (`0o600`) | `%ENVCREW_CONFIG_DIR%` / `%APPDATA%\envcrew\trusted.toml` (user ACLs) |
+| **Release Binary Linking** | Static `*-unknown-linux-musl`, no glibc dependency | `*-apple-darwin` | `x86_64-pc-windows-msvc` |
 | **TLS Stack** | `rustls-tls` (no `libssl-dev`) | `rustls-tls` | `rustls-tls` (no OpenSSL/vcpkg) |
 | **Unlocked `.env` Permissions** | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | `0o600` via `PermissionsExt` (`#[cfg(unix)]`) | User profile directory ACLs (no Unix syscall) |
 | **Pre-Commit Hook Mode & EOL** | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) + `0o755` (`#[cfg(unix)]`) | LF (`\n`) (executed cleanly by Git for Windows `sh`) |

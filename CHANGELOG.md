@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `envcrew` is on [crates.io](https://crates.io/crates/envcrew): `cargo install envcrew --locked`.
 
+### Changed
+
+- The Linux release archives are now `envcrew-x86_64-unknown-linux-musl.tar.gz` and `envcrew-aarch64-unknown-linux-musl.tar.gz`. Scripts that download the old `-linux-gnu` names must be updated.
+
+### Fixed
+
+- The Linux release binaries are static and no longer need glibc 2.34, so they run on Alpine, Ubuntu 20.04, Debian 11 and RHEL 8 ([#54](https://github.com/amanullah01/envcrew/issues/54)).
+
 ## [0.4.0] - 2026-12-19
 
 `envlock` is now `envcrew` (`FEAT-18`). `envlock` `0.3.0` and older get no more updates or security fixes. Entries for those versions below keep the old name.

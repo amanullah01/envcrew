@@ -168,3 +168,57 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release
+
+  linux-static-binary:
+    name: Static Linux Binary (${{ matrix.target }})
+    needs: repo-guardrails
+    if: needs.repo-guardrails.outputs.cargo_exists == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          echo "CC_$(echo '${{ matrix.target }}' | tr - _)=musl-gcc" >> "$GITHUB_ENV"
+
+      - name: Run test suite against musl
+        run: cargo test --all-targets --all-features --locked --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Check the binary is static
+        run: |
+          bin="target/${{ matrix.target }}/release/envcrew"
+          if readelf -ld "$bin" | grep -E 'INTERP|NEEDED'; then
+            echo "::error::$bin is dynamically linked"
+            exit 1
+          fi
+
+      - name: Run the binary on Alpine and older glibc distributions
+        run: |
+          bin="$PWD/target/${{ matrix.target }}/release/envcrew"
+          for image in alpine:3.20 ubuntu:20.04 debian:11 rockylinux:8; do
+            echo "== $image"
+            docker run --rm -v "$bin:/usr/local/bin/envcrew:ro" "$image" envcrew --version
+          done
