@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvcrewConfig;
+use crate::config::{self, EnvcrewConfig};
 use crate::crypto::{self, CryptoError, ValidatedRecipient};
 use crate::{github, trust};
 
@@ -154,7 +154,10 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     }
 
     // 2. Classify target and resolve candidate keys.
-    let (origin, candidates, skipped_notices) = resolve_target(repo_root, trimmed_target)?;
+    let (origin, mut candidates, skipped_notices) = resolve_target(repo_root, trimmed_target)?;
+    for candidate in &mut candidates {
+        candidate.raw_key = drop_unsafe_comment(&candidate.raw_key);
+    }
 
     for notice in &skipped_notices {
         writeln!(stderr, "{} {notice}", "note:".yellow().bold())?;
@@ -662,22 +665,38 @@ fn assign_alias(
     }
 }
 
-fn key_preview(raw_key: &str) -> String {
-    let char_count = raw_key.chars().count();
-    if char_count <= 72 {
-        raw_key.to_string()
+/// `raw_key` without its comment if that contains characters that rewrite or
+/// hide terminal output, so they never reach `.envcrew.toml`. The key itself
+/// cannot contain any, because it was validated.
+fn drop_unsafe_comment(raw_key: &str) -> String {
+    if raw_key.chars().any(config::is_display_unsafe) {
+        key_without_comment(raw_key)
     } else {
-        let prefix: String = raw_key.chars().take(40).collect();
-        let suffix: String = raw_key
-            .chars()
-            .rev()
-            .take(16)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("{prefix}...{suffix}")
+        raw_key.to_string()
     }
+}
+
+fn key_without_comment(raw_key: &str) -> String {
+    raw_key
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Shortened key for the confirmation prompt, always without the comment.
+///
+/// Whoever made the key chose its comment, which could otherwise imitate or
+/// overwrite the fingerprint next to it.
+fn key_preview(raw_key: &str) -> String {
+    let key = key_without_comment(raw_key);
+    let char_count = key.chars().count();
+    if char_count <= 72 {
+        return key;
+    }
+    let prefix: String = key.chars().take(40).collect();
+    let suffix: String = key.chars().skip(char_count - 16).collect();
+    format!("{prefix}...{suffix}")
 }
 
 #[cfg(test)]
@@ -1281,5 +1300,69 @@ mod tests {
         assert!(err2_str.contains("ssh-rsa"));
         assert!(err2_str.contains("RUSTSEC-2023-0071"));
         assert!(err2_str.contains("v1.0"));
+    }
+
+    /// Add `target` with `input` typed at the prompt; returns stdout and stderr.
+    fn add_and_capture(dir: &Path, target: &str, input: &str) -> String {
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        run_in_with_config_and_io(
+            dir,
+            Some(cfg_dir.path()),
+            target,
+            "dev",
+            Some("alice"),
+            false,
+            &mut Cursor::new(input.as_bytes()),
+            &mut out,
+            &mut err,
+        )
+        .expect("add should succeed");
+        out.extend(err);
+        String::from_utf8(out).expect("utf8")
+    }
+
+    // TC-06-02
+    #[test]
+    fn key_comments_cannot_reach_the_prompt_or_the_config() {
+        let key = key_without_comment(SAMPLE_ED25519);
+        // Cursor movement, C1 control, bidi override, zero-width space.
+        for unsafe_text in [
+            "\u{1b}M\u{1b}[77GFAKE",
+            "\u{9b}2KFAKE",
+            "\u{202e}FAKE",
+            "\u{200b}FAKE",
+        ] {
+            let dir = init_repo();
+            let line = format!("{key} x {unsafe_text}");
+            let pub_path = dir.path().join("alice.pub");
+            // Two lines, as in an attack that hides its other rows.
+            fs::write(&pub_path, format!("{line}\n{line}\n")).expect("write pub");
+
+            for (target, input) in [(line.as_str(), "y\n"), ("alice.pub", "1\n")] {
+                let shown = add_and_capture(dir.path(), target, input);
+                assert!(!shown.contains("FAKE"), "{shown:?}");
+                assert!(
+                    !shown.contains(unsafe_text.chars().next().expect("char"))
+                        || unsafe_text.starts_with('\u{1b}'),
+                    "{shown:?}"
+                );
+                let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+                assert_eq!(config.recipients.get("alice"), Some(&key));
+            }
+        }
+    }
+
+    // TC-06-02
+    #[test]
+    fn printable_comments_are_pinned_but_not_shown() {
+        let key = key_without_comment(SAMPLE_ED25519);
+        let dir = init_repo();
+        let line = format!("{key} Zoë's laptop (SHA256:FAKE)");
+        let shown = add_and_capture(dir.path(), &line, "y\n");
+        assert!(!shown.contains("FAKE"), "{shown}");
+        assert!(shown.contains(&key[key.len() - 16..]), "{shown}");
+        let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+        assert_eq!(config.recipients.get("alice"), Some(&line));
     }
 }

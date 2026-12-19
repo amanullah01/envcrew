@@ -535,7 +535,7 @@ fn path_key(path: &Path) -> String {
 
 /// Characters that let a committed string rewrite or hide terminal output,
 /// such as the untrusted-recipient warning in `lock` (`FEAT-11`).
-fn is_display_unsafe(c: char) -> bool {
+pub(crate) fn is_display_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }

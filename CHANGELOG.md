@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `envcrew add` no longer shows key comments. Before, control characters in the comment of a crafted public key could overwrite the fingerprint you were asked to confirm. A comment with such characters is also left out of `.envcrew.toml`.
 - `envcrew add @username` uses HTTPS only, does not follow redirects, and refuses a response over 256 KiB, with more than 1000 keys, or that takes too long to arrive. Before, a hostile proxy or server could exhaust memory ([#57](https://github.com/amanullah01/envcrew/issues/57)).
 - `envcrew add --name <ALIAS>` no longer silently replaces a teammate's key in every environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
 - `envcrew trust --revoke <ALIAS>` and `envcrew remove` take the key to revoke from your local `trusted.toml`, so an edited `.envcrew.toml` can no longer make them revoke another signer ([#58](https://github.com/amanullah01/envcrew/issues/58)).
