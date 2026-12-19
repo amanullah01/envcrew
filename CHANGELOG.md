@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew add` and `envcrew init` refuse a key that differs from the one your machine already trusts for that alias and environment ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - Control characters in an unsupported key type from `.envcrew.toml`, or in a `.gitignore` rule, are escaped before printing ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - `.gitignore` rules are matched exactly as Git does. Before, a crafted rule with braces or different letter case could let Git track `.env` while `envcrew init` and `envcrew lock` accepted the file ([#77](https://github.com/amanullah01/envcrew/issues/77)).
+- `envcrew lock` and `envcrew unlock` check `.gitignore` when the project is a subfolder of a Git repository. Before, they skipped the check, so a missing `.gitignore` left `.env` unprotected. Run `envcrew init` if they now refuse ([#79](https://github.com/amanullah01/envcrew/issues/79)).
+- A plaintext file inside a nested Git repository is checked against that repository's rules ([#79](https://github.com/amanullah01/envcrew/issues/79)).
 - Ignore files over 1 MiB are refused. Git skips very large ones, which left `.env` unprotected, and a hostile one could hang `envcrew` ([#77](https://github.com/amanullah01/envcrew/issues/77)).
 - `envcrew init` reads `.gitignore` spaces as Git does, and warns when a rule still lets Git track a plaintext `.env` file, including wildcard and nested paths ([#62](https://github.com/amanullah01/envcrew/issues/62)).
 - `envcrew lock` checks again for symlinks right before replacing each file ([#63](https://github.com/amanullah01/envcrew/issues/63)).

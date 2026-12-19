@@ -138,6 +138,12 @@ pub enum GitError {
         rule: String,
         source_file: String,
     },
+    /// The file is in a repository of its own, which the project's rules and
+    /// `envcrew init` do not reach.
+    #[error(
+        "plaintext file `{path}` is in the separate Git repository `{repository}`, which does not ignore it — add `.env`, `.env.*` and `!.env.*.enc` to `{repository}/.gitignore`"
+    )]
+    NestedRepositoryUnprotected { path: String, repository: String },
     #[error("`{}` is larger than 1 MiB; Git skips very large ignore files, so `envcrew` does not rely on it — make it smaller", .0.display())]
     IgnoreFileTooLarge(PathBuf),
     #[error("`{}` is not a regular file", .0.display())]
@@ -169,164 +175,258 @@ pub struct HookInstallStatus {
 }
 
 /// Defense-in-depth runtime check (`FEAT-10` / `TASK-10-02`, `INV-SEC-06`):
-/// when `repo_root` is a Git repository (`.git` exists), verify `<repo_root>/.gitignore`
-/// (together with `.git/info/exclude` and nested `.gitignore` files) ignores `.env`
-/// and `.env.*` without exposing plaintext `.env` files.
+/// inside a Git repository, verify that its ignore rules cover `.env` and `.env.*`
+/// in `repo_root` without exposing plaintext `.env` files.
 ///
-/// Standalone non-Git directories (no `.git` entry) return `Ok(())` without
-/// requiring `.gitignore`.
+/// Directories outside Git return `Ok(())` without requiring `.gitignore`.
 pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitError> {
     verify_gitignore_protects_file(repo_root, Path::new(".env"))
 }
 
 /// Hierarchical `gitignore(5)` defense-in-depth check (`FEAT-14` / `TASK-14-02`, `INV-SEC-06`):
-/// when `repo_root` is a Git repository (`.git` exists), verify that `rel_file`,
-/// its sibling `<filename>.envcrew-tmp` temp path, root `.env`, and root `.env.local`
-/// are all ignored according to Git's per-scope precedence:
-/// `.git/info/exclude` < `<repo_root>/.gitignore` < nested `<subdir>/.gitignore`.
+/// verify that `rel_file`, its sibling `<filename>.envcrew-tmp` temp path, and `.env`,
+/// `.env.local` and `.env.prod` in `project` are all ignored by the Git repository
+/// that contains them. That can be `project` itself, a folder above it, or a
+/// repository nested inside it. Precedence follows Git:
+/// `.git/info/exclude` < top `.gitignore` < nested `<subdir>/.gitignore`.
 ///
 /// Other names, such as a deliberate `!.env.test`, are not checked here: they are
 /// refused once they are the `rel_file` of an environment, and `envcrew init`
 /// reports them through [`GitignoreUpdate::exposed`].
 ///
-/// Standalone non-Git directories (no `.git` entry) return `Ok(())`.
-pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Result<(), GitError> {
-    let git_entry = repo_root.join(".git");
-    let git_meta = match fs::symlink_metadata(&git_entry) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(GitError::SymlinkNotAllowed(git_entry));
-            }
-            meta
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(GitError::Io(err)),
+/// Files outside any Git repository pass.
+pub fn verify_gitignore_protects_file(project: &Path, rel_file: &Path) -> Result<(), GitError> {
+    let parts = relative_parts(project, rel_file)?;
+    let Some((name, folders)) = parts.split_last() else {
+        return Err(GitError::PathEscapesRepo {
+            path: rel_file.to_path_buf(),
+            repo_root: project.to_path_buf(),
+        });
     };
+    let real_project = fs::canonicalize(project)?;
 
-    let non_utf8 = || {
-        GitError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("invalid non-UTF-8 target path `{}`", rel_file.display()),
-        ))
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for component in rel_file.components() {
+    if let Some(repository) = Repository::containing(&real_project, folders)? {
+        let temp = format!("{name}.envcrew-tmp");
+        repository.verify_ignores(name, "plaintext file")?;
+        repository.verify_ignores(&temp, "temporary secret file")?;
+    }
+    if let Some(repository) = Repository::containing(&real_project, &[])? {
+        for name in [".env", ".env.local", ".env.prod"] {
+            repository.verify_ignores(name, "root file")?;
+        }
+    }
+    Ok(())
+}
+
+/// The parts of `path` below `project`.
+fn relative_parts<'a>(project: &Path, path: &'a Path) -> Result<Vec<&'a str>, GitError> {
+    let mut parts = Vec::new();
+    for component in path.components() {
         match component {
-            Component::Normal(part) => parts.push(part.to_str().ok_or_else(non_utf8)?),
+            Component::Normal(part) => parts.push(part.to_str().ok_or_else(|| {
+                GitError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("invalid non-UTF-8 target path `{}`", path.display()),
+                ))
+            })?),
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(GitError::PathEscapesRepo {
-                    path: rel_file.to_path_buf(),
-                    repo_root: repo_root.to_path_buf(),
+                    path: path.to_path_buf(),
+                    repo_root: project.to_path_buf(),
                 });
             }
         }
     }
-    let Some((_, folders)) = parts.split_last() else {
-        return Err(GitError::PathEscapesRepo {
-            path: rel_file.to_path_buf(),
-            repo_root: repo_root.to_path_buf(),
-        });
-    };
+    Ok(parts)
+}
 
-    let root_gitignore = repo_root.join(".gitignore");
-    match fs::symlink_metadata(&root_gitignore) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(GitError::SymlinkNotAllowed(root_gitignore));
+/// The Git repository that contains one folder, with the ignore rules that apply
+/// to files in that folder.
+struct Repository {
+    project: PathBuf,
+    work_tree: PathBuf,
+    /// The folder, relative to `work_tree`, with a trailing `/` unless empty.
+    prefix: String,
+    /// Ignore files from lowest to highest precedence.
+    sources: Vec<(PathBuf, RuleSet)>,
+}
+
+impl Repository {
+    /// The innermost repository containing `folders` below the canonical path
+    /// `project`, or `None` outside Git.
+    fn containing(project: &Path, folders: &[&str]) -> Result<Option<Self>, GitError> {
+        // Folders that do not exist yet have no `.git` or `.gitignore`.
+        let mut folder = project.to_path_buf();
+        let mut existing = vec![folder.clone()];
+        for part in folders {
+            folder.push(part);
+            match fs::symlink_metadata(&folder) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(GitError::SymlinkNotAllowed(folder));
+                }
+                Ok(meta) if meta.is_dir() => existing.push(folder.clone()),
+                Ok(_) => break,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                Err(err) => return Err(GitError::Io(err)),
             }
-            if !meta.is_file() {
-                return Err(GitError::UnprotectedPlaintextSecrets {
-                    repo_root: repo_root.to_path_buf(),
-                    reason: "`.gitignore` is not a regular file".to_string(),
+        }
+
+        let mut work_tree = None;
+        for dir in existing.iter().rev() {
+            if is_project_repository(dir)? {
+                work_tree = Some(dir.clone());
+                break;
+            }
+        }
+        let outer = || {
+            project
+                .ancestors()
+                .skip(1)
+                .find(|dir| is_outer_repository(dir))
+                .map(Path::to_path_buf)
+        };
+        let Some(work_tree) = work_tree.or_else(outer) else {
+            return Ok(None);
+        };
+
+        let mut sources = Vec::new();
+        let git_dir = work_tree.join(".git");
+        if git_dir.is_dir() {
+            if let Some(rules) = load_git_info_exclude(&git_dir)? {
+                sources.push((git_dir.join("info").join("exclude"), rules));
+            }
+        }
+        // All folders from the top of the repository down to the last existing one.
+        let deepest = existing.last().map_or(project, PathBuf::as_path);
+        let mut chain: Vec<&Path> = deepest
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&work_tree))
+            .collect();
+        chain.reverse();
+        for dir in chain {
+            let path = dir.join(".gitignore");
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(GitError::SymlinkNotAllowed(path));
+                }
+                Ok(meta) if meta.is_file() => {
+                    let base = slash_path(dir, &work_tree);
+                    let rules = RuleSet::parse(&base, &read_ignore_file(&path)?);
+                    sources.push((path, rules));
+                }
+                // Like Git, read nothing from a folder or other special file.
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(GitError::Io(err)),
+            }
+        }
+
+        let target: PathBuf = folders
+            .iter()
+            .fold(project.to_path_buf(), |dir, part| dir.join(part));
+        let mut prefix = slash_path(&target, &work_tree);
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        Ok(Some(Self {
+            project: project.to_path_buf(),
+            work_tree,
+            prefix,
+            sources,
+        }))
+    }
+
+    fn rule_sets(&self) -> Vec<&RuleSet> {
+        self.sources.iter().map(|(_, rules)| rules).collect()
+    }
+
+    /// Fail unless every Git setup ignores the file `name` in the folder.
+    fn verify_ignores(&self, name: &str, description: &str) -> Result<(), GitError> {
+        let path = format!("{}{name}", self.prefix);
+        let sets = self.rule_sets();
+        let has_gitignore = self
+            .sources
+            .iter()
+            .any(|(path, _)| path.ends_with(".gitignore"));
+        let verdict = why_trackable(&sets, &path);
+        if verdict.is_none() && has_gitignore {
+            return Ok(());
+        }
+
+        let shown = escape_unsafe(&self.shown(&self.work_tree.join(&path)));
+        let project_gitignore = self.project.join(".gitignore");
+        let init_helps = !self
+            .sources
+            .iter()
+            .any(|(path, rules)| *path == project_gitignore && patterns_in_effect(rules));
+        let nested = self.work_tree != self.project && self.work_tree.starts_with(&self.project);
+        if let Some(Verdict::Included { rule, .. }) = &verdict {
+            let source = self
+                .sources
+                .iter()
+                .find(|(_, rules)| rules.rules().iter().any(|by| std::ptr::eq(by, *rule)));
+            if let (Some((source, _)), true) = (source, nested || !init_helps) {
+                return Err(GitError::PlaintextReincluded {
+                    path: shown,
+                    rule: escape_unsafe(rule.text()),
+                    source_file: escape_unsafe(&self.shown(source)),
                 });
             }
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(GitError::UnprotectedPlaintextSecrets {
-                repo_root: repo_root.to_path_buf(),
-                reason: "missing `.gitignore`".to_string(),
+        if nested {
+            return Err(GitError::NestedRepositoryUnprotected {
+                path: shown,
+                repository: escape_unsafe(&self.shown(&self.work_tree)),
             });
         }
-        Err(err) => return Err(GitError::Io(err)),
-    }
-    crypto::ensure_path_within_repo(repo_root, &root_gitignore).map_err(map_path_check)?;
-
-    // Lowest precedence first. Like Git, deeper ignore files win.
-    let mut sets = Vec::with_capacity(folders.len() + 2);
-    let exclude = if git_meta.is_dir() {
-        load_git_info_exclude(&git_entry)?
-    } else {
-        None
-    };
-    sets.extend(exclude.clone());
-    let root_rules = RuleSet::parse("", &read_ignore_file(&root_gitignore)?);
-    sets.push(root_rules.clone());
-
-    let mut cur_dir = repo_root.to_path_buf();
-    for (depth, part) in folders.iter().enumerate() {
-        cur_dir.push(part);
-        match fs::symlink_metadata(&cur_dir) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(GitError::SymlinkNotAllowed(cur_dir));
-            }
-            Ok(meta) if !meta.is_dir() => break,
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
-            Err(err) => return Err(GitError::Io(err)),
-        }
-
-        let sub_gi = cur_dir.join(".gitignore");
-        match fs::symlink_metadata(&sub_gi) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(GitError::SymlinkNotAllowed(sub_gi));
-            }
-            Ok(meta) if meta.is_file() => {
-                let base = folders[..=depth].join("/");
-                sets.push(RuleSet::parse(&base, &read_ignore_file(&sub_gi)?));
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(GitError::Io(err)),
-        }
+        Err(GitError::UnprotectedPlaintextSecrets {
+            repo_root: self.project.clone(),
+            reason: if has_gitignore {
+                format!("{description} `{shown}` is not ignored")
+            } else {
+                "missing `.gitignore`".to_string()
+            },
+        })
     }
 
-    let sets: Vec<&RuleSet> = sets.iter().collect();
-    let target = parts.join("/");
-    let temp = format!("{target}.envcrew-tmp");
-    let init_helps = !patterns_in_effect(&root_rules);
-    for (path, description) in [
-        (target.as_str(), "plaintext file"),
-        (temp.as_str(), "temporary secret file"),
-        (".env", "root file"),
-        (".env.local", "root file"),
-        (".env.prod", "root file"),
-    ] {
-        match why_trackable(&sets, path) {
-            None => {}
-            Some(Verdict::Included { base, rule }) if !init_helps => {
-                return Err(GitError::PlaintextReincluded {
-                    path: escape_unsafe(path),
-                    rule: escape_unsafe(rule.text()),
-                    source_file: if !base.is_empty() {
-                        escape_unsafe(&format!("{base}/.gitignore"))
-                    } else if exclude.is_some() && !root_rules.rules().contains(rule) {
-                        ".git/info/exclude".to_string()
-                    } else {
-                        ".gitignore".to_string()
-                    },
-                });
-            }
-            Some(_) => {
-                return Err(GitError::UnprotectedPlaintextSecrets {
-                    repo_root: repo_root.to_path_buf(),
-                    reason: format!("{description} `{}` is not ignored", escape_unsafe(path)),
-                });
-            }
+    /// `path` for messages, relative to the project where possible.
+    fn shown(&self, path: &Path) -> String {
+        if path.starts_with(&self.project) {
+            slash_path(path, &self.project)
+        } else {
+            path.display().to_string()
         }
     }
+}
 
-    Ok(())
+/// `path` relative to `base`, separated by `/`; empty if they are the same.
+fn slash_path(path: &Path, base: &Path) -> String {
+    path.strip_prefix(base)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Whether `dir`, the project or a folder inside it, is the top of a repository.
+fn is_project_repository(dir: &Path) -> Result<bool, GitError> {
+    let dot_git = dir.join(".git");
+    match fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(GitError::SymlinkNotAllowed(dot_git)),
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(GitError::Io(err)),
+    }
+}
+
+/// Whether `dir`, a folder above the project, is the top of a repository. These
+/// folders are not part of the project, so anything Git would skip is skipped:
+/// Git needs a `HEAD` in the `.git` folder, or a `.git` file that points to one.
+fn is_outer_repository(dir: &Path) -> bool {
+    let dot_git = dir.join(".git");
+    dot_git.is_file() || fs::symlink_metadata(dot_git.join("HEAD")).is_ok()
 }
 
 /// Why Git could track the file `path`, or `None` if every Git setup ignores it.
@@ -337,25 +437,23 @@ fn why_trackable<'a>(sets: &[&'a RuleSet], path: &str) -> Option<Verdict<'a>> {
         .find(|verdict| *verdict != Verdict::Ignored)
 }
 
-/// Whether the root `.gitignore` of a Git repository ignores `rel_path`, e.g. a
-/// `.enc.sig` sidecar in a repository initialized before `FEAT-16`. Advisory
-/// only: returns `false` outside Git or without a `.gitignore`.
-pub fn root_gitignore_ignores(repo_root: &Path, rel_path: &Path) -> Result<bool, GitError> {
-    let gitignore = repo_root.join(".gitignore");
-    if !repo_root.join(".git").exists() {
+/// Whether some Git setup ignores `rel_path`, e.g. a `.enc.sig` sidecar in a
+/// repository initialized before `FEAT-16`. Advisory only: returns `false`
+/// outside Git.
+pub fn is_ignored(project: &Path, rel_path: &Path) -> Result<bool, GitError> {
+    let parts = relative_parts(project, rel_path)?;
+    let Some((name, folders)) = parts.split_last() else {
         return Ok(false);
-    }
-    reject_symlink(&gitignore)?;
-    if !gitignore.is_file() {
+    };
+    let real_project = fs::canonicalize(project)?;
+    let Some(repository) = Repository::containing(&real_project, folders)? else {
         return Ok(false);
-    }
-    let rules = RuleSet::parse("", &read_ignore_file(&gitignore)?);
-    let path: Vec<_> = rel_path
-        .components()
-        .filter(|component| !matches!(component, Component::CurDir))
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect();
-    Ok(is_ignored_by(&rules, &path.join("/")))
+    };
+    let path = format!("{}{name}", repository.prefix);
+    let sets = repository.rule_sets();
+    Ok(GitBehavior::ALL
+        .into_iter()
+        .any(|git| evaluate(&sets, &path, git) == Verdict::Ignored))
 }
 
 /// Whether `rules` alone ignore `path` in some Git setup.
@@ -949,7 +1047,7 @@ mod tests {
             verify_gitignore_protects_secrets(repo.path()).expect(case);
             for tracked in [".env.example", ".env.prod.example", ".env.prod.enc.sig"] {
                 assert!(
-                    !root_gitignore_ignores(repo.path(), Path::new(tracked)).expect(case),
+                    !is_ignored(repo.path(), Path::new(tracked)).expect(case),
                     "{case}: {tracked}"
                 );
             }
@@ -1037,7 +1135,7 @@ mod tests {
         assert!(first.changed && !first.moved);
         let text = fs::read_to_string(&path).expect("read");
         assert!(text.starts_with("a\n*.tmp\r\r\n!.env\r\r\n"), "{text:?}");
-        assert!(!root_gitignore_ignores(repo.path(), Path::new("x.tmp")).expect("check"));
+        assert!(!is_ignored(repo.path(), Path::new("x.tmp")).expect("check"));
         let second = ensure_gitignore_patterns(repo.path()).expect("second");
         assert!(!second.changed);
     }
@@ -1112,11 +1210,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn root_gitignore_ignores_refuses_a_dangling_symlink() {
+    fn is_ignored_refuses_a_dangling_symlink() {
         let repo = init_fake_git_repo();
         std::os::unix::fs::symlink("missing", repo.path().join(".gitignore")).expect("symlink");
-        let err = root_gitignore_ignores(repo.path(), Path::new(".env.enc.sig"))
-            .expect_err("must refuse");
+        let err = is_ignored(repo.path(), Path::new(".env.enc.sig")).expect_err("must refuse");
         assert!(matches!(err, GitError::SymlinkNotAllowed(_)));
     }
 

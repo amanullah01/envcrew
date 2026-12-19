@@ -728,7 +728,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             )?;
         }
         let rel_signature = signing::signature_path(&profile.encrypted);
-        if git::root_gitignore_ignores(repo_root, &rel_signature)? {
+        if git::is_ignored(repo_root, &rel_signature)? {
             writeln!(
                 stderr,
                 "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envcrew init --env {env}`",
