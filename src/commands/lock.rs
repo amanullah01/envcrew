@@ -728,13 +728,21 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             )?;
         }
         let rel_signature = signing::signature_path(&profile.encrypted);
-        if git::root_gitignore_ignores(repo_root, &rel_signature)? {
-            writeln!(
+        // Everything is written by now, so a failed check is only a warning.
+        match git::is_ignored(repo_root, &rel_signature) {
+            Ok(false) => {}
+            Ok(true) => writeln!(
                 stderr,
                 "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envcrew init --env {env}`",
                 "warning:".yellow().bold(),
                 rel_signature.display()
-            )?;
+            )?,
+            Err(err) => writeln!(
+                stderr,
+                "{} could not check whether Git ignores `{}`: {err}",
+                "warning:".yellow().bold(),
+                rel_signature.display()
+            )?,
         }
     }
     if let Some(ref example_path) = paths.example {
