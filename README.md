@@ -54,6 +54,21 @@ rm -f /tmp/envcrew "${ARCHIVE}" SHA256SUMS.txt
 envcrew --version
 ```
 
+### Debian / Ubuntu (`.deb`)
+
+Available from the first release after `v0.4.1`.
+
+```bash
+# x86_64 (for ARM64, replace amd64 with arm64)
+DEB="envcrew-amd64.deb"
+cd "$(mktemp -d)"
+curl -fsSLO "https://github.com/amanullah01/envcrew/releases/latest/download/${DEB}"
+curl -fsSLO "https://github.com/amanullah01/envcrew/releases/latest/download/SHA256SUMS.txt"
+grep " ${DEB}$" SHA256SUMS.txt | sha256sum -c - && sudo apt install "./${DEB}"
+```
+
+`apt upgrade` does not find new versions. To update, run these commands again. If you installed `envcrew` from the archive before, remove that copy with `sudo rm /usr/local/bin/envcrew`, because it is found first.
+
 ### macOS (Apple Silicon / Intel)
 
 ```bash
@@ -114,6 +129,9 @@ Run `envcrew unlock` first in any repository whose `.env` values you still need.
 ```bash
 # Linux / macOS
 sudo rm /usr/local/bin/envcrew
+
+# Installed from the .deb package
+sudo apt remove envcrew
 
 # Installed with Cargo
 cargo uninstall envcrew

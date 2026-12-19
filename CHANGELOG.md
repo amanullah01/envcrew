@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Releases include `.deb` packages for Debian and Ubuntu: `envcrew-amd64.deb` and `envcrew-arm64.deb` ([#69](https://github.com/amanullah01/envcrew/issues/69)).
+
 ## [0.4.1] - 2026-12-19
 
 ### Added
