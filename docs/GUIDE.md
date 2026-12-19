@@ -16,6 +16,7 @@ This guide walks you through everything you need to start using `envcrew` with y
 8. [Using `envcrew` in CI/CD (Native `age` Key)](#8-using-envcrew-in-cicd-native-age-key)
 9. [Troubleshooting & Common Mistakes](#9-troubleshooting--common-mistakes)
 10. [Upgrading from `envlock`](#10-upgrading-from-envlock)
+11. [Uninstalling `envcrew`](#11-uninstalling-envcrew)
 
 ---
 
@@ -533,3 +534,32 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 
 > [!WARNING]
 > The `envlock` package on crates.io is a different project by another author. Do not install it expecting this tool.
+
+---
+
+## 11. Uninstalling `envcrew`
+
+1. **Save what you need.** Run `envcrew unlock --env <ENV>` in each repository whose values you still need. Your `.env` files stay on your machine after you uninstall.
+2. **Remove the Git hook** in each repository where you ran `envcrew init --hook`. This deletes only the `envcrew` part and keeps a backup in `pre-commit.bak`:
+
+   ```bash
+   # Linux, macOS, or Git Bash on Windows
+   sed -i.bak '/^# >>> envcrew pre-commit hook >>>/,/^# <<< envcrew pre-commit hook <<</d' .git/hooks/pre-commit
+   ```
+
+   Without the hook, Git no longer stops you from committing a plaintext `.env` file. Keep the `.env` rules in `.gitignore`.
+3. **Remove the program** with the commands in the [README](../README.md#uninstalling).
+4. **Remove local data (optional).** This folder holds the recipients, paths and signers you approved on this machine:
+
+   | System | Folder |
+   | :--- | :--- |
+   | Linux | `~/.config/envcrew` |
+   | macOS | `~/Library/Application Support/envcrew` |
+   | Windows | `%APPDATA%\envcrew` |
+
+   If you set `ENVCREW_CONFIG_DIR` or `XDG_CONFIG_HOME`, look for an `envcrew` folder inside that path instead.
+
+   > [!WARNING]
+   > If the folder contains `key.txt`, that is a **private key**. Back it up first, or you may lose access to secrets locked for it.
+
+Leave `.envcrew.toml`, `.env*.enc`, `.env*.enc.sig` and `.env*.example` in the repository if your team still uses `envcrew`. If you are leaving the team, ask someone to follow [Offboarding a Teammate Safely](#7-offboarding-a-teammate-safely).
