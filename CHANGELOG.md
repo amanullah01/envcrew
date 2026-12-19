@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
 ### Added
 
 - `envcrew` is on [crates.io](https://crates.io/crates/envcrew): `cargo install envcrew --locked`.
@@ -144,7 +146,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/amanullah01/envcrew/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/amanullah01/envcrew/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amanullah01/envcrew/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/amanullah01/envcrew/compare/v0.2.0...v0.2.1
