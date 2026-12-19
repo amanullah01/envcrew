@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 `envlock` is now `envcrew` (`FEAT-18`). `envlock` `0.3.0` and older get no more updates or security fixes. Entries for those versions below keep the old name.
 
+### Added
+
+- Uninstall steps in the README and `docs/GUIDE.md`.
+
 ### Changed
 
 - **Breaking:** the project, crate, command and release files are renamed from `envlock` to `envcrew`. Follow [Upgrading from `envlock`](./docs/GUIDE.md#10-upgrading-from-envlock). Encrypted `.env*.enc` files still open.

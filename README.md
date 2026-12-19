@@ -105,6 +105,29 @@ cargo install --git https://github.com/amanullah01/envcrew.git --tag v0.4.0 --lo
 
 Run the install commands again. The new version replaces the old one.
 
+### Uninstalling
+
+Run `envcrew unlock` first in any repository whose `.env` values you still need.
+
+```bash
+# Linux / macOS
+sudo rm /usr/local/bin/envcrew
+
+# Installed with Cargo
+cargo uninstall envcrew
+```
+
+```powershell
+# Windows (PowerShell)
+$dir = "$env:LOCALAPPDATA\envcrew"
+Remove-Item -Recurse -Force $dir
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$newPath = ($userPath -split ";" | Where-Object { $_ -and $_ -ne $dir }) -join ";"
+[Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+```
+
+To also remove the Git hook and local trust data, see [Uninstalling `envcrew`](./docs/GUIDE.md#11-uninstalling-envcrew) in the guide.
+
 ---
 
 ## 60-Second Quickstart
