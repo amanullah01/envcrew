@@ -14,12 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `envcrew remove <ALIAS> --all` lists the `envcrew lock` command for every affected environment instead of only `dev` ([#61](https://github.com/amanullah01/envcrew/issues/61)).
+- `envcrew remove <ALIAS> --all` also uses your local `trusted.toml` to find affected environments, so one that was edited out of `.envcrew.toml` is not missed ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - `envcrew add --name` rejects aliases that contain whitespace, as `envcrew init` does.
 
 ### Security
 
 - `envcrew add --name <ALIAS>` no longer silently replaces a teammate's key in every environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
 - `envcrew trust --revoke <ALIAS>` and `envcrew remove` take the key to revoke from your local `trusted.toml`, so an edited `.envcrew.toml` can no longer make them revoke another signer ([#58](https://github.com/amanullah01/envcrew/issues/58)).
+- `envcrew remove` warns about every environment where the key in `.envcrew.toml` can still sign ([#73](https://github.com/amanullah01/envcrew/issues/73)).
+- `envcrew add` and `envcrew init` refuse a key that differs from the one your machine already trusts for that alias and environment ([#73](https://github.com/amanullah01/envcrew/issues/73)).
+- Control characters in an unsupported key type from `.envcrew.toml` are escaped before printing ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - The security model documents that signatures are not bound to a repository or a version ([#60](https://github.com/amanullah01/envcrew/issues/60)).
 
 ## [0.5.0] - 2026-12-19

@@ -1085,3 +1085,98 @@ fn tc_15_02_remove_revokes_local_trust_for_env_and_all() {
         .assert()
         .code(1);
 }
+
+/// A push can drop an alias or a whole environment without re-encrypting.
+#[test]
+fn remove_all_uses_local_trust_to_find_environments() {
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    for env in ["dev", "prod", "qa"] {
+        for (alias, key) in [("alice", &alice), ("bob", &bob)] {
+            envcrew_in(repo.path())
+                .args(["add", key, "--name", alias, "--env", env, "--yes"])
+                .assert()
+                .success();
+        }
+    }
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    cfg.remove_recipient("alice", "prod", false).expect("drop");
+    cfg.env.remove("qa");
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    envcrew_in(repo.path())
+        .args(["remove", "alice", "--all"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("envcrew lock --env prod")
+                .and(predicate::str::contains("trusted recipient of `qa`"))
+                .and(predicate::str::contains("lock --env qa").not()),
+        );
+}
+
+#[test]
+fn add_and_init_refuse_to_replace_a_locally_trusted_key() {
+    let mallory = generate_ephemeral_age_pub();
+    for swapped in [false, true] {
+        let repo = TempDir::new().expect("repo");
+        init_empty_config(repo.path());
+        envcrew_in(repo.path())
+            .args(["add", &generate_ephemeral_age_pub()])
+            .args(["--name", "alice", "--yes"])
+            .assert()
+            .success();
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        cfg.remove_recipient("alice", "dev", true).expect("drop");
+        if swapped {
+            cfg.recipients.insert("alice".to_string(), mallory.clone());
+        }
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        let trust_path = envcrew::trust::trust_store_path(Some(&repo.path().join(".test-config")))
+            .expect("trust path");
+        let read_both = || {
+            (
+                fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("config"),
+                fs::read_to_string(&trust_path).expect("trust store"),
+            )
+        };
+        let before = read_both();
+        let add = ["add", &mallory, "--name", "alice", "--yes"];
+        let init = ["init", "--key", &mallory, "--name", "alice", "--yes"];
+        for args in [add.as_slice(), init.as_slice()] {
+            envcrew_in(repo.path()).args(args).assert().code(1).stderr(
+                predicate::str::contains("KEY CHANGED")
+                    .and(predicate::str::contains("trust --env dev --revoke alice")),
+            );
+            assert_eq!(read_both(), before, "{args:?}");
+        }
+
+        // Following the advice in the error replaces the key.
+        envcrew_in(repo.path())
+            .args(["trust", "--env", "dev", "--revoke", "alice"])
+            .assert()
+            .success();
+        envcrew_in(repo.path()).args(add).assert().success();
+    }
+}
+
+#[test]
+fn unsupported_key_types_from_the_config_are_escaped() {
+    let repo = TempDir::new().expect("repo");
+    let mut cfg = EnvcrewConfig::default();
+    cfg.upsert_recipient("dev", "alice", "ecdsa-\u{1b}]0;pwn\u{202e} AAAA")
+        .expect("upsert");
+    cfg.save_to_dir(repo.path()).expect("save");
+    for args in [&["trust", "--status"][..], &["lock"], &["remove", "alice"]] {
+        let out = envcrew_in(repo.path())
+            .env("NO_COLOR", "1")
+            .args(args)
+            .output()
+            .expect("run");
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!text.contains("\u{1b}]0;pwn"), "{args:?}: {text:?}");
+        assert!(!text.contains('\u{202e}'), "{args:?}: {text:?}");
+    }
+}

@@ -1243,3 +1243,40 @@ fn revoking_an_alias_still_works_for_v1_trust_records() {
     assert!(!policy.trusted_recipients.contains(&f.aman.fp));
     assert!(policy.allowed_signers.contains(&f.bob.fp));
 }
+
+/// A key allowed by fingerprint has no alias in the trust store, so `remove --all`
+/// must report it in every local environment, whatever the pushed config lists.
+#[test]
+fn remove_all_reports_signers_in_environments_the_config_omits() {
+    for drop_env in [false, true] {
+        let f = Fixture::new();
+        let carol = keygen(f.home.path(), "carol");
+        f.cmd(&["add", &carol.public, "--name", "carol", "-y"])
+            .assert()
+            .success();
+        f.cmd(&["trust", "-e", "prod", "--allow-signer", &carol.fp])
+            .args(["--allow-signer", "aman"])
+            .assert()
+            .success();
+        if drop_env {
+            edit_config(&f, |cfg| {
+                cfg.env.remove("prod");
+            });
+        }
+        let revoke = format!("envcrew trust --env prod --revoke {}", carol.fp);
+        f.cmd(&["remove", "carol", "--all"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(&revoke));
+
+        // The suggested command works even when the config lacks the environment.
+        f.cmd(&["trust", "--env", "prod", "--revoke", &carol.fp])
+            .assert()
+            .success();
+        let policy =
+            trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
+                .expect("policy");
+        assert!(!policy.allowed_signers.contains(&carol.fp));
+        assert!(policy.allowed_signers.contains(&f.aman.fp));
+    }
+}

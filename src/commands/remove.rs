@@ -5,6 +5,7 @@
 //! mandatory high-visibility security warning to `stderr` covering both
 //! immediate re-encryption (`envcrew lock`) and secret rotation (`RSK-01`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -12,7 +13,8 @@ use anyhow::{Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvcrewConfig;
-use crate::{crypto, trust};
+use crate::crypto;
+use crate::trust::{self, EnvTrustRecord};
 
 /// Entrypoint called by CLI dispatch (`src/lib.rs`).
 pub fn run(alias: String, env: String, all: bool) -> Result<()> {
@@ -68,7 +70,22 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         }
         None => None,
     };
-    let affected = affected_envs(&config, alias, env, all);
+    let local = trust::load_local_records(repo_root, config_dir)
+        .context("failed to read local trust store; nothing was changed")?;
+    let affected = affected_envs(&config, &local, alias, env, all);
+    // `.envcrew.toml` is untrusted and may omit environments, so also check the local ones.
+    let signer_envs: BTreeSet<String> = if all {
+        config.env.keys().chain(local.keys()).cloned().collect()
+    } else {
+        BTreeSet::from([env.to_string()])
+    };
+    let missing_envs: Vec<&String> = local
+        .iter()
+        .filter(|(name, record)| {
+            all && record.recipients.contains_key(alias) && !config.env.contains_key(*name)
+        })
+        .map(|(name, _)| name)
+        .collect();
     config.remove_recipient(alias, env, all)?;
     config.save_to_dir(repo_root)?;
     trust::revoke_trusted_recipient_with_fingerprint(
@@ -82,9 +99,17 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         format!("`{alias}` was removed from `.envcrew.toml`, but revoking it in the local trust store failed; run `envcrew trust --revoke {alias} --env <ENV>` for each affected environment, then re-encrypt with `envcrew lock`")
     })?;
     if let Some(fp) = config_fp.as_deref() {
-        for name in &affected {
+        for name in &signer_envs {
             super::warn_if_still_signer(repo_root, name, alias, fp, config_dir, stderr)?;
         }
+    }
+
+    for name in missing_envs {
+        writeln!(
+            stderr,
+            "{} `{alias}` was a trusted recipient of `{name}`, which is no longer in `.envcrew.toml`; if its encrypted file is still in the repository, `{alias}` can still decrypt it",
+            "warning:".yellow().bold()
+        )?;
     }
 
     if all {
@@ -139,16 +164,28 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
 
 /// Environments whose encrypted file must be rewritten. Call before removal.
 ///
-/// An alias that no environment lists may have been dropped by hand without
-/// re-encrypting, so then every environment is returned.
-fn affected_envs(config: &EnvcrewConfig, alias: &str, env: &str, all: bool) -> Vec<String> {
+/// An alias can be dropped from a recipient list without re-encrypting, so this
+/// includes environments where only the local trust store still binds it. If
+/// neither source names one, every environment is returned.
+fn affected_envs(
+    config: &EnvcrewConfig,
+    local: &BTreeMap<String, EnvTrustRecord>,
+    alias: &str,
+    env: &str,
+    all: bool,
+) -> Vec<String> {
     if !all {
         return vec![env.to_string()];
     }
     let listed: Vec<String> = config
         .env
         .iter()
-        .filter(|(_, profile)| profile.recipients.iter().any(|a| a == alias))
+        .filter(|(name, profile)| {
+            profile.recipients.iter().any(|a| a == alias)
+                || local
+                    .get(*name)
+                    .is_some_and(|record| record.recipients.contains_key(alias))
+        })
         .map(|(name, _)| name.clone())
         .collect();
     if !listed.is_empty() {
