@@ -1280,3 +1280,114 @@ fn remove_all_reports_signers_in_environments_the_config_omits() {
         assert!(policy.allowed_signers.contains(&f.aman.fp));
     }
 }
+
+/// If any output cannot be written, `lock` keeps the old files, which still match.
+#[test]
+fn failed_signed_lock_keeps_the_old_file_and_signature() {
+    for blocked in [
+        ".env.prod.enc.sig.tmp",
+        ".env.prod.example.tmp",
+        ".env.prod.example",
+    ] {
+        let f = Fixture::new();
+        edit_config(&f, |cfg| {
+            cfg.env.get_mut("prod").expect("prod").example = Some(".env.prod.example".into());
+        });
+        f.lock_signed();
+        let read = |name: &str| fs::read_to_string(f.file(name)).expect(name);
+        let before = (read(".env.prod.enc"), read(".env.prod.enc.sig"));
+
+        fs::write(f.file(".env.prod"), "TOKEN=changed\n").expect("edit");
+        let _ = fs::remove_file(f.file(blocked));
+        fs::create_dir(f.file(blocked)).expect("block");
+        f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+            .arg(&f.aman.path)
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("is not a regular file")
+                    .and(predicate::str::contains("already replaced").not()),
+            );
+
+        assert_eq!(
+            (read(".env.prod.enc"), read(".env.prod.enc.sig")),
+            before,
+            "{blocked}"
+        );
+        assert!(!f.file(".env.prod.enc.tmp").exists(), "{blocked}");
+        fs::remove_file(f.file(".env.prod")).expect("rm plaintext");
+        f.unlock("cfg", &[]).assert().success();
+        assert_eq!(read(".env.prod"), "TOKEN=signed_value\n");
+    }
+}
+
+/// When a later file cannot be replaced, the error says how to recover.
+#[test]
+fn lock_explains_recovery_when_a_stale_signature_cannot_be_removed() {
+    let f = Fixture::new();
+    f.lock_signed();
+    fs::remove_file(f.file(".env.prod.enc.sig")).expect("rm sig");
+    fs::create_dir(f.file(".env.prod.enc.sig")).expect("block");
+    f.cmd(&["lock", "-e", "prod"]).assert().code(1).stderr(
+        predicate::str::contains("already replaced").and(predicate::str::contains(
+            "run `envcrew lock --env prod` again",
+        )),
+    );
+}
+
+/// Checked with Git itself, since `init` and Git must agree on the rules.
+#[test]
+fn init_repairs_a_gitignore_that_other_rules_defeat() {
+    let f = Fixture::new();
+    let repo = f.repo.path();
+    git_ok(repo, &["init", "-q"]);
+    let ignored = |name: &str| {
+        git_in(repo, &["check-ignore", "-q", "--no-index", name])
+            .status
+            .success()
+    };
+    let init = || {
+        f.cmd(&["init", "-e", "prod", "--key", &f.aman.public, "-y"])
+            .assert()
+            .success()
+    };
+
+    // A common Node.js layout: the exception comes before `.env.*` is added.
+    fs::write(f.file(".gitignore"), ".env\n!.env.example\n").expect("write");
+    init();
+    assert!(ignored(".env") && ignored(".env.prod"));
+    assert!(!ignored(".env.example") && !ignored(".env.prod.enc"));
+
+    let mut text = fs::read_to_string(f.file(".gitignore")).expect("read");
+    text.push_str("!.env.prod\n!.env.test\n");
+    fs::write(f.file(".gitignore"), text).expect("write");
+    assert!(!ignored(".env.prod"));
+    init().stdout(predicate::str::contains(
+        "moved the secret-protection patterns",
+    ));
+    assert!(ignored(".env.prod"));
+
+    // A deliberate exception is reported, not changed.
+    let mut text = fs::read_to_string(f.file(".gitignore")).expect("read");
+    text.push_str("!.env.ci\n");
+    fs::write(f.file(".gitignore"), text).expect("write");
+    init()
+        .stdout(predicate::str::contains("already up to date"))
+        .stderr(predicate::str::contains("lets Git track `.env.ci`"));
+    assert!(!ignored(".env.ci"));
+}
+
+#[test]
+fn init_warns_when_a_nested_gitignore_exposes_the_plaintext() {
+    let f = Fixture::new();
+    git_ok(f.repo.path(), &["init", "-q"]);
+    edit_config(&f, |cfg| {
+        cfg.env.get_mut("prod").expect("prod").file = "apps/.env.prod".into();
+    });
+    fs::create_dir(f.file("apps")).expect("mkdir");
+    fs::write(f.file("apps/.gitignore"), "!.env.prod\n").expect("write");
+    f.cmd(&["init", "-e", "prod", "-y"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("not protected yet"));
+}

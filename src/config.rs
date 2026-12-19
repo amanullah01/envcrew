@@ -347,7 +347,7 @@ impl EnvcrewConfig {
         for (name, profile) in &self.env {
             validate_env_name(name)?;
             validate_profile_roles(name, profile)?;
-            validate_local_keys(name, &profile.local_keys)?;
+            validate_local_keys(name, profile)?;
             let paths = [
                 Some(&profile.file),
                 Some(&profile.encrypted),
@@ -615,8 +615,10 @@ fn is_production_env(name: &str) -> bool {
 }
 
 /// Validate `local_keys` names, and refuse them on production environments,
-/// where every machine needs the same values (`FEAT-17`).
-fn validate_local_keys(env_name: &str, local_keys: &[String]) -> Result<(), ConfigError> {
+/// where every machine needs the same values (`FEAT-17`). The file names count
+/// too: `[env.app]` with `file = ".env.prod"` is a production environment.
+fn validate_local_keys(env_name: &str, profile: &EnvProfile) -> Result<(), ConfigError> {
+    let local_keys = &profile.local_keys;
     let invalid = |reason: String| {
         Err(ConfigError::InvalidLocalKey {
             env: env_name.to_string(),
@@ -628,6 +630,21 @@ fn validate_local_keys(env_name: &str, local_keys: &[String]) -> Result<(), Conf
     }
     if is_production_env(env_name) {
         return invalid("not allowed on production environments".to_string());
+    }
+    for (field, path, extension) in [
+        ("file", &profile.file, ""),
+        ("encrypted", &profile.encrypted, ".enc"),
+    ] {
+        let name = file_name_lower(path).unwrap_or_default();
+        let role = name
+            .strip_prefix(".env.")
+            .and_then(|rest| rest.strip_suffix(extension));
+        if role.is_some_and(is_production_env) {
+            return invalid(format!(
+                "not allowed on production environments (`{field}` is `{}`)",
+                path.display()
+            ));
+        }
     }
     if local_keys.len() > MAX_LOCAL_KEYS {
         return invalid(format!("more than {MAX_LOCAL_KEYS} entries"));
@@ -1322,6 +1339,35 @@ recipients = []
         }
         for env in ["dev", "product", "product-demo", "my-products", "reprod"] {
             config_with_local_keys(env, "[\"DB_PASSWORD\"]").expect(env);
+        }
+    }
+
+    // TC-17-01: the file names count as well as the environment name.
+    #[test]
+    fn tc_17_01_local_keys_refused_on_production_file_names() {
+        let parse = |file: &str, encrypted: &str, local_keys: &str| {
+            EnvcrewConfig::from_toml_str(&format!(
+                "version = 1\n\n[env.app]\nfile = {file:?}\nencrypted = {encrypted:?}\nlocal_keys = {local_keys}\n"
+            ))
+        };
+        for (file, encrypted, field) in [
+            (".env.prod", ".env.prod.enc", "`file`"),
+            ("apps/api/.env.EU-Production", ".env.app.enc", "`file`"),
+            (".env.app", ".env.prod.enc", "`encrypted`"),
+            (".env", "deploy/.env.prod_eu.enc", "`encrypted`"),
+        ] {
+            let err = parse(file, encrypted, "[\"DB_URL\"]").expect_err(file);
+            assert!(
+                matches!(&err, ConfigError::InvalidLocalKey { reason, .. } if reason.contains(field)),
+                "{file}: {err}"
+            );
+            parse(file, encrypted, "[]").expect("empty list is fine on production");
+        }
+        for (file, encrypted) in [
+            (".env", ".env.enc"),
+            (".env.product-demo", ".env.product-demo.enc"),
+        ] {
+            parse(file, encrypted, "[\"DB_URL\"]").expect(file);
         }
     }
 
