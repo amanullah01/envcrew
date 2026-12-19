@@ -10,9 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `envcrew add --name <ALIAS>` refuses an alias that already belongs to a different key. To replace a key, run `envcrew remove <ALIAS> --all` and add the new one to each environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
+- `local_keys` is refused when `file` or `encrypted` has a production name, such as `.env.prod`, whatever the environment is called. A configuration that did this stops loading until `local_keys` is removed ([#59](https://github.com/amanullah01/envcrew/issues/59)).
 
 ### Fixed
 
+- `envcrew init` moves its `.gitignore` patterns to the end of the file when other rules cancel them. Before, a `.gitignore` with `.env` and `!.env.example` ended up ignoring `.env.example` ([#62](https://github.com/amanullah01/envcrew/issues/62)).
+- `envcrew lock` prepares all output files before replacing any, so a failed write no longer leaves a new encrypted file next to an old signature ([#63](https://github.com/amanullah01/envcrew/issues/63)).
 - `envcrew remove <ALIAS> --all` lists the `envcrew lock` command for every affected environment instead of only `dev` ([#61](https://github.com/amanullah01/envcrew/issues/61)).
 - `envcrew remove <ALIAS> --all` also uses your local `trusted.toml` to find affected environments, so one that was edited out of `.envcrew.toml` is not missed ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - `envcrew add --name` rejects aliases that contain whitespace, as `envcrew init` does.
@@ -23,7 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew trust --revoke <ALIAS>` and `envcrew remove` take the key to revoke from your local `trusted.toml`, so an edited `.envcrew.toml` can no longer make them revoke another signer ([#58](https://github.com/amanullah01/envcrew/issues/58)).
 - `envcrew remove` warns about every environment where the key in `.envcrew.toml` can still sign ([#73](https://github.com/amanullah01/envcrew/issues/73)).
 - `envcrew add` and `envcrew init` refuse a key that differs from the one your machine already trusts for that alias and environment ([#73](https://github.com/amanullah01/envcrew/issues/73)).
-- Control characters in an unsupported key type from `.envcrew.toml` are escaped before printing ([#73](https://github.com/amanullah01/envcrew/issues/73)).
+- Control characters in an unsupported key type from `.envcrew.toml`, or in an invalid `.gitignore` pattern, are escaped before printing ([#73](https://github.com/amanullah01/envcrew/issues/73)).
+- `envcrew init` reads `.gitignore` spaces as Git does, and warns when a rule still lets Git track a plaintext `.env` file ([#62](https://github.com/amanullah01/envcrew/issues/62)).
+- `envcrew lock` checks again for symlinks right before replacing each file ([#63](https://github.com/amanullah01/envcrew/issues/63)).
 - The security model documents that signatures are not bound to a repository or a version ([#60](https://github.com/amanullah01/envcrew/issues/60)).
 
 ## [0.5.0] - 2026-12-19

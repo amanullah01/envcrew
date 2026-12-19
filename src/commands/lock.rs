@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
@@ -631,41 +631,44 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         .map(|signer| signer.sign(env, armored.as_bytes()))
         .transpose()?;
 
-    write_lf_atomic(&paths.encrypted, armored.as_bytes()).with_context(|| {
-        format!(
-            "failed to write encrypted file `{}`",
-            paths.encrypted.display()
-        )
-    })?;
-
-    if let Some(ref signature) = signature {
-        write_lf_atomic(&signature_path, signature.as_bytes()).with_context(|| {
-            format!(
-                "failed to write signature file `{}`",
-                signature_path.display()
-            )
-        })?;
-    } else {
-        remove_stale_signature(&signature_path, stderr)?;
-        if signature_required {
-            writeln!(
-                stderr,
-                "{} `{env}` was locked without a signature, but your local trust policy requires one; `envcrew unlock` will refuse it (re-run with `--sign`)",
-                "warning:".yellow().bold()
-            )?;
-        }
-    }
-
-    if let (Some(ref example_path), Some(ref example)) = (&paths.example, &example_text) {
-        if example.as_bytes().contains(&b'\r') {
+    let example = match (&paths.example, &example_text) {
+        (Some(path), Some(text)) if text.as_bytes().contains(&b'\r') => {
             return Err(anyhow!(
                 "internal error: generated example for `{}` contained carriage returns",
-                example_path.display()
+                path.display()
             ));
         }
-        write_lf_atomic(example_path, example.as_bytes()).with_context(|| {
-            format!("failed to write example file `{}`", example_path.display())
-        })?;
+        (Some(path), Some(text)) => Some((path, text)),
+        _ => None,
+    };
+
+    // Write everything to temporary files first, so that a full disk or an
+    // unwritable path fails while the old files still match each other.
+    let staged_encrypted = StagedFile::new(&paths.encrypted, armored.as_bytes(), "encrypted")?;
+    let staged_signature = signature
+        .as_ref()
+        .map(|text| StagedFile::new(&signature_path, text.as_bytes(), "signature"))
+        .transpose()?;
+    let staged_example = example
+        .map(|(path, text)| StagedFile::new(path, text.as_bytes(), "example"))
+        .transpose()?;
+
+    staged_encrypted.commit()?;
+    replace_companions(staged_signature, staged_example, &signature_path, stderr).with_context(
+        || {
+            format!(
+                "`{}` was already replaced, so it may not match its signature or example file; fix the cause and run `envcrew lock --env {env}{}` again",
+                paths.encrypted.display(),
+                if signer.is_some() { " --sign" } else { "" }
+            )
+        },
+    )?;
+    if signature.is_none() && signature_required {
+        writeln!(
+            stderr,
+            "{} `{env}` was locked without a signature, but your local trust policy requires one; `envcrew unlock` will refuse it (re-run with `--sign`)",
+            "warning:".yellow().bold()
+        )?;
     }
 
     if report.has_unapproved_changes()
@@ -786,51 +789,97 @@ fn remove_stale_signature<E: Write>(signature_path: &Path, stderr: &mut E) -> Re
     }
 }
 
-/// Atomically write `contents` to `target` via a sibling `.tmp` file + `sync_all` + `rename`,
-/// refusing symlinks on both the target and temporary file.
-fn write_lf_atomic(target: &Path, contents: &[u8]) -> Result<()> {
-    if let Ok(meta) = fs::symlink_metadata(target) {
-        if meta.file_type().is_symlink() {
-            return Err(anyhow!(
-                "refusing to write through symlink `{}`",
-                target.display()
-            ));
-        }
+/// Put the signature and example in place once the encrypted file is replaced.
+/// Without a new signature, the old one is deleted.
+fn replace_companions<E: Write>(
+    signature: Option<StagedFile>,
+    example: Option<StagedFile>,
+    signature_path: &Path,
+    stderr: &mut E,
+) -> Result<()> {
+    match signature {
+        Some(signature) => signature.commit()?,
+        None => remove_stale_signature(signature_path, stderr)?,
+    }
+    example.map_or(Ok(()), StagedFile::commit)
+}
+
+/// New content for `target`, synced to a sibling `.tmp` file. `commit` renames it
+/// into place; dropping it without a commit deletes the temporary file.
+struct StagedFile {
+    target: PathBuf,
+    tmp: PathBuf,
+    kind: &'static str,
+}
+
+impl StagedFile {
+    fn new(target: &Path, contents: &[u8], kind: &'static str) -> Result<Self> {
+        Self::write(target, contents, kind)
+            .with_context(|| format!("failed to write {kind} file `{}`", target.display()))
     }
 
-    let file_name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("invalid target filename `{}`", target.display()))?;
-    let tmp = target.with_file_name(format!("{file_name}.tmp"));
-
-    if let Ok(meta) = fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_symlink() {
-            return Err(anyhow!(
-                "refusing to write through symlinked temp file `{}`",
-                tmp.display()
-            ));
+    fn write(target: &Path, contents: &[u8], kind: &'static str) -> Result<Self> {
+        reject_unless_replaceable(target)?;
+        let file_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("invalid target filename `{}`", target.display()))?;
+        let tmp = target.with_file_name(format!("{file_name}.tmp"));
+        if fs::symlink_metadata(&tmp).is_ok() {
+            reject_unless_replaceable(&tmp)?;
+            fs::remove_file(&tmp)?;
         }
-        fs::remove_file(&tmp)?;
-    }
 
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
-    if let Err(err) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        // From here on, dropping `staged` cleans up the temporary file.
+        let staged = Self {
+            target: target.to_path_buf(),
+            tmp,
+            kind,
+        };
+        let written = file.write_all(contents).and_then(|()| file.sync_all());
         drop(file);
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
-    }
-    drop(file);
-
-    if let Err(err) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
+        written?;
+        Ok(staged)
     }
 
-    Ok(())
+    fn commit(self) -> Result<()> {
+        // The target may have been swapped since it was staged.
+        reject_unless_replaceable(&self.target)
+            .and_then(|()| fs::rename(&self.tmp, &self.target).map_err(Into::into))
+            .with_context(|| {
+                format!(
+                    "failed to write {} file `{}`",
+                    self.kind,
+                    self.target.display()
+                )
+            })
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        // After a commit there is nothing left to remove.
+        let _ = fs::remove_file(&self.tmp);
+    }
+}
+
+/// Refuse to replace a symlink or anything else that is not a regular file.
+fn reject_unless_replaceable(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            bail!("refusing to write through symlink `{}`", path.display())
+        }
+        Ok(meta) if !meta.is_file() => {
+            bail!("`{}` exists and is not a regular file", path.display())
+        }
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 #[cfg(test)]
@@ -841,6 +890,43 @@ mod tests {
     use crate::config::ConfigError;
     use std::io::Cursor;
     use tempfile::TempDir;
+
+    #[test]
+    fn staged_file_changes_nothing_until_commit_and_cleans_up() {
+        let dir = TempDir::new().expect("tempdir");
+        let target = dir.path().join(".env.enc");
+        let tmp = dir.path().join(".env.enc.tmp");
+        fs::write(&target, "old").expect("write");
+        fs::write(&tmp, "left by a crash").expect("write");
+
+        let staged = StagedFile::new(&target, b"new", "encrypted").expect("stage");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "old");
+        drop(staged);
+        assert!(!tmp.exists());
+        assert_eq!(fs::read_to_string(&target).expect("read"), "old");
+
+        let staged = StagedFile::new(&target, b"new", "encrypted").expect("stage");
+        staged.commit().expect("commit");
+        assert!(!tmp.exists());
+        assert_eq!(fs::read_to_string(&target).expect("read"), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_file_refuses_a_target_swapped_for_a_symlink() {
+        let dir = TempDir::new().expect("tempdir");
+        let target = dir.path().join(".env.enc.sig");
+        let outside = dir.path().join("outside");
+        fs::write(&outside, "keep").expect("write");
+        let staged = StagedFile::new(&target, b"new", "signature").expect("stage");
+        std::os::unix::fs::symlink(&outside, &target).expect("symlink");
+
+        let err = staged.commit().expect_err("must refuse");
+        assert!(format!("{err:#}").contains("symlink"), "{err:#}");
+        assert!(fs::symlink_metadata(&target).expect("meta").is_symlink());
+        assert_eq!(fs::read_to_string(&outside).expect("read"), "keep");
+        assert!(!dir.path().join(".env.enc.sig.tmp").exists());
+    }
 
     fn setup_age_repo() -> (TempDir, TempDir, age::x25519::Identity) {
         let dir = TempDir::new().expect("tempdir");

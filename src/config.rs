@@ -347,7 +347,7 @@ impl EnvcrewConfig {
         for (name, profile) in &self.env {
             validate_env_name(name)?;
             validate_profile_roles(name, profile)?;
-            validate_local_keys(name, &profile.local_keys)?;
+            validate_local_keys(name, profile)?;
             let paths = [
                 Some(&profile.file),
                 Some(&profile.encrypted),
@@ -540,6 +540,20 @@ fn is_display_unsafe(c: char) -> bool {
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// `text` with every [`is_display_unsafe`] character escaped, for messages that
+/// quote a committed file.
+pub(crate) fn escape_unsafe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_display_unsafe(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Lowercased filename component of `path`, if any.
 fn file_name_lower(path: &Path) -> Option<String> {
     path.file_name()
@@ -615,8 +629,10 @@ fn is_production_env(name: &str) -> bool {
 }
 
 /// Validate `local_keys` names, and refuse them on production environments,
-/// where every machine needs the same values (`FEAT-17`).
-fn validate_local_keys(env_name: &str, local_keys: &[String]) -> Result<(), ConfigError> {
+/// where every machine needs the same values (`FEAT-17`). The file names count
+/// too: `[env.app]` with `file = ".env.prod"` is a production environment.
+fn validate_local_keys(env_name: &str, profile: &EnvProfile) -> Result<(), ConfigError> {
+    let local_keys = &profile.local_keys;
     let invalid = |reason: String| {
         Err(ConfigError::InvalidLocalKey {
             env: env_name.to_string(),
@@ -628,6 +644,21 @@ fn validate_local_keys(env_name: &str, local_keys: &[String]) -> Result<(), Conf
     }
     if is_production_env(env_name) {
         return invalid("not allowed on production environments".to_string());
+    }
+    for (field, path, extension) in [
+        ("file", &profile.file, ""),
+        ("encrypted", &profile.encrypted, ".enc"),
+    ] {
+        let name = file_name_lower(path).unwrap_or_default();
+        let role = name
+            .strip_prefix(".env.")
+            .and_then(|rest| rest.strip_suffix(extension));
+        if role.is_some_and(is_production_env) {
+            return invalid(format!(
+                "not allowed on production environments (`{field}` is `{}`)",
+                escape_unsafe(&path.to_string_lossy())
+            ));
+        }
     }
     if local_keys.len() > MAX_LOCAL_KEYS {
         return invalid(format!("more than {MAX_LOCAL_KEYS} entries"));
@@ -1323,6 +1354,46 @@ recipients = []
         for env in ["dev", "product", "product-demo", "my-products", "reprod"] {
             config_with_local_keys(env, "[\"DB_PASSWORD\"]").expect(env);
         }
+    }
+
+    // TC-17-01: the file names count as well as the environment name.
+    #[test]
+    fn tc_17_01_local_keys_refused_on_production_file_names() {
+        let parse = |file: &str, encrypted: &str, local_keys: &str| {
+            EnvcrewConfig::from_toml_str(&format!(
+                "version = 1\n\n[env.app]\nfile = {file:?}\nencrypted = {encrypted:?}\nlocal_keys = {local_keys}\n"
+            ))
+        };
+        for (file, encrypted, field) in [
+            (".env.prod", ".env.prod.enc", "`file`"),
+            ("apps/api/.env.EU-Production", ".env.app.enc", "`file`"),
+            (".env.app", ".env.prod.enc", "`encrypted`"),
+            (".env", "deploy/.env.prod_eu.enc", "`encrypted`"),
+        ] {
+            let err = parse(file, encrypted, "[\"DB_URL\"]").expect_err(file);
+            assert!(
+                matches!(&err, ConfigError::InvalidLocalKey { reason, .. } if reason.contains(field)),
+                "{file}: {err}"
+            );
+            parse(file, encrypted, "[]").expect("empty list is fine on production");
+        }
+        for (file, encrypted) in [
+            (".env", ".env.enc"),
+            (".env.product-demo", ".env.product-demo.enc"),
+        ] {
+            parse(file, encrypted, "[\"DB_URL\"]").expect(file);
+        }
+    }
+
+    #[test]
+    fn local_keys_error_escapes_control_characters_in_the_path() {
+        let err = EnvcrewConfig::from_toml_str(
+            "version = 1\n\n[env.app]\nfile = \"a\\u001b]0;pwn\\u202e/.env.prod\"\nencrypted = \".env.app.enc\"\nlocal_keys = [\"X\"]\n",
+        )
+        .expect_err("production file")
+        .to_string();
+        assert!(!err.chars().any(is_display_unsafe), "{err:?}");
+        assert!(err.contains("\\u{1b}]0;pwn"), "{err}");
     }
 
     // TC-17-01: names are validated without echoing a pasted secret (`INV-SEC-08`).

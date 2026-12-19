@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use thiserror::Error;
 
+use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
@@ -137,6 +138,10 @@ pub enum GitError {
 pub struct GitignoreUpdate {
     pub changed: bool,
     pub added_patterns: Vec<&'static str>,
+    /// The patterns were moved to the end because other rules cancelled them.
+    pub moved: bool,
+    /// Plaintext `.env.<name>` files that a `!` rule still lets Git track.
+    pub exposed: Vec<String>,
 }
 
 /// Summary of a `.git/hooks/pre-commit` installation or update.
@@ -162,6 +167,10 @@ pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitErro
 /// its sibling `<filename>.envcrew-tmp` temp path, root `.env`, and root `.env.local`
 /// are all ignored according to Git's per-scope precedence:
 /// `.git/info/exclude` < `<repo_root>/.gitignore` < nested `<subdir>/.gitignore`.
+///
+/// Other names, such as a deliberate `!.env.test`, are not checked here: they are
+/// refused once they are the `rel_file` of an environment, and `envcrew init`
+/// reports them through [`GitignoreUpdate::exposed`].
 ///
 /// Standalone non-Git directories (no `.git` entry) return `Ok(())`.
 pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Result<(), GitError> {
@@ -341,10 +350,13 @@ pub fn verify_gitignore_protects_file(repo_root: &Path, rel_file: &Path) -> Resu
 /// only: returns `false` outside Git or without a `.gitignore`.
 pub fn root_gitignore_ignores(repo_root: &Path, rel_path: &Path) -> Result<bool, GitError> {
     let gitignore = repo_root.join(".gitignore");
-    if !repo_root.join(".git").exists() || !gitignore.is_file() {
+    if !repo_root.join(".git").exists() {
         return Ok(false);
     }
     reject_symlink(&gitignore)?;
+    if !gitignore.is_file() {
+        return Ok(false);
+    }
     let matcher = build_gitignore_from_file(repo_root, repo_root, &gitignore)?;
     Ok(eval_match(&[&matcher], &repo_root.join(rel_path)))
 }
@@ -430,7 +442,11 @@ fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitErr
     } else {
         GitError::UnprotectedPlaintextSecrets {
             repo_root: repo_root.to_path_buf(),
-            reason: format!("invalid pattern in `{}`: {err}", path.display()),
+            reason: format!(
+                "invalid pattern in `{}`: {}",
+                path.display(),
+                escape_unsafe(&err.to_string())
+            ),
         }
     }
 }
@@ -440,7 +456,9 @@ fn map_ignore_error(repo_root: &Path, path: &Path, err: ignore::Error) -> GitErr
 ///
 /// Preserves existing entries, supports LF and CRLF inputs, writes LF-only
 /// output atomically, refuses symlinked `.gitignore` / `.gitignore.tmp`, and
-/// performs zero disk writes when all patterns are already present.
+/// performs zero disk writes when all patterns are already present and in effect.
+/// The last matching rule wins, so patterns that other rules cancel are moved to
+/// the end of the file.
 pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, GitError> {
     let gitignore_path = repo_root.join(".gitignore");
     reject_symlink(&gitignore_path)?;
@@ -455,7 +473,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
     let existing_normalized = existing.as_deref().map(normalize_lf).unwrap_or_default();
     let existing_entries: BTreeSet<&str> = existing_normalized
         .split('\n')
-        .map(str::trim)
+        .map(gitignore_entry)
         .filter(|line| !line.is_empty())
         .collect();
 
@@ -465,29 +483,27 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         .filter(|pattern| !existing_entries.contains(pattern))
         .collect();
 
-    if missing.is_empty() {
+    let mut out = append_patterns(&existing_normalized, &missing);
+    let moved = !patterns_in_effect(repo_root, &out);
+    if moved {
+        let kept: Vec<&str> = existing_normalized
+            .split('\n')
+            .filter(|line| {
+                let entry = gitignore_entry(line);
+                entry != GITIGNORE_HEADER && !REQUIRED_GITIGNORE_PATTERNS.contains(&entry)
+            })
+            .collect();
+        out = append_patterns(&kept.join("\n"), &REQUIRED_GITIGNORE_PATTERNS);
+    }
+    let exposed = exposed_env_files(repo_root, &out);
+
+    if missing.is_empty() && !moved {
         return Ok(GitignoreUpdate {
             changed: false,
             added_patterns: Vec::new(),
+            moved,
+            exposed,
         });
-    }
-
-    let has_header = existing_entries.contains(GITIGNORE_HEADER);
-
-    let mut out = existing_normalized;
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if !has_header {
-        if !out.is_empty() && !out.ends_with("\n\n") {
-            out.push('\n');
-        }
-        out.push_str(GITIGNORE_HEADER);
-        out.push('\n');
-    }
-    for pattern in &missing {
-        out.push_str(pattern);
-        out.push('\n');
     }
 
     let tmp_path = repo_root.join(".gitignore.tmp");
@@ -496,7 +512,99 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
     Ok(GitignoreUpdate {
         changed: true,
         added_patterns: missing,
+        moved,
+        exposed,
     })
+}
+
+/// `line` as Git reads it: only unescaped trailing spaces are dropped. Leading
+/// spaces are part of the pattern, so ` .env` does not ignore `.env`.
+fn gitignore_entry(line: &str) -> &str {
+    line.trim_end_matches(' ')
+}
+
+/// `text` followed by `patterns` under the `envcrew` header.
+fn append_patterns(text: &str, patterns: &[&str]) -> String {
+    let mut out = text.to_string();
+    if patterns.is_empty() {
+        return out;
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !text
+        .split('\n')
+        .any(|line| gitignore_entry(line) == GITIGNORE_HEADER)
+    {
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            out.push('\n');
+        }
+        out.push_str(GITIGNORE_HEADER);
+        out.push('\n');
+    }
+    for pattern in patterns {
+        out.push_str(pattern);
+        out.push('\n');
+    }
+    out
+}
+
+/// Matcher for unsaved root `.gitignore` content, or `None` if it cannot be
+/// built. Invalid lines are skipped here and reported by the `verify_*` checks.
+fn matcher_for_text(repo_root: &Path, text: &str) -> Option<Gitignore> {
+    let mut builder = GitignoreBuilder::new(repo_root);
+    for line in text.trim_start_matches('\u{feff}').split('\n') {
+        let _ = builder.add_line(None, line);
+    }
+    builder.build().ok()
+}
+
+/// Whether the rules in `text` ignore plaintext `.env` files and keep encrypted,
+/// signature and example files tracked.
+fn patterns_in_effect(repo_root: &Path, text: &str) -> bool {
+    let Some(matcher) = matcher_for_text(repo_root, text) else {
+        return true;
+    };
+    let ignored = |name: &str| eval_match(&[&matcher], &repo_root.join(name));
+    [".env", ".env.local", ".env.prod", ".env.envcrew-tmp"]
+        .into_iter()
+        .all(ignored)
+        && ![
+            ".env.example",
+            ".env.prod.example",
+            ".env.enc",
+            ".env.prod.enc",
+            ".env.enc.sig",
+            ".env.prod.enc.sig",
+        ]
+        .into_iter()
+        .any(ignored)
+}
+
+/// Plaintext `.env.<name>` files named by a `!` rule in `text` that Git would
+/// track. These can be deliberate (`!.env.test`), so they are only reported.
+fn exposed_env_files(repo_root: &Path, text: &str) -> Vec<String> {
+    let Some(matcher) = matcher_for_text(repo_root, text) else {
+        return Vec::new();
+    };
+    let names: BTreeSet<&str> = text
+        .split('\n')
+        .filter_map(|line| gitignore_entry(line).strip_prefix('!'))
+        .map(|pattern| pattern.trim_start_matches("**/").trim_start_matches('/'))
+        .filter(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            name.starts_with(".env.")
+                && !path.contains(['*', '?', '[', '\\'])
+                && ![".example", ".enc", ".enc.sig"]
+                    .iter()
+                    .any(|allowed| name.ends_with(allowed))
+        })
+        .collect();
+    names
+        .into_iter()
+        .filter(|path| !eval_match(&[&matcher], &repo_root.join(path)))
+        .map(escape_unsafe)
+        .collect()
 }
 
 /// Install or idempotently update `<repo_root>/.git/hooks/pre-commit` with an
@@ -814,6 +922,84 @@ mod tests {
             fs::read_to_string(complete_dir.path().join(".gitignore")).expect("read"),
             complete_crlf
         );
+    }
+
+    // TC-05-01: the last matching rule wins, so being present is not enough.
+    #[test]
+    fn gitignore_patterns_cancelled_by_other_rules_are_moved_to_the_end() {
+        let all = REQUIRED_GITIGNORE_PATTERNS.join("\n");
+        for (case, existing) in [
+            ("later negation", format!("{all}\n!.env.prod\n")),
+            ("negates everything", format!("{all}\n!.env*\n")),
+            ("exceptions first", ".env\n!.env.example\n".to_string()),
+            ("later broad rule", format!("{all}\n.env*\n")),
+            ("leading space", format!(" {}\n", all.replace('\n', "\n "))),
+            ("trailing tab", ".env\t\n.env.*\t\n".to_string()),
+        ] {
+            let repo = init_fake_git_repo();
+            let path = repo.path().join(".gitignore");
+            fs::write(&path, format!("# mine\ntarget/\n{existing}")).expect("write");
+
+            let update = ensure_gitignore_patterns(repo.path()).expect(case);
+            assert!(update.changed, "{case}");
+            verify_gitignore_protects_secrets(repo.path()).expect(case);
+            for tracked in [".env.example", ".env.prod.example", ".env.prod.enc.sig"] {
+                assert!(
+                    !root_gitignore_ignores(repo.path(), Path::new(tracked)).expect(case),
+                    "{case}: {tracked}"
+                );
+            }
+            let text = fs::read_to_string(&path).expect("read");
+            assert!(text.starts_with("# mine\ntarget/\n"), "{case}: {text}");
+            for pattern in REQUIRED_GITIGNORE_PATTERNS {
+                assert_eq!(text.lines().filter(|l| *l == pattern).count(), 1, "{case}");
+            }
+
+            let again = ensure_gitignore_patterns(repo.path()).expect(case);
+            assert!(!again.changed && !again.moved, "{case}");
+        }
+    }
+
+    #[test]
+    fn gitignore_reports_other_negated_env_files_without_changing_them() {
+        let repo = init_fake_git_repo();
+        let path = repo.path().join(".gitignore");
+        let text = format!(
+            "!.env.old\n{}\n!.env.test\n!/apps/web/.env.ci\n!.env.x.example\n",
+            REQUIRED_GITIGNORE_PATTERNS.join("\n")
+        );
+        fs::write(&path, &text).expect("write");
+        let update = ensure_gitignore_patterns(repo.path()).expect("update");
+        assert!(!update.changed);
+        assert_eq!(update.exposed, [".env.test", "apps/web/.env.ci"]);
+        assert_eq!(fs::read_to_string(&path).expect("read"), text);
+    }
+
+    #[test]
+    fn gitignore_messages_escape_control_characters() {
+        let repo = init_fake_git_repo();
+        let text = format!(
+            "{}\n!.env.\u{1b}]0;pwn\nx\u{1b}]0;pwn[z-a]\n",
+            REQUIRED_GITIGNORE_PATTERNS.join("\n")
+        );
+        fs::write(repo.path().join(".gitignore"), text).expect("write");
+        let update = ensure_gitignore_patterns(repo.path()).expect("update");
+        assert_eq!(update.exposed, [".env.\\u{1b}]0;pwn"]);
+        let err = verify_gitignore_protects_secrets(repo.path())
+            .expect_err("invalid pattern")
+            .to_string();
+        assert!(!err.contains('\u{1b}'), "{err:?}");
+        assert!(err.contains("\\u{1b}]0;pwn[z-a]"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_gitignore_ignores_refuses_a_dangling_symlink() {
+        let repo = init_fake_git_repo();
+        std::os::unix::fs::symlink("missing", repo.path().join(".gitignore")).expect("symlink");
+        let err = root_gitignore_ignores(repo.path(), Path::new(".env.enc.sig"))
+            .expect_err("must refuse");
+        assert!(matches!(err, GitError::SymlinkNotAllowed(_)));
     }
 
     #[cfg(unix)]

@@ -164,8 +164,7 @@ fn run_in_with_io<R: BufRead>(
                     "warning:".yellow().bold()
                 );
             }
-            let gitignore_status = git::ensure_gitignore_patterns(repo_root)
-                .context("failed to update `.gitignore`")?;
+            let gitignore_status = update_gitignore(repo_root, &profile.file)?;
             let hook_status = if hook {
                 Some(
                     git::install_pre_commit_hook(repo_root)
@@ -221,8 +220,7 @@ fn run_in_with_io<R: BufRead>(
     )
     .context("failed to record initializer key in local trust store")?;
 
-    let gitignore_status =
-        git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
+    let gitignore_status = update_gitignore(repo_root, &profile.file)?;
     let hook_status = if hook {
         Some(git::install_pre_commit_hook(repo_root).context("failed to install pre-commit hook")?)
     } else {
@@ -417,6 +415,32 @@ fn sanitize_alias(raw: &str) -> Option<String> {
     }
 }
 
+/// Update `.gitignore`, then check that the plaintext `file` is really ignored:
+/// a nested `.gitignore` can still expose it.
+fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdate> {
+    let update =
+        git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
+    if !update.exposed.is_empty() {
+        eprintln!(
+            "{} `.gitignore` lets Git track {}; remove the `!` rule if such a file holds secrets",
+            "warning:".yellow().bold(),
+            update
+                .exposed
+                .iter()
+                .map(|path| format!("`{path}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if let Err(err) = git::verify_gitignore_protects_file(repo_root, file) {
+        eprintln!(
+            "{} plaintext secrets are not protected yet, so `envcrew lock` and `envcrew unlock` will refuse to run: {err}",
+            "warning:".yellow().bold()
+        );
+    }
+    Ok(update)
+}
+
 fn print_already_initialized(
     env: &str,
     gitignore: &git::GitignoreUpdate,
@@ -451,7 +475,11 @@ fn print_initialized_summary(
 }
 
 fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&git::HookInstallStatus>) {
-    if gitignore.changed {
+    if gitignore.moved {
+        println!(
+            "  .gitignore: moved the secret-protection patterns to the end, because other rules cancelled them"
+        );
+    } else if gitignore.changed {
         println!(
             "  .gitignore: added {} secret-protection pattern(s)",
             gitignore.added_patterns.len()
