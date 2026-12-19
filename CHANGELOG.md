@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-20
+
 ### Changed
 
 - `envcrew add --name <ALIAS>` refuses an alias that already belongs to a different key. To replace a key, run `envcrew remove <ALIAS> --all` and add the new one to each environment ([#56](https://github.com/amanullah01/envcrew/issues/56)).
@@ -187,7 +189,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/amanullah01/envcrew/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/amanullah01/envcrew/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/amanullah01/envcrew/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/amanullah01/envcrew/compare/v0.3.0...v0.4.0

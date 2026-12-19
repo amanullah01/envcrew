@@ -6,7 +6,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `envcrew` `0.4.x` | Yes |
+| `envcrew` `0.5.x` | Yes |
+| `envcrew` `0.4.x` | No (upgrade to `0.5.x`) |
 | `envlock` `0.3.x` and older | No ([upgrade to `envcrew`](./docs/GUIDE.md#10-upgrading-from-envlock)) |
 
 `envlock` is the old name of this project. It gets no more updates or security fixes.
