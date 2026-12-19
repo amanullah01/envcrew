@@ -10,13 +10,13 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.4.0 Prepared — Wave 9 (FEAT-18) merged to main; Next: tag v0.4.0` |
+| **Current Phase** | `v0.4.0` released on GitHub and crates.io on `2026-12-19`; no feature in progress |
 | **Features Completed** | `18 / 18` (`100%`) — *`FEAT-01`..`FEAT-18` merged* |
 | **Tasks Completed** | `62 / 62` (`100%`) — *`TASK-01-01`..`TASK-18-03` completed* |
 | **Test Cases Passed** | `65 / 65` (`100%`) — `TC-01-01`..`TC-18-03` `PASSED`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
 | **Current / Next Feature to Start** | `None` — all planned features are completed |
 | **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | Merge the `v0.4.0` release PR, then create and push the annotated tag `v0.4.0` |
+| **Current / Next Task to Resume** | `None` |
 | **Required Feature Branch** | `N/A` |
 | **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), and `v0.4.0` (`FEAT-18`) on `main`. |
 | **Last Updated** | `2026-12-19` |
