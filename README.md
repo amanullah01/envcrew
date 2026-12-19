@@ -56,7 +56,7 @@ envcrew --version
 
 ### Debian / Ubuntu (`.deb`)
 
-Available from the first release after `v0.4.1`.
+Available from `v0.5.0`.
 
 ```bash
 # x86_64 (for ARM64, replace amd64 with arm64)
