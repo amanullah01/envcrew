@@ -199,7 +199,7 @@ impl ParsedEnv {
     }
 }
 
-/// Parses a `.env` or `.env.example` document losslessly, accepting LF and CRLF.
+/// Parses a `.env` or `.env.example` document losslessly, accepting LF, CRLF and lone CR.
 pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
     let normalized = normalize_input(input);
     let lexed = lex(&normalized)?;
@@ -210,16 +210,20 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
     })
 }
 
-/// Strips an optional UTF-8 BOM and converts CRLF to LF. The output is allocated
-/// once up front so no partial copy of the secrets escapes zeroization.
+/// Strips an optional UTF-8 BOM and converts CRLF and lone CR to LF. Common
+/// `.env` loaders end a line at a lone CR, so an assignment after one must be
+/// seen here too. The output is allocated once up front so no partial copy of
+/// the secrets escapes zeroization.
 fn normalize_input(input: &str) -> Zeroizing<String> {
     let without_bom = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let mut out = Zeroizing::new(String::with_capacity(without_bom.len()));
-    for (idx, part) in without_bom.split("\r\n").enumerate() {
+    for (idx, part) in without_bom.split('\r').enumerate() {
         if idx > 0 {
             out.push('\n');
+            out.push_str(part.strip_prefix('\n').unwrap_or(part));
+        } else {
+            out.push_str(part);
         }
-        out.push_str(part);
     }
     out
 }
@@ -252,26 +256,25 @@ fn lex(normalized: &str) -> Result<Lexed, EnvParseError> {
         }
 
         let ws_end = count_horizontal_ws(line_str.as_bytes());
-        let leading_ws = sanitize_no_cr(&line_str[..ws_end]);
+        let leading_ws = line_str[..ws_end].to_string();
         let rest = &line_str[ws_end..];
 
         if rest.starts_with('#') {
-            let clean_rest = sanitize_no_cr(rest);
-            if let Some(scrubbed) = scrub_commented_assignment(&leading_ws, &clean_rest) {
+            if let Some(scrubbed) = scrub_commented_assignment(&leading_ws, rest) {
                 // A commented-out multiline value continues on the next lines.
-                let item_end = commented_value_end(normalized, line_end, &clean_rest);
+                let item_end = commented_value_end(normalized, line_end, rest);
                 line += normalized[line_end..item_end].matches('\n').count();
                 items.push((EnvItem::Comment(scrubbed), pos..item_end));
                 pos = advance_past_line(bytes, item_end, &mut line);
                 continue;
             } else {
-                if contains_suspicious_credential(&clean_rest) {
+                if contains_suspicious_credential(rest) {
                     suspicious_comments.push(SuspiciousComment {
                         line: start_line,
-                        is_section_header: is_section_header(&clean_rest),
+                        is_section_header: is_section_header(rest),
                     });
                 }
-                let comment = EnvItem::Comment(format!("{leading_ws}{clean_rest}"));
+                let comment = EnvItem::Comment(format!("{leading_ws}{rest}"));
                 items.push((comment, pos..line_end));
             }
             pos = advance_past_line(bytes, line_end, &mut line);
@@ -661,14 +664,13 @@ fn scan_single_quoted(
 }
 
 fn parse_trailing_after_quote(tail: &str, line: usize) -> Result<Option<String>, EnvParseError> {
-    let clean_tail = sanitize_no_cr(tail);
-    let ws = count_horizontal_ws(clean_tail.as_bytes());
-    let after_ws = &clean_tail[ws..];
+    let ws = count_horizontal_ws(tail.as_bytes());
+    let after_ws = &tail[ws..];
     if after_ws.is_empty() {
         Ok(None)
     } else if after_ws.starts_with('#') {
         if ws > 0 {
-            Ok(Some(clean_tail))
+            Ok(Some(tail.to_string()))
         } else {
             Ok(Some(format!(" {after_ws}")))
         }
@@ -688,7 +690,7 @@ fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
             }
         } else if b == b'#' {
             if let Some(start) = ws_run_start {
-                return Some(sanitize_no_cr(&raw_val[start..]));
+                return Some(raw_val[start..].to_string());
             }
         } else {
             ws_run_start = None;
@@ -696,14 +698,6 @@ fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
     }
 
     None
-}
-
-fn sanitize_no_cr(s: &str) -> String {
-    if s.contains('\r') {
-        s.replace('\r', "")
-    } else {
-        s.to_string()
-    }
 }
 
 const SUSPICIOUS_COMMENT_PREFIXES: &[&str] = &[
@@ -1066,6 +1060,20 @@ PORT=3000 # app port
         assert!(!crlf_example.contains("3000"));
     }
 
+    // TC-03-03 / #64: a lone `\r` is a line break, as in common dotenv loaders.
+    #[test]
+    fn tc_03_03_bare_cr_is_a_line_break() {
+        let lf = "# c\nA=1\n\nB=\"x\ny\" # n\nC=3\n";
+        let cr = lf.replace('\n', "\r");
+        assert_eq!(parse_env(&cr), parse_env(lf));
+        assert_eq!(*canonicalize(&cr), *canonicalize(lf));
+        assert_eq!(*canonicalize("A=1\r\r\nB=2"), "A=1\n\nB=2\n");
+
+        let err = parse_env("A=1\rhunter2\n").expect_err("second line has no `=`");
+        assert_eq!(err, EnvParseError::MissingEquals { line: 2 });
+        assert!(!err.to_string().contains("hunter2"));
+    }
+
     // TC-03-04: Secret-safe syntax error reporting (`INV-SEC-08`).
     #[test]
     fn tc_03_04_secret_safe_error_reporting() {
@@ -1385,6 +1393,29 @@ LAST=1
             "# Shared\nNEW=1\nAPI_KEY=shared_2\n# Database\nexport DB_PASSWORD='mine'\n\
              # DB_PASSWORD=older_mine\nMULTI_LOCAL=\"line1\nAPI_KEY=inside_quotes\nline3\" # note\nURL=u2\n"
         );
+    }
+
+    // TC-17-01 / #64: a lone `\r` ends a line, so it cannot hide a local key.
+    #[test]
+    fn tc_17_01_bare_cr_cannot_hide_local_keys() {
+        for input in [
+            "A=1\rDB_PASSWORD=mine\rB=2\n",
+            "A=1\r\r\nDB_PASSWORD=mine\nB=2\n",
+            "# note\rDB_PASSWORD=mine\nB=2\n",
+            "A='1'\rDB_PASSWORD='mine'\rB=2",
+            "A=1\r# DB_PASSWORD='mine\r# mine'\rB=2\r",
+        ] {
+            let stripped = strip(input);
+            assert!(!stripped.contains("mine"), "{input:?} -> {stripped:?}");
+            assert!(stripped.ends_with("B=2\n") && !stripped.contains('\r'));
+            assert_eq!(
+                assigned_keys(input, &["DB_PASSWORD"]).expect("keys"),
+                vec!["DB_PASSWORD"]
+            );
+        }
+
+        let (merged, _) = merge("A=1\rDB_PASSWORD=theirs\n", Some("DB_PASSWORD=mine\r"));
+        assert_eq!(merged, "DB_PASSWORD=mine\nA=1\nMULTI_LOCAL=\n");
     }
 
     #[test]

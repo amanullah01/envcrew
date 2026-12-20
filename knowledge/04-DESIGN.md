@@ -239,7 +239,7 @@ pub struct EnvProfile {
 
 A standard `dotenv` loader discards comments, blank lines, and ordering. `envcrew` implements a **lossless tokenizing parser** that preserves exact structural fidelity while extracting ordered keys, scrubbing commented-out secrets, and stripping secret values safely:
 
-1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys.
+1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys. A lone `\r` is also a line break, including inside quoted values, because common `.env` loaders treat it as one; otherwise it could hide a `local_keys` assignment (issue #64).
 2. **AST / Entry Representation:**
    ```rust
    #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,7 +277,7 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envcre
 
 ### 3.2 `src/env_parser.rs` API, `EnvParseError` & Wave 8 `local_keys` / Comment Extensions (`FEAT-17`)
 
-* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` to `\n`, scrubs commented-out assignments, tracks suspicious kept-comment line numbers, and parses into `ParsedEnv { items, trailing_newline, suspicious_comment_lines }`.
+* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` and lone `\r` to `\n`, scrubs commented-out assignments, tracks suspicious kept-comment line numbers, and parses into `ParsedEnv { items, trailing_newline, suspicious_comment_lines }`.
 * **Wave 8 Suspicious-Comment & `strict_example` Extensions (`FEAT-17` / `N8`):**
   * Expands `SUSPICIOUS_COMMENT_PREFIXES` with `sk-proj-`, `sk-svcacct-`, `sk-ant-`, `rk_test_`, `AIza`, `SG.`, `xapp-`, `xoxa-`, `ghs_`, `ghu_`, `ghr_`, `npm_`, `pypi-`, `ASIA`, `hf_`, `dop_v1_`, `whsec_`, plus structured JWT (`eyJ[A-Za-z0-9_-]{10,}\.eyJ`) and URI userinfo (`://[^/\s:]*:[^/\s]+@`, so `redis://:pass@host` with no user name is caught) credential checks. A token character must follow each prefix, so prose such as `ASIA region` is not flagged (emitting line-number-only warnings, `INV-SEC-08`).
   * `to_example_string_with_mode(keep_inline_comments: bool, strip_prose_comments: bool)`: when `strip_prose_comments` (`--strip-comments` or `profile.strict_example`) is `true` (`lock` then ignores `--keep-inline-comments`), drops `EnvItem::Comment` lines unless trimmed text starts with `# ---` or `## ` (preserving clean section dividers while eliminating free-text comment secret leaks).
