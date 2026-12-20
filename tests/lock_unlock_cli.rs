@@ -1811,3 +1811,110 @@ fn tc_17_01_removed_local_key_without_value_is_still_remembered() {
         .failure()
         .stderr(predicate::str::contains("DB_PASSWORD"));
 }
+
+/// Regression (#94): every way a local value used to reach a committed file.
+#[test]
+fn tc_17_01_comments_and_odd_quotes_do_not_share_local_values() {
+    let separators = "invisible line separator";
+    for (text, refused_with) in [
+        ("# note\u{2028}DB_PASSWORD=alice_pw\n", Some(separators)),
+        ("A=1 # note\u{2029}DB_PASSWORD=alice_pw\n", Some(separators)),
+        ("DB_PASSWORD=`x\nalice_pw=2`\n", Some("backtick")),
+        ("A=1 # DB_PASSWORD=alice_pw\n", Some("names a `local_keys`")),
+        ("# old: DB_PASSWORD=alice_pw\n", None),
+        ("# DB_PASSWORD: alice_pw\n", None),
+        ("# DB_PASSWORD='a\n\n# alice_pw'\n", None),
+        ("# A='x\n# DB_PASSWORD='alice_pw'\n", None),
+    ] {
+        let repo = DevRepo::with_local_keys();
+        let text = format!("API_KEY=shared\n{text}");
+        repo.write(".env", &text);
+        let result = repo.lock(&["--keep-inline-comments"]);
+        let result = match refused_with {
+            Some(reason) => result
+                .failure()
+                .stderr(predicate::str::contains(reason).and(predicate::str::contains("line 2"))),
+            None => result.success(),
+        };
+        let out = result.get_output();
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("alice_pw"));
+        }
+        if refused_with.is_some() {
+            assert!(!repo.root.path().join(".env.enc").exists());
+            assert!(!repo.root.path().join(".env.example").exists());
+            continue;
+        }
+        assert!(!repo.decrypted().contains("alice_pw"), "{text:?}");
+        assert!(!repo.read(".env.example").contains("alice_pw"), "{text:?}");
+        // The comment stays in the developer's own file.
+        repo.unlock(&[]).success();
+        assert!(repo.read(".env").starts_with(&text), "{text:?}");
+    }
+}
+
+// TC-17-02 / #94: kept inline comments get the credential warning too.
+#[test]
+fn tc_17_02_kept_inline_comment_warns_about_credentials() {
+    let repo = DevRepo::new(|_| {});
+    repo.write(".env", "A=1\nB=2 # sk_live_abc\n");
+    repo.lock(&[])
+        .success()
+        .stderr(predicate::str::contains("credential pattern").not());
+    repo.lock(&["--keep-inline-comments"]).success().stderr(
+        predicate::str::contains("line(s) 2 ").and(predicate::str::contains("sk_live").not()),
+    );
+}
+
+// TC-17-02 / #94: a push that turns `strict_example` off must not publish
+// comments unnoticed.
+#[test]
+fn tc_17_02_removed_strict_example_needs_confirmation() {
+    let repo = DevRepo::new(|profile| profile.strict_example = true);
+    let set_strict = |strict: bool| {
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.root.path()).expect("load");
+        cfg.env.get_mut("dev").expect("dev").strict_example = strict;
+        cfg.save_to_dir(repo.root.path()).expect("save");
+    };
+    let run = |command: &str, args: &[&str], answer: &str| {
+        envcrew_cmd(repo.root.path())
+            .arg(command)
+            .args(args)
+            .write_stdin(answer.to_string())
+            .assert()
+    };
+
+    // Having only run `unlock` is enough to remember the setting.
+    repo.push_shared("A=1\n");
+    repo.unlock(&[]).success();
+    set_strict(false);
+
+    // Nothing to publish: no question, but the setting stays remembered.
+    run("lock", &["--yes"], "").success();
+    repo.write(".env", "# db password is hunter2\nA=1\n");
+    let example = repo.read(".env.example");
+    for (args, answer) in [(&[][..], ""), (&[][..], "n\n"), (&["--yes"][..], "y\n")] {
+        run("lock", args, answer).code(1).stderr(
+            predicate::str::contains("strict_example")
+                .and(predicate::str::contains("hunter2").not()),
+        );
+        assert_eq!(repo.read(".env.example"), example);
+    }
+    run("lock", &["--yes", "--strip-comments"], "").success();
+    run("trust", &["--status"], "")
+        .code(1)
+        .stdout(predicate::str::contains("STRICT EXAMPLE REMOVED"));
+
+    run("lock", &[], "y\n").success();
+    assert!(repo.read(".env.example").contains("hunter2"));
+    run("lock", &["--yes"], "").success();
+
+    // `envcrew trust` approves the removal for scripts.
+    set_strict(true);
+    run("lock", &["--yes"], "").success();
+    set_strict(false);
+    run("lock", &["--yes"], "").failure();
+    run("trust", &["--yes"], "").success();
+    run("trust", &["--status"], "").success();
+    run("lock", &["--yes"], "").success();
+}

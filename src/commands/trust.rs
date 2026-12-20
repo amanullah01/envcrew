@@ -345,6 +345,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                 "LOCAL KEY REMOVED".red().bold()
             )?;
         }
+        let strict_example_removed = report.pinned_strict_example && !profile.strict_example;
+        if strict_example_removed {
+            writeln!(
+                stdout,
+                "  [{}] the next lock would write your comments to the example file",
+                "STRICT EXAMPLE REMOVED".red().bold()
+            )?;
+        }
         if report.diffs.is_empty() {
             writeln!(stdout, "  (no recipients)")?;
         } else {
@@ -403,7 +411,10 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             }
         }
 
-        if report.has_unapproved_changes() || !removed_local_keys.is_empty() {
+        if report.has_unapproved_changes()
+            || !removed_local_keys.is_empty()
+            || strict_example_removed
+        {
             bail!(
                 "local trust store for environment `{env}` has unapproved changes (run `envcrew trust --env={env}` to review and approve)"
             );
@@ -430,8 +441,10 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     }
 
     let removed_local_keys = report.removed_local_keys(&profile.local_keys);
+    let strict_example_removed = report.pinned_strict_example && !profile.strict_example;
     if !report.has_unapproved_changes()
         && removed_local_keys.is_empty()
+        && !strict_example_removed
         && report.had_prior_record
         && report.pinned_file.is_some()
         && report.pinned_encrypted.is_some()
@@ -506,6 +519,13 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             removed_local_keys.join(", ")
         )?;
     }
+    if strict_example_removed {
+        writeln!(
+            stderr,
+            "{} `strict_example` is no longer set for `{env}`\n  after approval, `envcrew lock` writes your comments to the unencrypted example file",
+            "warning:".yellow().bold()
+        )?;
+    }
 
     for diff in &report.diffs {
         if let RecipientTrustDiff::KeyChanged {
@@ -539,6 +559,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         || !removed_diffs.is_empty()
         || !report.path_changes.is_empty()
         || !removed_local_keys.is_empty()
+        || strict_example_removed
         || !report.had_prior_record
         || report.pinned_file.is_none()
         || report.pinned_encrypted.is_none()
@@ -578,6 +599,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         config_dir,
     )
     .context("failed to record `local_keys` in local trust store")?;
+    trust::remember_strict_example(
+        repo_root,
+        env,
+        profile.strict_example,
+        strict_example_removed,
+        config_dir,
+    )
+    .context("failed to record `strict_example` in local trust store")?;
 
     writeln!(
         stdout,

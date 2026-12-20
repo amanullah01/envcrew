@@ -38,6 +38,20 @@ pub enum EnvParseError {
     /// Non-comment text appeared after a closing quote on the same line.
     #[error("line {line}: unexpected characters after closing quote")]
     UnexpectedTrailingContent { line: usize },
+
+    /// A value opened a backtick quote without closing it on the same line.
+    /// Loaders disagree on where such a value ends, so any reading could leak it.
+    #[error("line {line}: value opens a backtick quote that does not close on the same line (use single or double quotes instead)")]
+    UnclosedBacktick { line: usize },
+
+    /// `local_keys` is set and the file contains U+2028 or U+2029, which some
+    /// loaders treat as a line break and others do not.
+    #[error("line {line}: contains an invisible line separator (U+2028 or U+2029), which can hide a `local_keys` value; remove it")]
+    UnicodeLineSeparator { line: usize },
+
+    /// The comment after a shared value names a `local_keys` variable.
+    #[error("line {line}: the comment after the value names a `local_keys` variable; remove it, or move it to its own line, which is never shared")]
+    LocalKeyInInlineComment { line: usize },
 }
 
 /// A single structural item in a parsed `.env` or `.env.example` file.
@@ -72,12 +86,20 @@ pub struct ParsedEnv {
     suspicious_comments: Vec<SuspiciousComment>,
 }
 
-/// Location of a kept full-line comment that looks like it holds a credential.
+/// Location of a comment that looks like it holds a credential.
 /// Never stores the comment text (`INV-SEC-08`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SuspiciousComment {
     line: usize,
-    is_section_header: bool,
+    kind: CommentKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommentKind {
+    Prose,
+    SectionHeader,
+    /// After a value on the same line.
+    Inline,
 }
 
 impl ParsedEnv {
@@ -112,19 +134,24 @@ impl ParsedEnv {
     /// that match high-confidence credential/secret patterns.
     #[must_use]
     pub fn scan_suspicious_comment_lines(&self) -> Vec<usize> {
-        self.scan_suspicious_comment_lines_with_mode(false)
+        self.scan_suspicious_comment_lines_with_mode(false, false)
     }
 
     /// Like [`Self::scan_suspicious_comment_lines`], limited to the comments that
-    /// [`Self::to_example_string_with_mode`] keeps for `strip_prose_comments`.
+    /// [`Self::to_example_string_with_mode`] keeps for the same arguments.
     #[must_use]
     pub fn scan_suspicious_comment_lines_with_mode(
         &self,
+        keep_inline_comments: bool,
         strip_prose_comments: bool,
     ) -> Vec<usize> {
         self.suspicious_comments
             .iter()
-            .filter(|comment| comment.is_section_header || !strip_prose_comments)
+            .filter(|comment| match comment.kind {
+                CommentKind::Prose => !strip_prose_comments,
+                CommentKind::SectionHeader => true,
+                CommentKind::Inline => keep_inline_comments,
+            })
             .map(|comment| comment.line)
             .collect()
     }
@@ -210,6 +237,60 @@ pub fn parse_env(input: &str) -> Result<ParsedEnv, EnvParseError> {
     })
 }
 
+/// Like [`parse_env`], without the prose comments that name one of
+/// `local_keys`, because they may hold its value (`FEAT-17`). Scrubbed
+/// commented-out assignments stay.
+pub fn parse_env_for_example(
+    input: &str,
+    local_keys: &BTreeSet<&str>,
+) -> Result<ParsedEnv, EnvParseError> {
+    let normalized = normalize_input(input);
+    let Lexed {
+        mut items,
+        mut suspicious_comments,
+    } = lex(&normalized)?;
+    items.retain(|(item, range)| {
+        let EnvItem::Comment(text) = item else {
+            return true;
+        };
+        // Only scrubbed text still reads as an assignment.
+        let is_scrubbed =
+            parse_commented_assignment(text.trim_start_matches([' ', '\t'])).is_some();
+        let keep = is_scrubbed || !names_any(text, local_keys);
+        if !keep {
+            let line = line_at(&normalized, range.start);
+            suspicious_comments.retain(|comment| comment.line != line);
+        }
+        keep
+    });
+    Ok(ParsedEnv {
+        items: items.into_iter().map(|(item, _)| item).collect(),
+        trailing_newline: normalized.ends_with('\n'),
+        suspicious_comments,
+    })
+}
+
+/// 1-based line number of byte offset `pos`.
+fn line_at(normalized: &str, pos: usize) -> usize {
+    1 + normalized[..pos].matches('\n').count()
+}
+
+/// Whether `text` contains one of `keys` as a whole variable name.
+fn names_any(text: &str, keys: &BTreeSet<&str>) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| keys.contains(word))
+}
+
+/// Refuses U+2028 and U+2029 anywhere in the document.
+fn reject_unicode_line_separators(normalized: &str) -> Result<(), EnvParseError> {
+    match normalized.find(['\u{2028}', '\u{2029}']) {
+        Some(pos) => Err(EnvParseError::UnicodeLineSeparator {
+            line: line_at(normalized, pos),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Strips an optional UTF-8 BOM and converts CRLF and lone CR to LF. Common
 /// `.env` loaders end a line at a lone CR, so an assignment after one must be
 /// seen here too. The output is allocated once up front so no partial copy of
@@ -271,7 +352,11 @@ fn lex(normalized: &str) -> Result<Lexed, EnvParseError> {
                 if contains_suspicious_credential(rest) {
                     suspicious_comments.push(SuspiciousComment {
                         line: start_line,
-                        is_section_header: is_section_header(rest),
+                        kind: if is_section_header(rest) {
+                            CommentKind::SectionHeader
+                        } else {
+                            CommentKind::Prose
+                        },
                     });
                 }
                 let comment = EnvItem::Comment(format!("{leading_ws}{rest}"));
@@ -318,11 +403,28 @@ fn lex(normalized: &str) -> Result<Lexed, EnvParseError> {
                     parse_trailing_after_quote(&normalized[close_after..close_line_end], line)?;
                 (comment, close_line_end)
             }
+            Some(b'`') => {
+                let after_open = &normalized[first_val_pos + 1..line_end];
+                let close = find_closing_quote(after_open, '`')
+                    .ok_or(EnvParseError::UnclosedBacktick { line: start_line })?;
+                let comment = extract_unquoted_inline_comment(&after_open[close + 1..]);
+                (comment, line_end)
+            }
             _ => {
                 let comment = extract_unquoted_inline_comment(&normalized[val_start..line_end]);
                 (comment, line_end)
             }
         };
+        if inline_comment
+            .as_deref()
+            .is_some_and(contains_suspicious_credential)
+        {
+            // `line` is the last line of a multiline value here.
+            suspicious_comments.push(SuspiciousComment {
+                line,
+                kind: CommentKind::Inline,
+            });
+        }
 
         let entry = EnvItem::Entry {
             leading_ws,
@@ -348,14 +450,33 @@ struct Segment<'a> {
     key: Option<String>,
     /// `true` for an active `KEY=VALUE` assignment.
     is_entry: bool,
+    /// Comment after the value of an active assignment.
+    inline_comment: Option<String>,
+    /// 1-based number of the last source line.
+    last_line: usize,
 }
 
 impl Segment<'_> {
-    /// Whether this is an active or commented-out assignment of a local key.
+    /// Whether this assigns a local key, or is a comment that names one: a
+    /// comment such as `# old: KEY=value` may hold the developer's own value.
     fn is_local(&self, local_keys: &BTreeSet<&str>) -> bool {
-        self.key
+        if self.is_entry {
+            self.assigns(local_keys)
+        } else {
+            names_any(self.raw, local_keys)
+        }
+    }
+
+    /// Whether this is an active or commented-out assignment of one of `keys`.
+    fn assigns(&self, keys: &BTreeSet<&str>) -> bool {
+        self.key.as_deref().is_some_and(|key| keys.contains(key))
+    }
+
+    /// Whether the comment after the value names one of `keys`.
+    fn inline_comment_names(&self, keys: &BTreeSet<&str>) -> bool {
+        self.inline_comment
             .as_deref()
-            .is_some_and(|key| local_keys.contains(key))
+            .is_some_and(|comment| names_any(comment, keys))
     }
 
     /// Identity used to align two documents: assignments match by name, so a
@@ -375,16 +496,27 @@ fn split_segments(normalized: &str) -> Result<Vec<Segment<'_>>, EnvParseError> {
         .items
         .into_iter()
         .map(|(item, range)| {
+            let last_line = line_at(normalized, range.end);
             let raw = &normalized[range];
-            let (key, is_entry) = match item {
-                EnvItem::Entry { key, .. } => (Some(key), true),
+            let (key, is_entry, inline_comment) = match item {
+                EnvItem::Entry {
+                    key,
+                    inline_comment,
+                    ..
+                } => (Some(key), true, inline_comment),
                 EnvItem::Comment(_) => {
                     let parsed = parse_commented_assignment(raw.trim_start_matches([' ', '\t']));
-                    (parsed.map(|c| c.key.to_string()), false)
+                    (parsed.map(|c| c.key.to_string()), false, None)
                 }
-                EnvItem::BlankLine => (None, false),
+                EnvItem::BlankLine => (None, false, None),
             };
-            Segment { raw, key, is_entry }
+            Segment {
+                raw,
+                key,
+                is_entry,
+                inline_comment,
+                last_line,
+            }
         })
         .collect();
     Ok(segments)
@@ -413,31 +545,60 @@ pub fn canonicalize(input: &str) -> Zeroizing<String> {
     out
 }
 
+/// Shared content returned by [`strip_local_keys_for_encryption`]. Holds
+/// secrets, so it deliberately has no `Debug` implementation (`INV-SEC-08`).
+pub struct SharedContent {
+    pub text: Zeroizing<String>,
+    /// 1-based lines of left-out comments that name a local key but are not a
+    /// plain commented-out assignment of it.
+    pub omitted_comment_lines: Vec<usize>,
+}
+
 /// Removes every assignment of a `local_keys` variable, including multiline
-/// quoted values and commented-out assignments, so per-developer values never
-/// reach `.env.enc` (`FEAT-17`). Everything else is kept, LF-normalized.
+/// quoted values, commented-out assignments and comments that name one, so
+/// per-developer values never reach `.env.enc` (`FEAT-17`). Everything else is
+/// kept, LF-normalized. Content that could still hide a local value is an error.
 pub fn strip_local_keys_for_encryption(
     input: &str,
     local_keys: &BTreeSet<&str>,
-) -> Result<Zeroizing<String>, EnvParseError> {
+) -> Result<SharedContent, EnvParseError> {
     let normalized = normalize_input(input);
-    let segments = split_segments(&normalized)?;
-    let shared: Vec<&str> = segments
-        .iter()
-        .filter(|segment| !segment.is_local(local_keys))
-        .map(|segment| segment.raw)
-        .collect();
-    Ok(render_segments(&shared))
+    reject_unicode_line_separators(&normalized)?;
+    let mut shared = Vec::new();
+    let mut omitted_comment_lines = Vec::new();
+    for segment in &split_segments(&normalized)? {
+        if segment.is_local(local_keys) {
+            if !segment.assigns(local_keys) {
+                let extra_lines = segment.raw.matches('\n').count();
+                omitted_comment_lines.push(segment.last_line - extra_lines);
+            }
+        } else if segment.inline_comment_names(local_keys) {
+            return Err(EnvParseError::LocalKeyInInlineComment {
+                line: segment.last_line,
+            });
+        } else {
+            shared.push(segment.raw);
+        }
+    }
+    Ok(SharedContent {
+        text: render_segments(&shared),
+        omitted_comment_lines,
+    })
 }
 
-/// Returns the `keys` assigned in `input`, including commented-out assignments.
-pub fn assigned_keys<'k>(input: &str, keys: &[&'k str]) -> Result<Vec<&'k str>, EnvParseError> {
+/// Returns the `keys` assigned in `input` or named in one of its comments.
+pub fn mentioned_keys<'k>(input: &str, keys: &[&'k str]) -> Result<Vec<&'k str>, EnvParseError> {
     let normalized = normalize_input(input);
+    reject_unicode_line_separators(&normalized)?;
     let segments = split_segments(&normalized)?;
-    let assigned: BTreeSet<&str> = segments.iter().filter_map(|s| s.key.as_deref()).collect();
     Ok(keys
         .iter()
-        .filter(|key| assigned.contains(**key))
+        .filter(|key| {
+            let key = BTreeSet::from([**key]);
+            segments
+                .iter()
+                .any(|segment| segment.is_local(&key) || segment.inline_comment_names(&key))
+        })
         .copied()
         .collect())
 }
@@ -772,45 +933,64 @@ fn parse_commented_assignment(comment_rest: &str) -> Option<CommentedAssignment<
 
 /// End of a commented-out assignment whose first line ends at `line_end`.
 ///
-/// When its value opens a quote that a directly following comment line closes,
-/// the end of that line; otherwise `line_end`.
+/// When its value opens a quote that a following comment line closes, the end
+/// of that line; otherwise `line_end`. Blank lines may be part of the value. A
+/// following assignment that opens the same quote starts a new value, so the
+/// open one ends before it.
 fn commented_value_end(normalized: &str, line_end: usize, first_line: &str) -> usize {
-    let Some(assignment) = parse_commented_assignment(first_line) else {
+    let Some((quote, after_open)) = commented_open_quote(first_line) else {
         return line_end;
     };
-    let value = assignment.value.trim_start();
-    let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
-        return line_end;
-    };
-    if closes_quote(&value[1..], quote) {
+    if find_closing_quote(after_open, quote).is_some() {
         return line_end;
     }
-    let mut end = line_end;
+    let mut pos = line_end;
+    let mut last_comment_end = line_end;
     for raw in normalized[line_end..].split('\n').skip(1) {
-        if !raw.trim_start().starts_with('#') {
+        pos += 1 + raw.len();
+        let text = raw.trim_start();
+        if text.is_empty() {
+            continue;
+        }
+        if !text.starts_with('#') {
             break;
         }
-        end += 1 + raw.len();
-        if closes_quote(raw, quote) {
-            return end;
+        if commented_open_quote(text).is_some_and(|(next_quote, _)| next_quote == quote) {
+            return last_comment_end;
         }
+        if find_closing_quote(raw, quote).is_some() {
+            return pos;
+        }
+        last_comment_end = pos;
     }
     line_end
 }
 
-/// Whether `text` contains `quote`, ignoring backslash escapes in double quotes.
-fn closes_quote(text: &str, quote: char) -> bool {
+/// The quote that starts the value of a commented-out assignment, and the rest
+/// of the line after it.
+fn commented_open_quote(comment: &str) -> Option<(char, &str)> {
+    let value = parse_commented_assignment(comment)?.value.trim_start();
+    let quote = value
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    Some((quote, &value[1..]))
+}
+
+/// Position of the first `quote` in `text`, ignoring backslash escapes in
+/// double and backtick quotes.
+fn find_closing_quote(text: &str, quote: char) -> Option<usize> {
     let mut escaped = false;
-    for c in text.chars() {
+    for (idx, c) in text.char_indices() {
         if escaped {
             escaped = false;
-        } else if c == '\\' && quote == '"' {
+        } else if c == '\\' && quote != '\'' {
             escaped = true;
         } else if c == quote {
-            return true;
+            return Some(idx);
         }
     }
-    false
+    None
 }
 
 /// Scrubs commented-out `KEY=VALUE` / `export KEY=VALUE` assignments immediately
@@ -826,7 +1006,7 @@ fn scrub_commented_assignment(leading_ws: &str, comment_rest: &str) -> Option<St
     Some(format!("{leading_ws}{hash_and_ws}{export_prefix}{key}="))
 }
 
-/// Returns `true` if a kept full-line comment contains a known secret prefix, a
+/// Returns `true` if a comment contains a known secret prefix, a
 /// JWT, or a URI with an embedded password.
 fn contains_suspicious_credential(comment: &str) -> bool {
     SUSPICIOUS_COMMENT_PREFIXES
@@ -1336,6 +1516,7 @@ LAST=1
         let set = keys.iter().map(String::as_str).collect();
         strip_local_keys_for_encryption(input, &set)
             .expect("strip")
+            .text
             .to_string()
     }
 
@@ -1409,7 +1590,7 @@ LAST=1
             assert!(!stripped.contains("mine"), "{input:?} -> {stripped:?}");
             assert!(stripped.ends_with("B=2\n") && !stripped.contains('\r'));
             assert_eq!(
-                assigned_keys(input, &["DB_PASSWORD"]).expect("keys"),
+                mentioned_keys(input, &["DB_PASSWORD"]).expect("keys"),
                 vec!["DB_PASSWORD"]
             );
         }
@@ -1436,7 +1617,9 @@ LAST=1
     fn tc_17_01_split_and_merge_errors_never_leak_values() {
         let bad = "A=1\nDB_PASSWORD='hunter2";
         let set = BTreeSet::from(["DB_PASSWORD"]);
-        let strip_err = strip_local_keys_for_encryption(bad, &set).expect_err("unclosed");
+        let strip_err = strip_local_keys_for_encryption(bad, &set)
+            .err()
+            .expect("unclosed");
         let local_err = merge_decrypted_with_local_keys("A=1", Some(bad), &local_keys())
             .expect_err("bad local file");
         let enc_err =
@@ -1503,7 +1686,7 @@ B=2
         );
         assert_eq!(parsed.scan_suspicious_comment_lines(), vec![4, 5]);
         assert_eq!(
-            parsed.scan_suspicious_comment_lines_with_mode(true),
+            parsed.scan_suspicious_comment_lines_with_mode(false, true),
             vec![4]
         );
         let only_prose = parse_env("# hunter2\n").expect("parse");
@@ -1545,5 +1728,111 @@ A=1
         // A quote that never closes must not swallow unrelated comments.
         let open = "# A=\"x\n# prose\nB=1\n";
         assert_eq!(generate_example(open).expect("ok"), "# A=\n# prose\nB=\n");
+    }
+
+    // TC-17-01 / #94: comments that name a local key never leave the machine,
+    // but stay in the developer's own file.
+    #[test]
+    fn tc_17_01_comments_naming_local_keys_are_not_shared() {
+        for comment in [
+            "# old: DB_PASSWORD=mine",
+            "# DB_PASSWORD: mine",
+            "# DB_PASSWORD is mine",
+            "# OTHER=x DB_PASSWORD=mine",
+            "## DB_PASSWORD mine",
+            // Commented-out values with blank lines or a stray open quote.
+            "# DB_PASSWORD='a\n\n# mine'",
+            "# DB_PASSWORD=`a\n# mine`",
+            "# A='x\n# DB_PASSWORD='mine'",
+            "# A='x\n# DB_PASSWORD='b\n# mine'",
+            "# DB_PASSWORD='a\n# mine\n# B='x'",
+        ] {
+            let input = format!("S=1\n{comment}\nT=2\nDB_PASSWORD=\nMULTI_LOCAL=\n");
+            let shared = strip(&input);
+            assert!(!shared.contains("mine"), "{comment:?} -> {shared:?}");
+            assert!(shared.starts_with("S=1\n") && shared.ends_with("T=2\n"));
+            let set = BTreeSet::from(["DB_PASSWORD"]);
+            for strict in [false, true] {
+                let example = parse_env_for_example(&input, &set)
+                    .expect("parse")
+                    .to_example_string_with_mode(true, strict);
+                assert!(!example.contains("mine"), "{comment:?} -> {example:?}");
+            }
+            assert_eq!(merge(&shared, Some(&input)).0, input);
+            assert_eq!(
+                mentioned_keys(&input.replace("\nDB_PASSWORD=\n", "\n"), &["DB_PASSWORD"]),
+                Ok(vec!["DB_PASSWORD"])
+            );
+        }
+
+        // Other names and ordinary comments are untouched.
+        let other = "# MY_DB_PASSWORD and DB_PASSWORD_2\nA=1 # db_password\n";
+        assert_eq!(strip(other), other);
+
+        // Left-out comments are reported by line, plain old values are not.
+        let input = "# DB_PASSWORD=x\nM='a\nb'\n# DB_PASSWORD sk-proj-abc\n# sk-proj-abc\n";
+        let set = BTreeSet::from(["DB_PASSWORD"]);
+        let shared = strip_local_keys_for_encryption(input, &set).expect("strip");
+        assert_eq!(shared.omitted_comment_lines, vec![4]);
+        let parsed = parse_env_for_example(input, &set).expect("parse");
+        assert_eq!(parsed.scan_suspicious_comment_lines(), vec![5]);
+        assert_eq!(
+            parsed.to_example_string(),
+            "# DB_PASSWORD=\nM=\n# sk-proj-abc\n"
+        );
+    }
+
+    // TC-17-01 / #94: content that could hide a local value is refused.
+    #[test]
+    fn tc_17_01_ambiguous_content_is_refused_without_leaking() {
+        let set = BTreeSet::from(["DB_PASSWORD"]);
+        for (input, expected) in [
+            (
+                "S=1\n# note\u{2028}DB_PASSWORD=mine\n",
+                EnvParseError::UnicodeLineSeparator { line: 2 },
+            ),
+            (
+                "S=1 # note\u{2029}DB_PASSWORD=mine\n",
+                EnvParseError::UnicodeLineSeparator { line: 1 },
+            ),
+            (
+                "S='a\nb' # DB_PASSWORD=mine\n",
+                EnvParseError::LocalKeyInInlineComment { line: 2 },
+            ),
+            (
+                "S=1\nDB_PASSWORD=`x\nmine=2`\n",
+                EnvParseError::UnclosedBacktick { line: 2 },
+            ),
+        ] {
+            let err = strip_local_keys_for_encryption(input, &set)
+                .err()
+                .expect("refused");
+            assert_eq!(err, expected);
+            assert!(!format!("{err} {err:?}").contains("mine"));
+        }
+        // Without `local_keys`, only the backtick matters.
+        assert!(parse_env("# a\u{2028}b\nA=1\n").is_ok());
+        assert!(generate_example("A=`x\nmine=2`\n").is_err());
+    }
+
+    // TC-03-02 / #94: a backtick value is quoted, so ` #` inside is no comment.
+    #[test]
+    fn tc_03_02_backtick_values_on_one_line() {
+        let input = "A=`x # y` # note\nB=`it\\` # z`\nC=a`b\nD=``\n";
+        assert_eq!(
+            generate_example_with_options(input, true).expect("parse"),
+            "A= # note\nB=\nC=\nD=\n"
+        );
+    }
+
+    // TC-17-02 / #94: inline comments are scanned when they are kept.
+    #[test]
+    fn tc_17_02_kept_inline_comments_are_scanned() {
+        let parsed = parse_env("A=sk_live_x\nB='a\nb' # sk_live_x\n# sk_live_y\n").expect("parse");
+        assert_eq!(
+            parsed.scan_suspicious_comment_lines_with_mode(true, false),
+            vec![3, 4]
+        );
+        assert_eq!(parsed.scan_suspicious_comment_lines(), vec![4]);
     }
 }
