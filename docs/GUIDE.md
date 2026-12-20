@@ -17,6 +17,7 @@ This guide walks you through everything you need to start using `envcrew` with y
 9. [Troubleshooting & Common Mistakes](#9-troubleshooting--common-mistakes)
 10. [Upgrading from `envlock`](#10-upgrading-from-envlock)
 11. [Uninstalling `envcrew`](#11-uninstalling-envcrew)
+12. [Upgrading to a New Version](#12-upgrading-to-a-new-version)
 
 ---
 
@@ -501,6 +502,10 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `GitHub refused to return keys for @user (HTTP 429)` (or `403`) | GitHub is probably limiting requests from your network. | Wait a few minutes and try again, or ask your teammate for their `.pub` file and run `envcrew add path/to/key.pub`. |
 | `envcrew add @user` skips a key (`ecdsa-*` or `sk-*`) | GitHub account only has ECDSA or hardware-backed `sk-*` keys, which `age` SSH encryption does not support. | Generate an `ssh-ed25519` key (`ssh-keygen -t ed25519`) and add it to GitHub, or use a native `age` key. |
 | ``found `.envlock.toml`, but `envlock` is now `envcrew` `` | The repository was set up with the old `envlock` version. | Follow [Upgrading from `envlock`](#10-upgrading-from-envlock). |
+| `failed to parse .envcrew.toml at line ...` | The file has a syntax error, or a setting that is misspelled or in the wrong section. | Fix the line shown. `sign`, `local_keys` and `strict_example` belong in `[env.<name>]`. |
+| `.envcrew.toml is a symlink` or `refusing to ... through symlink` | `envcrew` does not read or write its files through links, because a link can point outside the repository. | Replace the link with the file itself. |
+| `ENVCREW_CONFIG_DIR must be an absolute path` | A relative folder would put your local trust store inside the project, where a commit could change it. | Set an absolute path. See [Upgrading to `0.6.0`](#upgrading-to-060). |
+| `another envcrew process is using the trust store` | Another `envcrew` command kept the trust store locked for more than 10 seconds. | Wait for it to finish, or stop it if it hangs, then try again. Do not delete `trusted.toml.lock`; it stays there and is harmless. |
 | `envcrew init` says no local SSH key found | You don't have `~/.ssh/id_ed25519.pub` or `id_rsa.pub` yet. | Generate one with `ssh-keygen -t ed25519`, or pass `--key <path-or-key>` explicitly. |
 | `the pre-commit hook does not protect this repository yet: core.hooksPath in ...` | Husky or another tool told Git to run hooks from a different folder, so Git ignores `.git/hooks/pre-commit`. | Add the line that `envcrew` prints to your own `pre-commit` hook (with Husky: `.husky/pre-commit`), then run `envcrew init --hook` again to check it. The line does nothing for teammates who have not installed the hook. `envcrew` reads the repository, global and `/etc/gitconfig` settings; it does not see a system file in another place or settings from environment variables. |
 | `git commit` blocked by `envcrew` pre-commit hook | A plaintext `.env`/`.ENV` or `.env.*` file (including renames or non-ASCII paths) was staged, a staged `.env*.enc` file is not complete `age` armor, or a staged `.env*.example` file contains a value. | Unstage it with `git reset HEAD -- <file>`, run `envcrew lock`, and stage the encrypted `.env*.enc` + `.env*.example` instead. For a hand-written example file, empty the values (`KEY=`); defaults can go in a comment. Run `envcrew init --hook` to upgrade older hooks. |
@@ -600,3 +605,18 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
    > If the folder contains `key.txt`, that is a **private key**. Back it up first, or you may lose access to secrets locked for it.
 
 Leave `.envcrew.toml`, `.env*.enc`, `.env*.enc.sig` and `.env*.example` in the repository if your team still uses `envcrew`. If you are leaving the team, ask someone to follow [Offboarding a Teammate Safely](#7-offboarding-a-teammate-safely).
+
+---
+
+## 12. Upgrading to a New Version
+
+Run the [install commands](../README.md#installation) again. The new version replaces the old one. The [changelog](../CHANGELOG.md) lists all changes.
+
+### Upgrading to `0.6.0`
+
+Encrypted files and signatures do not change, so teammates can upgrade at different times. Check these points first:
+
+1. **Unknown settings.** `.envcrew.toml` stops loading if it has a setting that `envcrew` does not know, such as `sign = true` at the top of the file. The error names the line. Move the setting into the right `[env.<name>]` section or delete it.
+2. **Symlink.** If `.envcrew.toml` is a symlink, replace it with the file itself.
+3. **Paths.** Rename folders in `.envcrew.toml` paths that end in a dot or space. Environment names cannot start with `envcrew-tmp`.
+4. **Relative `ENVCREW_CONFIG_DIR`.** Use an absolute path. Delete the `envcrew` folder that the old setting created in your project. If it contains `key.txt`, that is a **private key**: move it somewhere safe outside the project first. Then run `envcrew trust --env <ENV>` again for each environment. For signed environments, also allow the signers again with `--require-signature --allow-signer <ALIAS_OR_FP>`. A relative `XDG_CONFIG_HOME` is ignored, so the same steps apply.

@@ -1,7 +1,7 @@
 # `envcrew` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.5.2 Security fixes (Wave 9 Completed)`
+> **Project Version:** `v0.6.0 Security fixes (Wave 9 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,7 +10,7 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.5.2` released on GitHub and crates.io on `2026-12-20`; no feature in progress |
+| **Current Phase** | `v0.6.0` release prepared (security fixes); no feature in progress |
 | **Features Completed** | `18 / 18` (`100%`) — *`FEAT-01`..`FEAT-18` merged* |
 | **Tasks Completed** | `62 / 62` (`100%`) — *`TASK-01-01`..`TASK-18-03` completed* |
 | **Test Cases Passed** | `65 / 65` (`100%`) — `TC-01-01`..`TC-18-03` `PASSED`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
@@ -18,7 +18,7 @@
 | **Recommended Model Tier (Next Feature)** | `N/A` |
 | **Current / Next Task to Resume** | `None` |
 | **Required Feature Branch** | `N/A` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1` and `v0.5.2` (security fixes) on `main`. |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes) on `main`. |
 | **Last Updated** | `2026-12-20` |
 
 ---

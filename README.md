@@ -122,6 +122,8 @@ cargo install envcrew --locked
 
 Run the install commands again. The new version replaces the old one.
 
+Coming from `0.5.2` or older? Read [Upgrading to `0.6.0`](./docs/GUIDE.md#upgrading-to-060) first, because some configurations are now refused.
+
 ### Uninstalling
 
 Run `envcrew unlock` first in any repository whose `.env` values you still need.
@@ -381,7 +383,7 @@ recipients = ["aman", "prod-ci"]
 sign = true   # optional: `envcrew lock --env prod` always writes .env.prod.enc.sig
 ```
 
-Rules enforced on load: `version` must be `1`; environment names and file suffixes must be single-token `1..=32` `[A-Za-z0-9_-]` strings (zero dots, blocking multi-extension names and executable/web/config suffixes such as `php*`, `phtml`, `js`, `html`, `sh`, `conf`, `enc`, `example`, `sig`, `tmp`); `file`/`encrypted`/`example` must be unique relative paths inside the repository matching `.env` / `.env.<suffix>`, `.env.enc` / `.env.<suffix>.enc`, and `.env.example` / `.env.<suffix>.example`, and `file` cannot target HTTP public web-root directories (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) while monorepo app folders (`apps/web/.env`, `services/api/.env.staging`) remain allowed; every alias in `[env.*].recipients` must exist in `[recipients]`; unknown settings are errors, at the top level and under `[env.*]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
+Rules enforced on load: `version` must be `1`; environment names and file suffixes must be single-token `1..=32` `[A-Za-z0-9_-]` strings (zero dots, blocking multi-extension names and executable/web/config suffixes such as `php*`, `phtml`, `js`, `html`, `sh`, `conf`, `enc`, `example`, `sig`, `tmp`); `file`/`encrypted`/`example` must be unique relative paths inside the repository matching `.env` / `.env.<suffix>`, `.env.enc` / `.env.<suffix>.enc`, and `.env.example` / `.env.<suffix>.example`, and `file` cannot target HTTP public web-root directories (`public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, `static`) while monorepo app folders (`apps/web/.env`, `services/api/.env.staging`) remain allowed; no folder or file name in a path may end in a dot or space; `.envcrew.toml` must not be a symlink; every alias in `[env.*].recipients` must exist in `[recipients]`; unknown settings are errors, at the top level and under `[env.*]`. `dev` defaults to `.env` / `.env.enc` / `.env.example`; any other `<name>` defaults to `.env.<name>` / `.env.<name>.enc`. CRLF input is accepted; output is always LF.
 
 ---
 
