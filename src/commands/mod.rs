@@ -9,7 +9,7 @@ pub mod trust;
 pub mod unlock;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -105,6 +105,49 @@ fn shown_alias(alias: &str) -> String {
     }
 }
 
+/// Like [`shown_alias`], for a list entry or another place where a plain alias
+/// needs no backticks.
+fn listed_alias(alias: &str) -> String {
+    if is_plain_alias(alias) {
+        alias.to_string()
+    } else {
+        escaped_debug(alias)
+    }
+}
+
+/// Ask the operator to type `alias` to approve its changed key. The quoted form
+/// that the prompt shows for an unusual alias is accepted too.
+fn confirm_key_change<R: BufRead, W: Write>(
+    alias: &str,
+    reader: &mut R,
+    stdout: &mut W,
+) -> Result<()> {
+    let listed = listed_alias(alias);
+    let prompt = if is_plain_alias(alias) {
+        format!("'{alias}'")
+    } else {
+        listed.clone()
+    };
+    write!(
+        stdout,
+        "Type alias {prompt} to confirm key change (anything else aborts): "
+    )?;
+    stdout.flush()?;
+
+    let mut answer = String::new();
+    let bytes_read = reader
+        .read_line(&mut answer)
+        .context("failed to read confirmation from stdin")?;
+    let answer = answer.trim();
+    if bytes_read == 0 || (answer != alias && answer != listed) {
+        bail!(
+            "aborted — key change for {} was not confirmed",
+            shown_alias(alias)
+        );
+    }
+    Ok(())
+}
+
 /// Command that revokes the key `fingerprint`, which this machine binds to
 /// `alias`. Names the fingerprint when the alias is not safe to paste.
 fn revoke_command(env: &str, alias: &str, fingerprint: &str) -> String {
@@ -135,6 +178,10 @@ struct AliasKeys {
     trusted: BTreeSet<String>,
     /// Listed for the alias in the untrusted `.envcrew.toml`.
     config: Option<String>,
+    /// Bound only to other aliases by the local trust store. If `.envcrew.toml` lists
+    /// such a key for the alias, a push may have put a teammate's key there, so
+    /// neither revoke it nor suggest a command for it.
+    foreign: BTreeSet<String>,
     /// Fingerprint to aliases, for the other recipients in `.envcrew.toml`.
     others: BTreeMap<String, Vec<String>>,
 }
@@ -151,8 +198,15 @@ impl AliasKeys {
                 .filter_map(|record| record.recipients.get(alias).cloned())
                 .collect(),
             config: None,
+            foreign: BTreeSet::new(),
             others: BTreeMap::new(),
         };
+        keys.foreign = records
+            .values()
+            .flat_map(|record| record.recipients.values())
+            .filter(|bound| !keys.trusted.contains(*bound))
+            .cloned()
+            .collect();
         for (name, key) in config.iter().flat_map(|config| &config.recipients) {
             let Ok(fingerprint) = crypto::compute_fingerprint(key) else {
                 continue;
@@ -174,11 +228,12 @@ impl AliasKeys {
     }
 
     /// The key in `.envcrew.toml`, unless the local trust store binds the alias to
-    /// another one. Then a push may have listed a teammate's key for the alias.
+    /// another key, or the key to another alias. Then a push may have listed a
+    /// teammate's key for the alias.
     fn own_config_key(&self) -> Option<&String> {
-        self.config
-            .as_ref()
-            .filter(|key| self.trusted.is_empty() || self.trusted.contains(*key))
+        self.config.as_ref().filter(|key| {
+            self.trusted.contains(*key) || (self.trusted.is_empty() && !self.foreign.contains(*key))
+        })
     }
 
     /// Whether `record` trusts the alias, also through a `v1` entry, which has no
@@ -188,6 +243,17 @@ impl AliasKeys {
             || self
                 .own_config_key()
                 .is_some_and(|fingerprint| record.legacy_fingerprints.contains(fingerprint))
+    }
+
+    /// Like [`Self::is_trusted_in`], but also for a key that local trust binds to
+    /// another alias. Only for advice to lock again, which revokes nobody.
+    fn may_be_trusted_in(&self, record: &EnvTrustRecord, alias: &str) -> bool {
+        self.is_trusted_in(record, alias)
+            || (self.trusted.is_empty()
+                && self
+                    .config
+                    .as_ref()
+                    .is_some_and(|fingerprint| record.legacy_fingerprints.contains(fingerprint)))
     }
 }
 
@@ -217,6 +283,10 @@ fn warn_remaining_trust(
         } else {
             format!("`.envcrew.toml` lists {fingerprint} for `{alias}`, but your local trust store does not; that key")
         };
+        let is_suspect = keys.foreign.contains(*fingerprint);
+        let suspect_advice = format!(
+            "check whose key it is before you revoke it (`git log -p .envcrew.toml` shows who listed it for `{alias}`)"
+        );
         let rights = match (
             record.allowed_signers.contains(*fingerprint),
             record.legacy_fingerprints.contains(*fingerprint),
@@ -227,9 +297,19 @@ fn warn_remaining_trust(
             (false, false) => None,
         };
         if let Some(rights) = rights {
+            let advice = if is_suspect {
+                suspect_advice.clone()
+            } else {
+                let condition = if is_trusted {
+                    "if it should not"
+                } else {
+                    "check whose key it is, and if it should not"
+                };
+                format!("{condition}, run `envcrew trust --env={env} --revoke={fingerprint}`")
+            };
             writeln!(
                 stderr,
-                "{} {source} {rights} `{env}`; if it should not, run `envcrew trust --env={env} --revoke={fingerprint}`",
+                "{} {source} {rights} `{env}`; {advice}",
                 "warning:".yellow().bold()
             )?;
         }
@@ -240,18 +320,19 @@ fn warn_remaining_trust(
                 && *other != alias
                 && !(reported.contains(other) && listed.is_some_and(|names| names.contains(other)))
         }) {
-            // A push can list anyone's key for `alias`, so do not assume it is theirs.
-            let advice = if is_trusted {
-                "if it should not be"
+            let advice = if is_suspect {
+                suspect_advice.clone()
             } else {
-                "check whose key it is, and if it should not be trusted"
+                format!(
+                    "if it should not be, run `{}`",
+                    revoke_command(env, other, fingerprint)
+                )
             };
             writeln!(
                 stderr,
-                "{} {source} is still a trusted recipient of `{env}` as {}; {advice}, run `{}`",
+                "{} {source} is still a trusted recipient of `{env}` as {}; {advice}",
                 "warning:".yellow().bold(),
-                shown_alias(other),
-                revoke_command(env, other, fingerprint)
+                shown_alias(other)
             )?;
         }
     }
