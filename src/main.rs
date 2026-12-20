@@ -1,5 +1,6 @@
 use std::process::ExitCode;
 
+use anstream::eprintln;
 use clap::Parser;
 use envcrew::cli::Cli;
 use owo_colors::OwoColorize;

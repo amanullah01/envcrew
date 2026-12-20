@@ -176,7 +176,7 @@ All commands that need the config, including `init` and `check`, exit `1` when t
   6. **`local_keys` Merge & Overwrite Guard (`FEAT-07`, `FEAT-17`):**
      * When `[env.<ENV>].local_keys` is configured, merges decrypted shared entries with the developer's existing values for `local_keys` from `paths.file` inside a `Zeroizing` buffer (writing `KEY=` + a `stderr` note listing missing key names when unset). Local lines keep their position. Adding only empty entries for unset keys does not prompt. Shared values found for `local_keys` are ignored with a warning, or refused when the signature was verified. Stops without writing, even with `--force`, when the existing file cannot be parsed.
      * Compares `paths.file` against the target output bytes: if identical, re-tightens `0o600` permissions and reports up-to-date (so local-only `local_keys` edits never trigger false overwrite prompts); if different, prompts `[y/N]` unless `--force` is passed.
-  7. Writes plaintext `.env` atomically via sibling `<filename>.envcrew-tmp` (`create_new(true)`, `0o600` on Unix, `sync_all()`, `rename()`, refusing symlinks) (`FEAT-13`).
+  7. Writes plaintext `.env` atomically via sibling `<filename>.envcrew-tmp-<pid>-<n>` (`create_new(true)`, `0o600` on Unix, `sync_all()`, `rename()`, refusing symlinks) (`FEAT-13`).
 
 ---
 

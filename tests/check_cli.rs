@@ -474,3 +474,36 @@ recipients = ["ci"]
             );
     }
 }
+
+#[allow(deprecated)] // `age::x25519::Identity::generate`
+#[test]
+fn errors_and_warnings_have_color_only_where_it_is_wanted() {
+    let dir = TempDir::new().expect("tempdir");
+    let run = |args: &[&str], var: Option<(&str, &str)>| {
+        let mut cmd = Command::cargo_bin("envcrew").expect("envcrew binary built");
+        cmd.current_dir(dir.path())
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env("HOME", dir.path())
+            .env("ENVCREW_CONFIG_DIR", dir.path().join("cfg"))
+            .envs(var)
+            .args(args);
+        let output = cmd.output().expect("run");
+        String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
+    };
+    let key = age::x25519::Identity::generate().to_public().to_string();
+
+    // `lock` fails in `main`, while `init` and `add` print their own styled lines.
+    for args in [
+        &["lock"][..],
+        &["init", "--yes", "--name", "me", "--key", &key],
+        &["add", &key, "--yes", "--name", "me"],
+    ] {
+        let piped = run(args, None);
+        assert!(!piped.is_empty() && !piped.contains('\x1b'), "{piped:?}");
+        let off = run(args, Some(("NO_COLOR", "1")));
+        assert!(!off.contains('\x1b'), "{off:?}");
+        let forced = run(args, Some(("CLICOLOR_FORCE", "1")));
+        assert!(forced.contains("\x1b["), "{forced:?}");
+    }
+}

@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Errors, warnings and other messages have no color codes when the output is not a terminal, such as in CI logs, or when `NO_COLOR` is set ([#64](https://github.com/amanullah01/envcrew/issues/64)).
+- Commands that run at the same time no longer lose each other's changes to the local trust store. If another command keeps it busy for more than 10 seconds, the command stops with an error ([#64](https://github.com/amanullah01/envcrew/issues/64)).
+
 ### Security
 
+- Commands that run at the same time no longer share a temporary file. Before, two `envcrew lock --sign` commands could leave an encrypted file and a signature that did not match. `lock` and `unlock` also delete temporary files with secrets that an earlier crash left behind ([#64](https://github.com/amanullah01/envcrew/issues/64)).
+- Private keys and decrypted values are no longer copied to memory that is not wiped while `envcrew` recognizes a key or decrypts a file ([#64](https://github.com/amanullah01/envcrew/issues/64)).
+- `.envcrew.toml` is refused when it is a symlink, also for reading. Replace the link with the file itself ([#64](https://github.com/amanullah01/envcrew/issues/64)).
+- Paths in `.envcrew.toml` with a folder or file name that ends in a dot or space are refused. Windows ignores these characters, so `public./.env` could write secrets to `public`. Environment names that start with `envcrew-tmp` are refused too, because temporary files use them ([#64](https://github.com/amanullah01/envcrew/issues/64)).
 - `.envcrew.toml` with an unknown setting outside `[env.<name>]` is refused, with the line number. Before, `sign = true` at the top of the file or a misspelled `[envs.prod]` was ignored, so a protection could be off without notice. If your file stops loading, move the setting into the right `[env.<name>]` section or delete it ([#96](https://github.com/amanullah01/envcrew/issues/96)).
 - A relative `ENVCREW_CONFIG_DIR` is refused and a relative `XDG_CONFIG_HOME` is ignored. Before, the local trust store was written inside the project, where a commit could change who is trusted. If you used a relative path, delete the `envcrew` folder it created in your project, then run `envcrew trust` again. Approved recipients, allowed signers and remembered protections do not move to the new folder ([#96](https://github.com/amanullah01/envcrew/issues/96)).
 - `cargo audit` also runs every week and before each release. Before, a new advisory was noticed only on the next push or pull request ([#96](https://github.com/amanullah01/envcrew/issues/96)).

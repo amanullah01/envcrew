@@ -126,7 +126,7 @@ pub fn resolve_signing_key_path(
         )?),
         (None, Some(raw)) => match raw.to_str().map(str::trim) {
             Some("") => None,
-            Some(text) if text.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-") => {
+            Some(text) if crypto::starts_with_ignore_case(text, "AGE-SECRET-KEY-") => {
                 return Err(SigningError::UnsupportedSigningKey(
                     "the `age` X25519 key in ENVCREW_IDENTITY".to_string(),
                 ));

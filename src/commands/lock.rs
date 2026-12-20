@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::config::EnvcrewConfig;
 use crate::env_parser::SharedContent;
+use crate::fs_util::{self, Access, TempFile};
 use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, git_index, trust};
@@ -85,8 +86,8 @@ pub fn run_with_signing_options(
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
     let stdin = io::stdin();
     let mut reader = stdin.lock();
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
     run_in_with_io_and_signing_options(
         &cwd,
         None,
@@ -117,8 +118,8 @@ pub fn run_in_with_options(
 ) -> Result<()> {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
     run_in_with_io_and_options(
         repo_root,
         config_dir,
@@ -298,6 +299,9 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             });
         }
     };
+
+    // An `unlock` that crashed may have left a copy of the secrets.
+    fs_util::remove_stale_temp_files(&paths.file);
 
     // Remove per-developer values and generate `.env.example` before prompting or
     // writing `.env.enc` so syntax errors abort cleanly.
@@ -697,6 +701,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         .map(|(path, text)| StagedFile::new(path, text.as_bytes(), "example"))
         .transpose()?;
 
+    // Two locks at once could otherwise mix one's encrypted file with the other's
+    // signature. The files are already staged, so this is held only for the
+    // renames. Without a writable config folder, go on as before.
+    let commit_lock = trust::StoreLock::acquire(config_dir).ok();
     staged_encrypted.commit()?;
     replace_companions(staged_signature, staged_example, &signature_path, stderr).with_context(
         || {
@@ -707,6 +715,8 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             )
         },
     )?;
+    // The trust store functions below take the same lock.
+    drop(commit_lock);
     if signature.is_none() && signature_required {
         writeln!(
             stderr,
@@ -871,11 +881,11 @@ fn replace_companions<E: Write>(
     example.map_or(Ok(()), StagedFile::commit)
 }
 
-/// New content for `target`, synced to a sibling `.tmp` file. `commit` renames it
-/// into place; dropping it without a commit deletes the temporary file.
+/// New content for `target`, synced to a temporary file next to it. `commit`
+/// renames it into place; dropping it without a commit deletes it.
 struct StagedFile {
     target: PathBuf,
-    tmp: PathBuf,
+    temp: TempFile,
     kind: &'static str,
 }
 
@@ -887,50 +897,32 @@ impl StagedFile {
 
     fn write(target: &Path, contents: &[u8], kind: &'static str) -> Result<Self> {
         reject_unless_replaceable(target)?;
-        let file_name = target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| anyhow!("invalid target filename `{}`", target.display()))?;
-        let tmp = target.with_file_name(format!("{file_name}.tmp"));
-        if fs::symlink_metadata(&tmp).is_ok() {
-            reject_unless_replaceable(&tmp)?;
-            fs::remove_file(&tmp)?;
-        }
-
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        // From here on, dropping `staged` cleans up the temporary file.
-        let staged = Self {
+        remove_legacy_temp_file(target)?;
+        Ok(Self {
             target: target.to_path_buf(),
-            tmp,
+            temp: TempFile::write(target, contents, Access::Default)?,
             kind,
-        };
-        let written = file.write_all(contents).and_then(|()| file.sync_all());
-        drop(file);
-        written?;
-        Ok(staged)
+        })
     }
 
     fn commit(self) -> Result<()> {
+        let Self { target, temp, kind } = self;
         // The target may have been swapped since it was staged.
-        reject_unless_replaceable(&self.target)
-            .and_then(|()| fs::rename(&self.tmp, &self.target).map_err(Into::into))
-            .with_context(|| {
-                format!(
-                    "failed to write {} file `{}`",
-                    self.kind,
-                    self.target.display()
-                )
-            })
+        reject_unless_replaceable(&target)
+            .and_then(|()| temp.commit().map_err(Into::into))
+            .with_context(|| format!("failed to write {kind} file `{}`", target.display()))
     }
 }
 
-impl Drop for StagedFile {
-    fn drop(&mut self) {
-        // After a commit there is nothing left to remove.
-        let _ = fs::remove_file(&self.tmp);
+/// Remove the `<target>.tmp` that a crash of version 0.5.2 or older left behind.
+fn remove_legacy_temp_file(target: &Path) -> Result<()> {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let legacy = target.with_file_name(name);
+    reject_unless_replaceable(&legacy)?;
+    match fs::remove_file(&legacy) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
     }
 }
 
@@ -993,6 +985,27 @@ mod tests {
         assert!(fs::symlink_metadata(&target).expect("meta").is_symlink());
         assert_eq!(fs::read_to_string(&outside).expect("read"), "keep");
         assert!(!dir.path().join(".env.enc.sig.tmp").exists());
+    }
+
+    // TC-16-02
+    #[test]
+    fn files_are_replaced_only_while_no_other_lock_is_replacing_them() {
+        let (dir, cfg_dir, _identity) = setup_age_repo();
+        fs::write(dir.path().join(".env"), "KEY=val\n").expect("write .env");
+        let encrypted = dir.path().join(".env.enc");
+        let lock = || run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", true);
+        lock().expect("first lock");
+        let before = fs::read(&encrypted).expect("read");
+
+        let other = trust::StoreLock::acquire(Some(cfg_dir.path())).expect("hold");
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| lock().map_err(|err| format!("{err:#}")));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert_eq!(fs::read(&encrypted).expect("read"), before);
+            drop(other);
+            waiting.join().expect("join").expect("lock");
+        });
+        assert_ne!(fs::read(&encrypted).expect("read"), before);
     }
 
     fn setup_age_repo() -> (TempDir, TempDir, age::x25519::Identity) {

@@ -80,8 +80,8 @@ pub fn run_in_with_signers(
     let env_signers = std::env::var_os(signing::ENVCREW_ALLOWED_SIGNERS_VAR);
 
     let stdin = io::stdin();
-    let stdout = io::stdout();
-    let stderr = io::stderr();
+    let stdout = anstream::stdout();
+    let stderr = anstream::stderr();
     let mut stdin_lock = stdin.lock();
     let mut stdout_lock = stdout.lock();
     let mut stderr_lock = stderr.lock();
@@ -117,8 +117,8 @@ pub fn run_in_with_home(
     force: bool,
 ) -> Result<()> {
     let stdin = io::stdin();
-    let stdout = io::stdout();
-    let stderr = io::stderr();
+    let stdout = anstream::stdout();
+    let stderr = anstream::stderr();
     let mut stdin_lock = stdin.lock();
     let mut stdout_lock = stdout.lock();
     let mut stderr_lock = stderr.lock();

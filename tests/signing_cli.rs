@@ -1796,3 +1796,26 @@ fn a_legacy_record_of_a_teammates_key_is_not_revoked() {
             .stderr(predicate::str::contains(expected));
     }
 }
+
+/// Each lock must replace the encrypted file and its signature as a pair.
+#[test]
+fn concurrent_signed_locks_leave_a_matching_pair() {
+    let f = Fixture::new();
+    f.lock_signed();
+    for round in 0..15 {
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| f.lock_signed());
+            }
+        });
+        let output = f.unlock("cfg", &[]).output().expect("unlock");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "round {round}: {stderr}");
+    }
+    let leftovers: Vec<_> = fs::read_dir(f.repo.path())
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .filter(|name| name.to_string_lossy().contains("tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

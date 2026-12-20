@@ -70,8 +70,8 @@ pub fn run_in_with_options(
 ) -> Result<()> {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
     run_in_with_config_and_io_options(
         repo_root,
         None,
