@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew remove` warns when the same key is still a recipient under another alias ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 - `envcrew remove` and `envcrew trust --revoke` list allowed signers that match no recipient your machine trusts, so a changed or unreadable `.envcrew.toml` cannot hide a key that can still sign. They also warn when your machine still trusts the same key under another alias, and list keys still trusted through a record from an old version. Text in a pushed alias is quoted, so it cannot pass for a part of the warning ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 - The signing instructions in `README.md` and `docs/GUIDE.md` explain that a signed file from another repository with the same signer and environment name is accepted, and how to limit this ([#60](https://github.com/amanullah01/envcrew/issues/60)).
+- A lone carriage return (`\r`) in a `.env` file now ends a line, as it does for common `.env` loaders. Before, `envcrew lock` did not see an assignment after one, so it could encrypt and share a `local_keys` value. A file with text after a lone `\r` that is not an assignment is now refused, with the line number. If your `.env` had such line endings and you use `local_keys`, lock again and rotate any local secret that was shared ([#64](https://github.com/amanullah01/envcrew/issues/64)).
 
 ## [0.5.1] - 2026-12-20
 

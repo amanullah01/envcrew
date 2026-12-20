@@ -1580,6 +1580,23 @@ fn tc_17_01_local_keys_never_encrypted_and_survive_unlock() {
     assert_eq!(file_mode(&repo.root.path().join(".env")), 0o600);
 }
 
+/// Regression (#64): a lone `\r` hid the local assignment after it from the parser.
+#[test]
+fn tc_17_01_bare_cr_does_not_share_local_keys() {
+    let repo = DevRepo::with_local_keys();
+    repo.write(".env", "API_KEY=shared_1\rDB_PASSWORD=alice_pw\n");
+    repo.lock(&[]).success();
+    assert_eq!(repo.decrypted(), "API_KEY=shared_1\n");
+    assert!(repo.read(".env.example").contains("DB_PASSWORD="));
+
+    // A teammate's pushed file cannot replace the local value either.
+    repo.push_shared("API_KEY=shared_2\rDB_PASSWORD=pushed_pw\n");
+    repo.unlock(&["--force"]).success();
+    let env = repo.read(".env");
+    assert!(env.contains("API_KEY=shared_2\n") && env.contains("DB_PASSWORD=alice_pw\n"));
+    assert!(!env.contains("pushed_pw"));
+}
+
 #[test]
 fn tc_17_01_fresh_clone_gets_empty_local_keys_and_a_note() {
     let repo = DevRepo::with_local_keys();
