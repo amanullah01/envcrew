@@ -597,8 +597,7 @@ fn tc_12_03_git_hook_hardening_blocks_bypass_vectors_in_real_repo() {
 
     let hook_path = repo.path().join(".git/hooks/pre-commit");
     let hook_src = fs::read_to_string(&hook_path).expect("read installed hook");
-    assert!(hook_src.contains("core.quotePath=false"));
-    assert!(hook_src.contains("--diff-filter=ACMR"));
+    assert!(hook_src.contains("--name-only -z --diff-filter=ACMRT"));
     assert!(hook_src.contains("LC_ALL=C"));
     assert!(hook_src.contains("-----BEGIN AGE ENCRYPTED FILE-----"));
 

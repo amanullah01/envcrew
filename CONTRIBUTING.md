@@ -35,6 +35,7 @@ No OpenSSL or C toolchain is needed: TLS uses `rustls`.
 | `src/crypto.rs` | `age` encryption, recipient allowlist, identity discovery, `0600` writer |
 | `src/github.rs` | GitHub `.keys` fetcher (the only module allowed to use the network) |
 | `src/git.rs` | `.gitignore` guard and pre-commit hook installer |
+| `src/git_config.rs` | Finds `core.hooksPath` in Git configuration files |
 | `src/trust.rs` | Out-of-repo local recipient fingerprint trust store (`trusted.toml`) |
 | `src/diff.rs` | Key drift analysis |
 | `tests/` | Black-box CLI tests, E2E lifecycle suite, and static security audit |

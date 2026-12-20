@@ -72,6 +72,7 @@ envcrew/
 │   ├── env_parser.rs            # Lossless LF/CRLF .env parser, comment sanitizer, `local_keys` Zeroizing split/merge (FEAT-17)
 │   ├── github.rs                # Fetch & filter https://github.com/<user>.keys (ONLY network module)
 │   ├── git.rs                   # Hierarchical .gitignore guard & hardened LF pre-commit hook (FEAT-14, FEAT-17)
+│   ├── git_config.rs            # Read-only core.hooksPath lookup in Git configuration (FEAT-05)
 │   ├── gitignore.rs             # .gitignore matching exactly as Git does (FEAT-14)
 │   ├── git_index.rs             # Read-only Git index check: is the plaintext file tracked? (FEAT-16)
 │   ├── trust.rs                 # Out-of-repo alias-bound TOFU trust store v2 (`trusted.toml`, 0600) (FEAT-11, FEAT-15)
@@ -98,7 +99,7 @@ envcrew/
   * `crypto.rs` -> pure cryptographic & secure file-permission routines (zero network dependencies).
   * `signing.rs` *(Wave 8: `FEAT-16`)* -> pure-Rust OpenSSH `SSHSIG` detached ciphertext signing & verification depending on `ssh-key` and `crypto.rs` fingerprint helpers (zero network or shell dependencies).
   * `github.rs` -> depends on `reqwest` and `crypto.rs` (for key validation & SHA-256 fingerprint computation).
-  * `git.rs` -> filesystem helper for hierarchical `.gitignore` verification (matching in `gitignore.rs`, `FEAT-14`) and `.git/hooks/pre-commit` (zero network or crypto dependencies).
+  * `git.rs` -> filesystem helper for hierarchical `.gitignore` verification (matching in `gitignore.rs`, `FEAT-14`) and `.git/hooks/pre-commit` (zero network or crypto dependencies); `git_config.rs` finds `core.hooksPath` without running Git.
   * `git_index.rs` -> read-only, in-process Git index parser telling `lock` / `unlock` whether a plaintext file is tracked (zero dependencies, network or shell).
   * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution; zero network or crypto dependencies).
   * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.

@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod diff;
 pub mod env_parser;
 pub mod git;
+pub mod git_config;
 pub mod git_index;
 pub mod github;
 pub mod gitignore;

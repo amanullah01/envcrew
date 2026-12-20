@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew remove` and `envcrew trust --revoke` no longer read the trust store again after saving. An error there could hide the instructions to re-encrypt and rotate ([#88](https://github.com/amanullah01/envcrew/issues/88)).
 - `envcrew add --name` and `envcrew init --name` refuse names with invisible or control characters. Before, they saved a `.envcrew.toml` that could not be loaded again ([#88](https://github.com/amanullah01/envcrew/issues/88)).
 - Suggested commands can be pasted safely when an alias has unusual characters or an environment name starts with `-` ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- `envcrew init --hook` works in a subfolder of a repository, in a `git worktree` and in a submodule. If the hook cannot be installed, it stops before writing any file ([#95](https://github.com/amanullah01/envcrew/issues/95)).
 
 ### Security
 
@@ -36,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commented-out values in quotes are recognized when they contain blank lines or follow another unclosed quote ([#94](https://github.com/amanullah01/envcrew/issues/94)).
 - `envcrew lock --keep-inline-comments` also warns about comments after a value that look like they contain a credential ([#94](https://github.com/amanullah01/envcrew/issues/94)).
 - Your machine remembers `strict_example`. If it is later turned off in `.envcrew.toml`, `lock` asks before it writes your comments to the example file. `--yes` does not skip this; approve it with `envcrew trust`, or pass `--strip-comments` ([#94](https://github.com/amanullah01/envcrew/issues/94)).
+- **Run `envcrew init --hook` again in every repository** to get the fixes below. The installed hook does not update itself ([#95](https://github.com/amanullah01/envcrew/issues/95)).
+- The pre-commit hook checks files whose path contains `"`, `\`, a tab or another control character. Before, a plaintext `.env` in such a folder could be committed ([#95](https://github.com/amanullah01/envcrew/issues/95)).
+- The pre-commit hook checks a plaintext file that replaces a tracked symlink ([#95](https://github.com/amanullah01/envcrew/issues/95)).
+- The pre-commit hook treats a lone `\r` in an example file as a line break, so it can no longer hide a value after a comment ([#95](https://github.com/amanullah01/envcrew/issues/95)).
+- `envcrew init --hook` warns when `core.hooksPath` makes Git ignore the hook, as with Husky, and prints the line to add to your own hook. Before, it reported success ([#95](https://github.com/amanullah01/envcrew/issues/95)).
 
 ## [0.5.1] - 2026-12-20
 
