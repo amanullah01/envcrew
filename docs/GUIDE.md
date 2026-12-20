@@ -414,6 +414,11 @@ Your own machine also remembers: after you sign or verify an environment once, i
 - **A signer rotates their key:** approving the new key stops the old one from signing. Allow the new one with `--allow-signer <alias>`.
 - **Your team stops signing on purpose:** `envcrew trust --env prod --allow-unsigned`.
 
+A signature does not say which repository or version a file belongs to. Someone with push access could restore an older signed `prod` file, or copy one from another repository where the same person signs `prod`. To limit this:
+
+- Protect the branch you deploy from, and review every change to `.env*.enc` and `.env*.enc.sig`.
+- If you sign `prod` in several repositories, use a separate signing key for each one. Add it as a recipient, allow only that key on the server, and sign with `envcrew lock --env prod --sign -i <key>`.
+
 ---
 
 ## 7. Offboarding a Teammate Safely
