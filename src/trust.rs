@@ -48,9 +48,13 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Error)]
 pub enum TrustError {
     #[error(
-        "could not determine user configuration directory (set `{ENVCREW_CONFIG_DIR_VAR}` or `XDG_CONFIG_HOME`)"
+        "could not determine user configuration directory (set `{ENVCREW_CONFIG_DIR_VAR}` to an absolute path)"
     )]
     NoConfigDir,
+    /// A relative folder would put the trust store inside the project, where a
+    /// commit could change who is trusted.
+    #[error("`{ENVCREW_CONFIG_DIR_VAR}` must be an absolute path, not {0:?}")]
+    RelativeConfigDir(PathBuf),
     #[error("refusing to access trust store through symlink `{}`", .0.display())]
     SymlinkDetected(PathBuf),
     #[error(
@@ -323,10 +327,12 @@ impl TrustStore {
 ///
 /// Priority order:
 /// 1. `explicit` (`Some(path)`) when passed directly by callers or tests.
-/// 2. `ENVCREW_CONFIG_DIR` environment variable when set and non-empty.
-/// 3. On Unix (`#[cfg(unix)]`), `XDG_CONFIG_HOME` when set and non-empty
+/// 2. `ENVCREW_CONFIG_DIR` environment variable when set and non-empty. A
+///    relative path is [`TrustError::RelativeConfigDir`].
+/// 3. On Unix (`#[cfg(unix)]`), `XDG_CONFIG_HOME` when set to an absolute path
 ///    (keeping CLI behavior consistent across Linux and macOS), else
-///    [`dirs::config_dir`]. On non-Unix targets, [`dirs::config_dir`].
+///    [`dirs::config_dir`]. On non-Unix targets, [`dirs::config_dir`]. The XDG
+///    specification says to ignore relative paths.
 /// 4. [`TrustError::NoConfigDir`] if none is available.
 pub fn resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf, TrustError> {
     if let Some(dir) = explicit {
@@ -351,15 +357,19 @@ fn resolve_config_dir_from_sources(
     platform_default: Option<PathBuf>,
 ) -> Result<PathBuf, TrustError> {
     if let Some(val) = env_override.filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(val));
-    }
-    if let Some(val) = xdg_override.filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(val));
-    }
-    if let Some(dir) = platform_default.filter(|p| !p.as_os_str().is_empty()) {
+        let dir = PathBuf::from(val);
+        if !dir.is_absolute() {
+            return Err(TrustError::RelativeConfigDir(dir));
+        }
         return Ok(dir);
     }
-    Err(TrustError::NoConfigDir)
+    // The platform default is relative when `HOME` is.
+    xdg_override
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(platform_default)
+        .find(|dir| dir.is_absolute())
+        .ok_or(TrustError::NoConfigDir)
 }
 
 /// Resolve `<config_dir>/envcrew/trusted.toml`.
@@ -1528,38 +1538,40 @@ mod tests {
             Err(TrustError::NoConfigDir)
         ));
 
+        // Absolute on every OS, unlike `/custom` on Windows.
+        let custom = tmp.path().join("custom");
+        let xdg = tmp.path().join("xdg");
+        let default = tmp.path().join("default");
+        let resolve = |env: &Path, xdg: &Path, default: &Path| {
+            resolve_config_dir_from_sources(
+                Some(env.as_os_str().to_owned()),
+                Some(xdg.as_os_str().to_owned()),
+                Some(default.to_path_buf()),
+            )
+        };
+        let empty = Path::new("");
+
         // Priority: ENVCREW_CONFIG_DIR > XDG_CONFIG_HOME > platform default > NoConfigDir.
-        assert_eq!(
-            resolve_config_dir_from_sources(
-                Some(OsString::from("/custom/envcrew-cfg")),
-                Some(OsString::from("/xdg/cfg")),
-                Some(PathBuf::from("/default/cfg")),
-            )
-            .expect("env override"),
-            PathBuf::from("/custom/envcrew-cfg")
-        );
-        assert_eq!(
-            resolve_config_dir_from_sources(
-                Some(OsString::from("")),
-                Some(OsString::from("/xdg/cfg")),
-                Some(PathBuf::from("/default/cfg")),
-            )
-            .expect("empty env falls back to xdg"),
-            PathBuf::from("/xdg/cfg")
-        );
-        assert_eq!(
-            resolve_config_dir_from_sources(
-                None,
-                Some(OsString::from("")),
-                Some(PathBuf::from("/default/cfg")),
-            )
-            .expect("empty xdg falls back to default"),
-            PathBuf::from("/default/cfg")
-        );
+        assert_eq!(resolve(&custom, &xdg, &default).expect("env"), custom);
+        assert_eq!(resolve(empty, &xdg, &default).expect("xdg"), xdg);
+        assert_eq!(resolve(empty, empty, &default).expect("default"), default);
         assert!(matches!(
             resolve_config_dir_from_sources(None, None, None),
             Err(TrustError::NoConfigDir)
         ));
+
+        // A relative folder would put the store inside the project.
+        for relative in [".config", "./cfg", "../cfg"].map(Path::new) {
+            assert!(matches!(
+                resolve(relative, &xdg, &default),
+                Err(TrustError::RelativeConfigDir(dir)) if dir == relative
+            ));
+            assert_eq!(resolve(empty, relative, &default).expect("skip"), default);
+            assert!(matches!(
+                resolve(empty, relative, relative),
+                Err(TrustError::NoConfigDir)
+            ));
+        }
     }
 
     #[test]

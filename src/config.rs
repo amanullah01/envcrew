@@ -154,7 +154,11 @@ pub enum ConfigError {
 }
 
 /// Parsed `.envcrew.toml`.
+///
+/// Unknown settings are errors: `sign = true` outside `[env.<name>]` or a
+/// misspelled `[envs.prod]` must not silently turn a protection off.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct EnvcrewConfig {
     pub version: u32,
     /// Pinned recipient public keys, keyed by alias.
@@ -1523,6 +1527,30 @@ recipients = []
             assert!(err.to_string().contains("line 5"), "{err}");
             assert!(!format!("{err:?}").contains("hunter2"));
         }
+    }
+
+    #[test]
+    fn tc_02_04_unknown_top_level_settings_are_rejected() {
+        for unknown in [
+            "sign = true",
+            "\"hunter2\" = 1",
+            "[envs.prod]\nsign = true",
+            "[recipient]\nalice = \"hunter2\"",
+        ] {
+            let text = format!("version = 1\n{unknown}\n");
+            let err = EnvcrewConfig::from_toml_str(&text).expect_err(unknown);
+            assert!(
+                matches!(err, ConfigError::ParseError { line: 2, .. }),
+                "{unknown}: {err:?}"
+            );
+            assert!(!format!("{err} {err:?}").contains("hunter2"));
+        }
+
+        // A newer schema may add settings, so its version is reported first.
+        assert!(matches!(
+            EnvcrewConfig::from_toml_str("version = 2\nnew_setting = true\n"),
+            Err(ConfigError::UnsupportedVersion { found: 2, .. })
+        ));
     }
 
     #[test]

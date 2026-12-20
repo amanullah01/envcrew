@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `.envcrew.toml` with an unknown setting outside `[env.<name>]` is refused, with the line number. Before, `sign = true` at the top of the file or a misspelled `[envs.prod]` was ignored, so a protection could be off without notice. If your file stops loading, move the setting into the right `[env.<name>]` section or delete it ([#96](https://github.com/amanullah01/envcrew/issues/96)).
+- A relative `ENVCREW_CONFIG_DIR` is refused and a relative `XDG_CONFIG_HOME` is ignored. Before, the local trust store was written inside the project, where a commit could change who is trusted. If you used a relative path, delete the `envcrew` folder it created in your project, then run `envcrew trust` again. Approved recipients, allowed signers and remembered protections do not move to the new folder ([#96](https://github.com/amanullah01/envcrew/issues/96)).
+- `cargo audit` also runs every week and before each release. Before, a new advisory was noticed only on the next push or pull request ([#96](https://github.com/amanullah01/envcrew/issues/96)).
+
 ## [0.5.2] - 2026-12-20
 
 ### Fixed

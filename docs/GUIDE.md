@@ -196,7 +196,7 @@ envcrew lock
 ```
 
 What this does (100% offline):
-- Prints every recipient alias and `SHA256:...` fingerprint being encrypted to, and audits both `(alias, fingerprint)` bindings and `(file, encrypted)` paths against your local out-of-repo trust store (`<CONFIG_DIR>/envcrew/trusted.toml` v2, overridable via `ENVCREW_CONFIG_DIR`).
+- Prints every recipient alias and `SHA256:...` fingerprint being encrypted to, and audits both `(alias, fingerprint)` bindings and `(file, encrypted)` paths against your local out-of-repo trust store (`<CONFIG_DIR>/envcrew/trusted.toml` v2, overridable via `ENVCREW_CONFIG_DIR`, which must be an absolute path).
   - **New recipients:** Warns on `stderr` and prompts `[y/N]`.
   - **Swapped key (`KEY CHANGED`):** Prints a red `KEY CHANGED` diff (`was` vs `now`) and requires you to type the exact `<alias>` verbatim before encrypting.
   - **Externally removed recipients / changed paths:** Warns against silent self-lockout (`Removed`) or path changes and prompts `[y/N]` (acknowledged by `--yes`).
@@ -592,7 +592,7 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
    | macOS | `~/Library/Application Support/envcrew` |
    | Windows | `%APPDATA%\envcrew` |
 
-   If you set `ENVCREW_CONFIG_DIR` or `XDG_CONFIG_HOME`, look for an `envcrew` folder inside that path instead.
+   If you set `ENVCREW_CONFIG_DIR` or `XDG_CONFIG_HOME`, look for an `envcrew` folder inside that path instead. A relative `XDG_CONFIG_HOME` is ignored.
 
    > [!WARNING]
    > If the folder contains `key.txt`, that is a **private key**. Back it up first, or you may lose access to secrets locked for it.

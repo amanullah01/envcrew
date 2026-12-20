@@ -901,7 +901,7 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
         verify_tag.contains("git merge-base --is-ancestor HEAD refs/remotes/origin/main"),
         "release.yml must check that the tagged commit is on main"
     );
-    for job in ["test", "build"] {
+    for job in ["audit", "test", "build"] {
         assert!(
             workflow_job(&release_yml, job).contains("\n    needs: verify-tag\n"),
             "release.yml `{job}` must wait for `verify-tag`"
@@ -910,8 +910,8 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
     assert!(workflow_job(&release_yml, "test").contains("run: cargo test "));
     let publish_job = workflow_job(&release_yml, "publish");
     assert!(
-        publish_job.contains("\n    needs: [test, build]\n"),
-        "release.yml `publish` must wait for `test` and `build`"
+        publish_job.contains("\n    needs: [audit, test, build]\n"),
+        "release.yml `publish` must wait for `audit`, `test` and `build`"
     );
     assert!(
         publish_job.contains(
@@ -941,18 +941,40 @@ fn tc_13_03_ci_release_and_dependabot_supply_chain_audit() {
         ci_yml.contains(r"'\.(enc|enc\.sig|example)$'"),
         "ci.yml `.env` scan must allow detached `.enc.sig` signatures"
     );
-    assert!(
-        ci_yml.contains("cargo audit"),
-        "ci.yml must run `cargo audit`"
-    );
-    assert!(
-        ci_yml.contains("cargo install --locked cargo-audit --version "),
-        "ci.yml must pin the cargo-audit version"
-    );
     assert_all_uses_sha_pinned("ci.yml", &ci_yml);
     assert_cargo_commands_locked("ci.yml", &ci_yml);
 
-    // 3. `.github/dependabot.yml`
+    // 3. `.github/workflows/audit.yml`, and the same pinned `cargo audit` everywhere
+    let audit_yml = fs::read_to_string(root.join(".github/workflows/audit.yml"))
+        .expect("read audit.yml")
+        .replace("\r\n", "\n");
+    assert!(audit_yml.contains("  schedule:\n    - cron: "));
+    assert!(audit_yml.contains("permissions:\n  contents: read"));
+    assert!(!audit_yml.contains("write"));
+    assert_all_uses_sha_pinned("audit.yml", &audit_yml);
+    assert_cargo_commands_locked("audit.yml", &audit_yml);
+
+    let audit_job = workflow_job(&release_yml, "audit");
+    let install = audit_yml
+        .lines()
+        .find(|line| line.contains("cargo install --locked cargo-audit --version "))
+        .expect("audit.yml must pin the cargo-audit version");
+    for (name, text) in [
+        ("audit.yml", audit_yml.as_str()),
+        ("release.yml `audit`", audit_job),
+        ("ci.yml", ci_yml.as_str()),
+    ] {
+        assert!(
+            text.contains("run: cargo audit\n"),
+            "{name} must run `cargo audit`"
+        );
+        assert!(
+            text.lines().any(|line| line == install),
+            "{name} must install the same cargo-audit version as audit.yml"
+        );
+    }
+
+    // 4. `.github/dependabot.yml`
     let dependabot = fs::read_to_string(root.join(".github/dependabot.yml"))
         .expect("read dependabot.yml")
         .replace("\r\n", "\n");

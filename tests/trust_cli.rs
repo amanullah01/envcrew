@@ -730,3 +730,85 @@ fn challenge_unix_commands_refuse_symlinked_trust_dir_and_store_file() {
         assert!(!dangling_target.exists());
     }
 }
+
+// A store inside the project could be committed and change who is trusted.
+#[test]
+fn tc_11_01_relative_config_dir_is_refused_before_anything_is_written() {
+    let repo = TempDir::new().expect("repo");
+    let alice = generate_age_pub();
+    write_config(repo.path(), "dev", &[("alice", &alice)]);
+    fs::write(repo.path().join(".gitignore"), ".env\n.env.*\n").expect("write .gitignore");
+    fs::write(repo.path().join(".env"), "TOKEN=1\n").expect("write .env");
+    let config_path = repo.path().join(".envcrew.toml");
+    let config = fs::read(&config_path).expect("read config");
+
+    let bob = generate_age_pub();
+    for args in [
+        &["add", &bob, "--name", "bob", "--yes"][..],
+        &["trust", "--yes"],
+        &["lock", "--yes"],
+        &["remove", "alice"],
+    ] {
+        envcrew_cmd_with_cfg(repo.path(), Path::new(".config"))
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(
+                "`ENVCREW_CONFIG_DIR` must be an absolute path",
+            ));
+        assert_eq!(
+            fs::read(&config_path).expect("read config"),
+            config,
+            "{args:?}"
+        );
+    }
+    assert!(!repo.path().join(".config").exists());
+    assert!(!repo.path().join(".env.enc").exists());
+
+    let home = TempDir::new().expect("home");
+    fs::create_dir(home.path().join(".ssh")).expect("mkdir .ssh");
+    fs::write(
+        home.path().join(".ssh/id_ed25519.pub"),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHsKLqeplhpW+uObz5dvMgjz1OxfM/XXUB+VHtZ6isGN alice\n",
+    )
+    .expect("write public key");
+    let fresh = TempDir::new().expect("fresh repo");
+    envcrew_cmd_with_cfg(fresh.path(), Path::new(".config"))
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .args(["init", "--yes"])
+        .assert()
+        .code(1);
+    assert_eq!(
+        fs::read_dir(fresh.path()).expect("read fresh repo").count(),
+        0
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tc_11_01_relative_xdg_config_home_is_ignored() {
+    let repo = TempDir::new().expect("repo");
+    let home = TempDir::new().expect("home");
+    write_config(repo.path(), "dev", &[("alice", &generate_age_pub())]);
+
+    envcrew_cmd(repo.path())
+        .env_remove(trust::ENVCREW_CONFIG_DIR_VAR)
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", ".config")
+        .args(["trust", "--yes"])
+        .assert()
+        .success();
+
+    assert!(!repo.path().join(".config").exists());
+    let default = if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    };
+    assert!(home
+        .path()
+        .join(default)
+        .join("envcrew/trusted.toml")
+        .is_file());
+}

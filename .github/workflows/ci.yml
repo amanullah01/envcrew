@@ -133,7 +133,8 @@ jobs:
             exit 1
           fi
 
-      # Dependabot does not update this version; raise it by hand.
+      # Dependabot does not update this version; raise it by hand, also in
+      # audit.yml and release.yml.
       - name: Install cargo-audit
         run: cargo install --locked cargo-audit --version 0.23.0
 
