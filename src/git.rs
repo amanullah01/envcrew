@@ -19,6 +19,7 @@ use thiserror::Error;
 use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
 use crate::gitignore::{evaluate, GitBehavior, RuleSet, Verdict};
+use crate::{git_config, git_index};
 
 /// Patterns required in `.gitignore` to keep plaintext secrets out of Git
 /// while keeping encrypted envelopes and example templates tracked.
@@ -40,17 +41,27 @@ const HOOK_END_MARKER: &str = "# <<< envcrew pre-commit hook <<<";
 const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "# >>> envcrew pre-commit hook >>>\n",
     "# Managed by envcrew — blocks committing unencrypted .env files (INV-SEC-06).\n",
-    "git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | (\n",
+    "# Names are NUL-separated, so Git does not quote them; a newline in a name becomes \\001.\n",
+    "git diff --cached --name-only -z --diff-filter=ACMRT | LC_ALL=C tr '\\n\\000' '\\001\\n' | (\n",
     "    blocked=0\n",
+    "    newline=$(printf '\\001')\n",
     "    while IFS= read -r file; do\n",
     "        [ -z \"$file\" ] && continue\n",
     "        base=\"${file##*/}\"\n",
     "        lower_base=$(printf '%s' \"$base\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\n",
     "        case \"$lower_base\" in\n",
     "            .env|.env.*)\n",
+    "                shown=$(printf '%s' \"$file\" | LC_ALL=C tr '\\001-\\037\\177' '?')\n",
+    "                case \"$file\" in\n",
+    "                    *\"$newline\"*)\n",
+    "                        printf 'error: refusing to commit .env file with a line break in its path: %s\\n' \"$shown\" >&2\n",
+    "                        blocked=1\n",
+    "                        continue\n",
+    "                        ;;\n",
+    "                esac\n",
     "                case \"$lower_base\" in\n",
     "                    *.example)\n",
-    "                        if ! git show \":0:$file\" 2>/dev/null | LC_ALL=C tr '\\000' '\\001' | LC_ALL=C tr -d '\\r' | LC_ALL=C awk '\n",
+    "                        if ! git show \":0:$file\" 2>/dev/null | LC_ALL=C tr '\\000\\r' '\\001\\n' | LC_ALL=C awk '\n",
     "                            /\\001/ { bad = 1 }\n",
     "                            NR == 1 { sub(/^\\357\\273\\277/, \"\") }\n",
     "                            /^[ \\t]*(#|$)/ { next }\n",
@@ -62,7 +73,7 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "                            }\n",
     "                            END { if (bad) exit 1 }\n",
     "                        '; then\n",
-    "                            printf 'error: refusing to commit example file with non-empty values or invalid lines: %s\\n' \"$file\" >&2\n",
+    "                            printf 'error: refusing to commit example file with non-empty values or invalid lines: %s\\n' \"$shown\" >&2\n",
     "                            blocked=1\n",
     "                        fi\n",
     "                        ;;\n",
@@ -76,7 +87,7 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "                            { body++ }\n",
     "                            END { if (bad || !ended || !body) exit 1 }\n",
     "                        '; then\n",
-    "                            printf 'error: refusing to commit unencrypted .enc file (missing age armor header, body or footer): %s\\n' \"$file\" >&2\n",
+    "                            printf 'error: refusing to commit unencrypted .enc file (missing age armor header, body or footer): %s\\n' \"$shown\" >&2\n",
     "                            blocked=1\n",
     "                        fi\n",
     "                        ;;\n",
@@ -90,12 +101,12 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "                            { body++ }\n",
     "                            END { if (bad || !ended || !body) exit 1 }\n",
     "                        '; then\n",
-    "                            printf 'error: refusing to commit invalid signature file (expected SSH SIGNATURE armor): %s\\n' \"$file\" >&2\n",
+    "                            printf 'error: refusing to commit invalid signature file (expected SSH SIGNATURE armor): %s\\n' \"$shown\" >&2\n",
     "                            blocked=1\n",
     "                        fi\n",
     "                        ;;\n",
     "                    *)\n",
-    "                        printf 'error: refusing to commit plaintext secret file: %s\\n' \"$file\" >&2\n",
+    "                        printf 'error: refusing to commit plaintext secret file: %s\\n' \"$shown\" >&2\n",
     "                        blocked=1\n",
     "                        ;;\n",
     "                esac\n",
@@ -113,7 +124,7 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
 /// Typed errors for `.gitignore` and Git hook guardrails.
 #[derive(Debug, Error)]
 pub enum GitError {
-    #[error("`{}` is not a Git repository (missing `.git` directory)", shown_path(.0))]
+    #[error("`{}` is not in a Git repository (run `git init` first)", shown_path(.0))]
     NotAGitRepository(PathBuf),
     #[error("refusing to operate on symlink `{}`", shown_path(.0))]
     SymlinkNotAllowed(PathBuf),
@@ -173,9 +184,11 @@ pub struct GitignoreUpdate {
     pub exposed_incomplete: bool,
 }
 
-/// Summary of a `.git/hooks/pre-commit` installation or update.
+/// Summary of a `pre-commit` hook installation or update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookInstallStatus {
+    /// The hook file, relative to the project when it is inside.
+    pub path: PathBuf,
     pub created: bool,
     pub updated_existing: bool,
 }
@@ -745,50 +758,68 @@ fn is_plaintext_env_name(name: &str) -> bool {
             .any(|allowed| name.ends_with(allowed))
 }
 
-/// Install or idempotently update `<repo_root>/.git/hooks/pre-commit` with an
-/// LF-normalized POSIX `#!/bin/sh` hook blocking staged plaintext `.env` files.
+/// Shell line that runs the installed hook from another `pre-commit` hook. Does
+/// nothing for teammates who have not installed it.
+pub const HOOK_CHAIN_LINE: &str =
+    r#"h="$(git rev-parse --git-common-dir)/hooks/pre-commit"; [ ! -x "$h" ] || "$h" || exit 1"#;
+
+/// A `core.hooksPath` setting that keeps Git from running the installed hook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookBypass {
+    /// The folder as written in the setting.
+    pub hooks_path: String,
+    /// The configuration file that sets it.
+    pub source: PathBuf,
+}
+
+/// A checked `pre-commit` hook installation that has not written anything yet.
+#[derive(Debug)]
+pub struct HookPlan {
+    project: PathBuf,
+    work_tree: PathBuf,
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+    existing: Option<String>,
+    content: String,
+}
+
+/// Install or idempotently update the LF-normalized POSIX `pre-commit` hook that
+/// blocks staged plaintext `.env` files.
 ///
 /// On Unix (`#[cfg(unix)]`), sets exact mode `0o755`.
 pub fn install_pre_commit_hook(repo_root: &Path) -> Result<HookInstallStatus, GitError> {
-    let git_dir = repo_root.join(".git");
-    match fs::symlink_metadata(&git_dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(GitError::SymlinkNotAllowed(git_dir));
-            }
-            if !meta.is_dir() {
-                return Err(GitError::NotAGitRepository(repo_root.to_path_buf()));
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(GitError::NotAGitRepository(repo_root.to_path_buf()));
-        }
-        Err(err) => return Err(GitError::Io(err)),
-    }
-    crypto::ensure_path_within_repo(repo_root, &git_dir).map_err(map_path_check)?;
+    plan_pre_commit_hook(repo_root)?.install()
+}
 
-    let hooks_dir = git_dir.join("hooks");
+/// Prepare the hook for the repository containing `project`, which can be a
+/// subfolder, a worktree or a submodule. Fails if it could not be installed.
+pub fn plan_pre_commit_hook(project: &Path) -> Result<HookPlan, GitError> {
+    let project = fs::canonicalize(project)?;
+    let (work_tree, git_dir) = locate_repository(&project)?;
+    // Worktrees share the hooks and most settings of their main repository.
+    let common_dir = match fs::read_to_string(git_dir.join("commondir")) {
+        Ok(text) => fs::canonicalize(git_dir.join(text.trim()))?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
+        Err(err) => return Err(GitError::Io(err)),
+    };
+
+    let hooks_dir = common_dir.join("hooks");
     match fs::symlink_metadata(&hooks_dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(GitError::SymlinkNotAllowed(hooks_dir));
-            }
-            if !meta.is_dir() {
-                return Err(GitError::Io(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("`{}` exists and is not a directory", hooks_dir.display()),
-                )));
-            }
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(GitError::SymlinkNotAllowed(hooks_dir));
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(&hooks_dir)?;
+        Ok(meta) if !meta.is_dir() => {
+            return Err(GitError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("`{}` exists and is not a directory", shown_path(&hooks_dir)),
+            )));
         }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(GitError::Io(err)),
     }
-
     let hook_path = hooks_dir.join("pre-commit");
     reject_symlink(&hook_path)?;
-    crypto::ensure_path_within_repo(repo_root, &hook_path).map_err(map_path_check)?;
 
     let existing = match fs::read_to_string(&hook_path) {
         Ok(content) => Some(content),
@@ -796,14 +827,14 @@ pub fn install_pre_commit_hook(repo_root: &Path) -> Result<HookInstallStatus, Gi
         Err(err) => return Err(GitError::Io(err)),
     };
 
-    let (created, new_content) = match existing.as_deref() {
-        None => (true, format!("#!/bin/sh\n\n{PRE_COMMIT_HOOK_BLOCK}\n")),
+    let content = match existing.as_deref() {
+        None => format!("#!/bin/sh\n\n{PRE_COMMIT_HOOK_BLOCK}\n"),
         Some(raw) => {
             let normalized = normalize_lf(raw);
             if normalized.trim().is_empty() {
-                (false, format!("#!/bin/sh\n\n{PRE_COMMIT_HOOK_BLOCK}\n"))
+                format!("#!/bin/sh\n\n{PRE_COMMIT_HOOK_BLOCK}\n")
             } else if let Some(replaced) = replace_hook_marker_block(&normalized) {
-                (false, replaced)
+                replaced
             } else {
                 let first_line = normalized.lines().next().unwrap_or("");
                 if !is_recognized_shell_shebang(first_line) {
@@ -826,23 +857,107 @@ pub fn install_pre_commit_hook(repo_root: &Path) -> Result<HookInstallStatus, Gi
                         combined.push('\n');
                     }
                 }
-                (false, combined)
+                combined
             }
         }
     };
 
-    let content_changed = existing.as_deref() != Some(new_content.as_str());
-    if content_changed {
-        let tmp_path = hooks_dir.join("pre-commit.tmp");
-        write_atomic(&tmp_path, &hook_path, new_content.as_bytes(), true)?;
-    } else {
-        ensure_executable_mode(&hook_path)?;
+    Ok(HookPlan {
+        project,
+        work_tree,
+        git_dir,
+        common_dir,
+        existing,
+        content,
+    })
+}
+
+impl HookPlan {
+    pub fn install(&self) -> Result<HookInstallStatus, GitError> {
+        let hooks_dir = self.common_dir.join("hooks");
+        fs::create_dir_all(&hooks_dir)?;
+        let hook_path = hooks_dir.join("pre-commit");
+        crypto::ensure_path_within_repo(&self.common_dir, &hook_path).map_err(map_path_check)?;
+
+        let content_changed = self.existing.as_deref() != Some(self.content.as_str());
+        if content_changed {
+            let tmp_path = hooks_dir.join("pre-commit.tmp");
+            write_atomic(&tmp_path, &hook_path, self.content.as_bytes(), true)?;
+        } else {
+            ensure_executable_mode(&hook_path)?;
+        }
+
+        let created = self.existing.is_none();
+        Ok(HookInstallStatus {
+            path: hook_path
+                .strip_prefix(&self.project)
+                .map_or(hook_path.clone(), Path::to_path_buf),
+            created,
+            updated_existing: !created && content_changed,
+        })
     }
 
-    Ok(HookInstallStatus {
-        created,
-        updated_existing: !created && content_changed,
+    /// `core.hooksPath` settings that make Git run hooks from another folder,
+    /// unless the `pre-commit` hook there already runs this one.
+    pub fn bypasses(&self, home: Option<&Path>) -> Vec<HookBypass> {
+        let own_hooks = self.common_dir.join("hooks");
+        git_config::hooks_paths(&self.git_dir, &self.common_dir, home)
+            .into_iter()
+            .filter(|setting| {
+                // Git resolves a relative path from the top of the work tree.
+                let folder = git_config::expand_home(&setting.value, home);
+                let folder = self.work_tree.join(folder);
+                let is_own = fs::canonicalize(&folder).is_ok_and(|real| {
+                    fs::canonicalize(&own_hooks).is_ok_and(|own_hooks| own_hooks == real)
+                }) || folder == own_hooks;
+                !is_own && !runs_envcrew_hook(&folder)
+            })
+            .map(|setting| HookBypass {
+                hooks_path: setting.value,
+                source: setting.source,
+            })
+            .collect()
+    }
+}
+
+/// Whether the `pre-commit` hook in `folder` contains the `envcrew` block or
+/// [`HOOK_CHAIN_LINE`]. Husky runs `.husky/pre-commit` for `.husky/_`.
+fn runs_envcrew_hook(folder: &Path) -> bool {
+    let husky = folder.ends_with("_").then(|| folder.parent()).flatten();
+    [Some(folder), husky].into_iter().flatten().any(|dir| {
+        let path = dir.join("pre-commit");
+        fs::metadata(&path).is_ok_and(|meta| meta.is_file())
+            && fs::read_to_string(&path).is_ok_and(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .any(|line| line == HOOK_CHAIN_LINE || line == HOOK_START_MARKER)
+            })
     })
+}
+
+/// The work tree and Git directory of the repository containing the canonical
+/// path `project`.
+fn locate_repository(project: &Path) -> Result<(PathBuf, PathBuf), GitError> {
+    let work_tree = if is_project_repository(project)? {
+        project
+    } else {
+        project
+            .ancestors()
+            .skip(1)
+            .find(|dir| is_outer_repository(dir))
+            .ok_or_else(|| GitError::NotAGitRepository(project.to_path_buf()))?
+    };
+    let dot_git = work_tree.join(".git");
+    reject_symlink(&dot_git)?;
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        match fs::canonicalize(git_index::read_git_file(&dot_git)?) {
+            Ok(git_dir) if git_dir.join("HEAD").is_file() => git_dir,
+            _ => return Err(GitError::NotAGitRepository(work_tree.to_path_buf())),
+        }
+    };
+    Ok((work_tree.to_path_buf(), git_dir))
 }
 
 fn replace_hook_marker_block(normalized: &str) -> Option<String> {
@@ -1290,8 +1405,7 @@ mod tests {
         assert!(text.starts_with("#!/bin/sh\n"));
         assert!(text.contains(HOOK_START_MARKER));
         assert!(text.contains(HOOK_END_MARKER));
-        assert!(text
-            .contains("git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR"));
+        assert!(text.contains("--name-only -z --diff-filter=ACMRT"));
         assert!(text.contains("LC_ALL=C tr '[:upper:]' '[:lower:]'"));
         assert!(text.contains("case \"$lower_base\" in"));
         assert!(text.contains(".env|.env.*)"));
@@ -1369,8 +1483,7 @@ mod tests {
             "upgraded hook must be strictly LF without CR bytes"
         );
         let text = String::from_utf8(bytes).expect("utf-8");
-        assert!(text
-            .contains("git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR"));
+        assert!(text.contains("--name-only -z --diff-filter=ACMRT"));
         assert!(text.contains("LC_ALL=C tr '[:upper:]' '[:lower:]'"));
         assert!(text.contains("LC_ALL=C tr '\\000' '?'"));
         assert!(text.contains("-----BEGIN AGE ENCRYPTED FILE-----"));

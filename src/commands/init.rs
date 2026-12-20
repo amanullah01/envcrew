@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::{self, EnvProfile, EnvcrewConfig};
+use crate::config::{self, escape_unsafe, EnvProfile, EnvcrewConfig};
 use crate::{crypto, git, trust};
 
 /// Execute `envcrew init` in the current working directory.
@@ -156,6 +156,13 @@ fn run_in_with_io<R: BufRead>(
         EnvcrewConfig::default()
     };
 
+    // Find out whether the hook can be installed before writing anything.
+    let hook_plan = if hook {
+        Some(git::plan_pre_commit_hook(repo_root).context("cannot install the pre-commit hook")?)
+    } else {
+        None
+    };
+
     if let Some(profile) = config.env.get(&env) {
         if !profile.recipients.is_empty() {
             if key.is_some() {
@@ -165,14 +172,7 @@ fn run_in_with_io<R: BufRead>(
                 );
             }
             let gitignore_status = update_gitignore(repo_root, &profile.file)?;
-            let hook_status = if hook {
-                Some(
-                    git::install_pre_commit_hook(repo_root)
-                        .context("failed to install pre-commit hook")?,
-                )
-            } else {
-                None
-            };
+            let hook_status = install_hook(hook_plan.as_ref(), home_dir)?;
             print_already_initialized(&env, &gitignore_status, hook_status.as_ref());
             return Ok(());
         }
@@ -221,11 +221,7 @@ fn run_in_with_io<R: BufRead>(
     .with_context(|| super::unrecorded_message(&env))?;
 
     let gitignore_status = update_gitignore(repo_root, &profile.file)?;
-    let hook_status = if hook {
-        Some(git::install_pre_commit_hook(repo_root).context("failed to install pre-commit hook")?)
-    } else {
-        None
-    };
+    let hook_status = install_hook(hook_plan.as_ref(), home_dir)?;
 
     print_initialized_summary(
         &env,
@@ -237,6 +233,45 @@ fn run_in_with_io<R: BufRead>(
     );
 
     Ok(())
+}
+
+/// Outcome of `--hook` for the summary.
+struct HookReport {
+    status: git::HookInstallStatus,
+    /// Git may run hooks from another folder instead.
+    is_bypassed: bool,
+}
+
+/// Install the planned hook, and warn when `core.hooksPath` makes Git skip it.
+fn install_hook(
+    plan: Option<&git::HookPlan>,
+    home_dir: Option<&Path>,
+) -> Result<Option<HookReport>> {
+    let Some(plan) = plan else {
+        return Ok(None);
+    };
+    let status = plan
+        .install()
+        .context("failed to install pre-commit hook")?;
+    let bypasses = plan.bypasses(home_dir);
+    for bypass in &bypasses {
+        eprintln!(
+            "{} the pre-commit hook does not protect this repository yet: `core.hooksPath` in `{}` makes Git run hooks from `{}`",
+            "warning:".yellow().bold(),
+            escape_unsafe(&bypass.source.to_string_lossy()),
+            escape_unsafe(&bypass.hooks_path),
+        );
+    }
+    if !bypasses.is_empty() {
+        eprintln!(
+            "  add this line at the start of the `pre-commit` hook there, after `#!` (with Husky: in `.husky/pre-commit`):\n\n  {}\n",
+            git::HOOK_CHAIN_LINE
+        );
+    }
+    Ok(Some(HookReport {
+        status,
+        is_bypassed: !bypasses.is_empty(),
+    }))
 }
 
 fn check_default_env_targets_safe(repo_root: &Path, env_name: &str) -> Result<()> {
@@ -454,7 +489,7 @@ fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdat
 fn print_already_initialized(
     env: &str,
     gitignore: &git::GitignoreUpdate,
-    hook: Option<&git::HookInstallStatus>,
+    hook: Option<&HookReport>,
 ) {
     println!(
         "{} `envcrew` is already initialized for environment `{env}`",
@@ -469,7 +504,7 @@ fn print_initialized_summary(
     key_kind: &str,
     fingerprint: &str,
     gitignore: &git::GitignoreUpdate,
-    hook: Option<&git::HookInstallStatus>,
+    hook: Option<&HookReport>,
 ) {
     println!(
         "{} initialized `envcrew` for environment `{env}`",
@@ -484,7 +519,7 @@ fn print_initialized_summary(
     }
 }
 
-fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&git::HookInstallStatus>) {
+fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&HookReport>) {
     if gitignore.moved {
         println!(
             "  .gitignore: moved the secret-protection patterns to the end, because other rules cancelled them"
@@ -497,11 +532,22 @@ fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&git::H
     } else {
         println!("  .gitignore: already up to date");
     }
-    if let Some(status) = hook {
-        if status.created {
-            println!("  pre-commit hook: installed at `.git/hooks/pre-commit`");
+    if let Some(HookReport {
+        status,
+        is_bypassed,
+    }) = hook
+    {
+        let path = status.path.to_string_lossy();
+        // Windows adds this prefix to absolute paths.
+        let path = escape_unsafe(path.trim_start_matches(r"\\?\"));
+        if *is_bypassed {
+            println!(
+                "  pre-commit hook: written to `{path}`, but Git does not run it (see the warning)"
+            );
+        } else if status.created {
+            println!("  pre-commit hook: installed at `{path}`");
         } else if status.updated_existing {
-            println!("  pre-commit hook: updated `.git/hooks/pre-commit`");
+            println!("  pre-commit hook: updated `{path}`");
         } else {
             println!("  pre-commit hook: already up to date");
         }

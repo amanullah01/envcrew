@@ -86,18 +86,26 @@ fn find_git_dir(start: &Path) -> Result<Option<(PathBuf, PathBuf)>, Error> {
             Err(err) if err.kind() == ErrorKind::NotFound => continue,
             Err(err) => return Err(err),
         };
-        if meta.is_dir() {
-            return Ok(Some((dir.to_path_buf(), dot_git)));
-        }
-        let text = fs::read_to_string(&dot_git)?;
-        let target = text
-            .strip_prefix("gitdir:")
-            .map(str::trim)
-            .filter(|target| !target.is_empty())
-            .ok_or_else(|| invalid("unrecognized `.git` file"))?;
-        return Ok(Some((dir.to_path_buf(), dir.join(OsString::from(target)))));
+        let git_dir = if meta.is_dir() {
+            dot_git
+        } else {
+            read_git_file(&dot_git)?
+        };
+        return Ok(Some((dir.to_path_buf(), git_dir)));
     }
     Ok(None)
+}
+
+/// The Git directory that the `.git` file of a worktree or submodule points to.
+pub(crate) fn read_git_file(dot_git: &Path) -> Result<PathBuf, Error> {
+    let text = fs::read_to_string(dot_git)?;
+    let target = text
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+        .ok_or_else(|| invalid("unrecognized `.git` file"))?;
+    let dir = dot_git.parent().unwrap_or(Path::new(""));
+    Ok(dir.join(OsString::from(target)))
 }
 
 fn read_index(path: &Path) -> Result<Option<ParsedIndex>, Error> {
