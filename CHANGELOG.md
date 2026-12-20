@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+**Before you upgrade:** some setups that worked with `0.5.2` are now refused: unknown settings and some paths in `.envcrew.toml`, a symlinked `.envcrew.toml`, and a relative `ENVCREW_CONFIG_DIR`. See [Upgrading to `0.6.0`](https://github.com/amanullah01/envcrew/blob/main/docs/GUIDE.md#upgrading-to-060). Encrypted files and signatures do not change, so teammates can upgrade at different times.
+
 ### Fixed
 
 - Errors, warnings and other messages have no color codes when the output is not a terminal, such as in CI logs, or when `NO_COLOR` is set ([#64](https://github.com/amanullah01/envcrew/issues/64)).
@@ -245,7 +249,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/amanullah01/envcrew/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/amanullah01/envcrew/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/amanullah01/envcrew/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/amanullah01/envcrew/compare/v0.4.1...v0.5.0
