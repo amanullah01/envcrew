@@ -208,7 +208,7 @@ What this does (100% offline):
   DATABASE_URL=
   export STRIPE_KEY=
   ```
-  *(Need to retain safe descriptive inline `# comments` in `.env.example`? Run `envcrew lock --keep-inline-comments`. If a kept full-line prose comment matches a known credential prefix like `sk_live_` or `ghp_`, `envcrew lock` prints a line-number-only warning on `stderr` without echoing any secret text. To drop prose comments entirely, run `envcrew lock --strip-comments` or set `strict_example = true` under `[env.dev]`; only section headers starting with `# ---` or `## ` are kept.)*
+  *(Need to retain safe descriptive inline `# comments` in `.env.example`? Run `envcrew lock --keep-inline-comments`. If a kept full-line prose comment matches a known credential prefix like `sk_live_` or `ghp_`, `envcrew lock` prints a line-number-only warning on `stderr` without echoing any secret text. To drop prose comments entirely, run `envcrew lock --strip-comments` or set `strict_example = true` under `[env.dev]`; only section headers starting with `# ---` or `## ` are kept. If `strict_example` is later turned off, `lock` asks before it writes your comments.)*
 
 ### Step 4 — Commit and push the safe files to Git
 
@@ -508,6 +508,9 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `plaintext file ... is in the separate Git repository ...` | The plaintext file is inside another repository, such as a submodule, with its own rules. | Add the patterns named in the message to that repository's `.gitignore`. |
 | `... is larger than 1 MiB; Git skips very large ignore files ...` | An ignore file is far larger than any real one. Git may apply none of its rules, and it could be meant to slow down `envcrew`. | Check `git log -p` for that file and remove the excess. |
 | `invalid local_keys for environment ...` | The list is on a production environment (by its name, or by a file name such as `.env.prod`), repeats a name, has more than 200 entries, or contains something other than a variable name. | Fix `local_keys` in `.envcrew.toml`. List names only, never `KEY=value`. |
+| `the comment after the value names a local_keys variable` | The comment could hold your own value, and it would be shared with the line. | Remove the comment, or move it to its own line. `lock` never shares a full-line comment that names a local key. |
+| `contains an invisible line separator` | The file has a U+2028 or U+2029 character, often from copied text. Some loaders end a line there, which can hide a local value. | Delete the character on the line shown. |
+| `value opens a backtick quote that does not close on the same line` | Loaders disagree on where such a value ends. | Put the value in single or double quotes. |
 | `ignoring shared values for ...` or `refusing to unlock ...: the signed file has shared values for ...` | `.env*.enc` still holds a value for a key listed in `local_keys`. Either the list changed and nobody locked again, or someone edited `.envcrew.toml` to hide a shared value. | Check `git log -p .envcrew.toml`. If the change is intended, run `envcrew lock` again (with `--sign` for signed environments). |
 | `no longer in local_keys for ...` | `.envcrew.toml` stopped listing a key that was local on your machine, so `lock` would send your own value to every recipient. | Check `git log -p .envcrew.toml`. If the change is wrong, restore the key. If it is right, put the shared value in `.env` first, then confirm, or run `envcrew trust --env <env>` for scripts. |
 | `cannot keep your local_keys values` | Your existing `.env` has a syntax error on the line shown, or is not UTF-8. Nothing was changed. | Fix that line, or move the file away and copy your own values back after `envcrew unlock`. |

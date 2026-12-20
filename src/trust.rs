@@ -115,6 +115,10 @@ pub struct EnvTrustRecord {
     /// one and would expose the developer's own value (`FEAT-17`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub local_keys: BTreeSet<String>,
+    /// `strict_example` was seen on this machine, so `lock` notices a push that
+    /// turns it off and would publish comments (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strict_example: bool,
 }
 
 impl EnvTrustRecord {
@@ -181,6 +185,8 @@ pub struct TrustAuditReport {
     pub require_signature: bool,
     /// `local_keys` remembered on this machine.
     pub pinned_local_keys: BTreeSet<String>,
+    /// Whether `strict_example` is remembered on this machine.
+    pub pinned_strict_example: bool,
 }
 
 impl TrustAuditReport {
@@ -534,6 +540,7 @@ pub fn audit_env_trust(
             allowed_signers: BTreeSet::new(),
             require_signature: false,
             pinned_local_keys: BTreeSet::new(),
+            pinned_strict_example: false,
         });
     };
 
@@ -589,6 +596,7 @@ pub fn audit_env_trust(
         allowed_signers: record.allowed_signers.clone(),
         require_signature: record.require_signature,
         pinned_local_keys: record.local_keys.clone(),
+        pinned_strict_example: record.strict_example,
     })
 }
 
@@ -928,6 +936,38 @@ pub fn remember_local_keys(
         .entry(env.to_string())
         .or_default()
         .local_keys = keys;
+    save_trust_store(&store, config_dir)?;
+    Ok(())
+}
+
+/// Remember that `(repo_root, env)` uses `strict_example`, or forget it when
+/// `approved_removal` is set. Otherwise a missing setting changes nothing, so a
+/// removal the developer never confirmed is still noticed later.
+pub fn remember_strict_example(
+    repo_root: &Path,
+    env: &str,
+    current: bool,
+    approved_removal: bool,
+    config_dir: Option<&Path>,
+) -> Result<(), TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let mut store = load_trust_store(config_dir)?;
+    let before = store
+        .repos
+        .get(&repo_key)
+        .and_then(|envs| envs.get(env))
+        .is_some_and(|record| record.strict_example);
+    let after = current || (before && !approved_removal);
+    if after == before {
+        return Ok(());
+    }
+    store
+        .repos
+        .entry(repo_key)
+        .or_default()
+        .entry(env.to_string())
+        .or_default()
+        .strict_example = after;
     save_trust_store(&store, config_dir)?;
     Ok(())
 }

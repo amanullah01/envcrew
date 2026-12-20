@@ -239,7 +239,7 @@ pub struct EnvProfile {
 
 A standard `dotenv` loader discards comments, blank lines, and ordering. `envcrew` implements a **lossless tokenizing parser** that preserves exact structural fidelity while extracting ordered keys, scrubbing commented-out secrets, and stripping secret values safely:
 
-1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys. A lone `\r` is also a line break, including inside quoted values, because common `.env` loaders treat it as one; otherwise it could hide a `local_keys` assignment (issue #64).
+1. **Line-Ending Normalization on Input:** Accepts `\r\n` (CRLF) and `\n` (LF) seamlessly without leaving trailing `\r` characters attached to values or keys. A lone `\r` is also a line break, including inside quoted values, because common `.env` loaders treat it as one; otherwise it could hide a `local_keys` assignment (issue #64). U+2028 and U+2029 are not converted, because loaders disagree on them; with `local_keys`, `lock` refuses the file instead (issue #94).
 2. **AST / Entry Representation:**
    ```rust
    #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,7 +256,7 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envcre
    ```
    > **Security Hygiene (`INV-SEC-08`):** `EnvItem::Entry` never retains plaintext values, and commented-out assignments (`# OLD_STRIPE=sk_live_...`, `  # export DB_PW=hunter2`) are scrubbed immediately inside `parse_env` before constructing `EnvItem::Comment(...)` so `ParsedEnv` never retains secret values in memory or `Debug` output. Raw bytes of `.env` are passed directly to `crypto::encrypt_armored` during `lock`.
 3. **Commented-Out Assignment Scrubbing & Suspicious Comment Scanning (`FEAT-12`):**
-   * **Commented-out assignments:** For any full-line comment (`#` after horizontal `leading_ws`), strip leading `#` bytes and immediate horizontal whitespace, check for optional `export` prefix, and split on the first `=`. If the left-hand side passes `is_valid_key(raw_key)`, rewrite the stored comment immediately to `"{leading_ws}{hash_and_ws}{export_prefix}{raw_key}="`. Any mix of `#` and whitespace before the key is skipped (`# # KEY=value`). If the value opens a quote that a directly following comment line closes, the whole block is one item (`FEAT-17`). Prose comments where the text before `=` is not a valid identifier (e.g., `# Example: FOO=bar`, `# Docs: https://example.com/?a=1`) are preserved intact.
+   * **Commented-out assignments:** For any full-line comment (`#` after horizontal `leading_ws`), strip leading `#` bytes and immediate horizontal whitespace, check for optional `export` prefix, and split on the first `=`. If the left-hand side passes `is_valid_key(raw_key)`, rewrite the stored comment immediately to `"{leading_ws}{hash_and_ws}{export_prefix}{raw_key}="`. Any mix of `#` and whitespace before the key is skipped (`# # KEY=value`). If the value opens a quote that a following comment line closes, the whole block is one item (`FEAT-17`). Blank lines may be part of it, and an assignment that opens the same quote ends it, because the first quote was never closed (issue #94). Prose comments where the text before `=` is not a valid identifier (e.g., `# Example: FOO=bar`, `# Docs: https://example.com/?a=1`) are preserved intact.
    * **Suspicious kept-comment scanner (`scan_suspicious_comment_lines`):** Kept (non-scrubbed) full-line comments are scanned for high-confidence credential prefixes (`sk_live_`, `sk_test_`, `rk_live_`, `ghp_`, `github_pat_`, `gho_`, `glpat-`, `AKIA`, `xoxb-`, `xoxp-`, `-----BEGIN `) at the start of the comment or immediately after a non-ASCII-alphanumeric byte. Only 1-based physical line numbers (`start_line`, accurate after multiline quoted entries) are stored in `ParsedEnv::suspicious_comment_lines: Vec<usize>`—never the matched prefix or raw comment text (`INV-SEC-08`).
 4. **Value & Multiline Lexing Rules:**
    * **Blank / Whitespace-only lines** -> `EnvItem::BlankLine`.
@@ -266,6 +266,7 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envcre
      * Split on the **first** `=` character (`KEY=postgres://a:b@c/d?x=1` -> key is `KEY`, everything after first `=` is value).
      * **Double-quoted value (`"..."`):** Scans until unescaped closing `"` (handling `\"` and `\\` escapes), allowing spans across multiple physical lines! Any trailing `# comment` on the closing line is captured as `inline_comment`.
      * **Single-quoted value (`'...'`):** Scans literally until closing `'`, including across multiple lines.
+     * **Backtick value:** Must close on the same line (`` \` `` is an escape), otherwise `UnclosedBacktick`: loaders disagree on whether it continues, so either reading could leak a value (issue #94). An inline comment can only start after the closing backtick.
      * **Unquoted value:** Consumes single line; detects inline `# comment` preceded by whitespace.
 5. **`.env.example` Renderer:**
    * `to_example_string_with_options(&self, keep_inline_comments: bool)` emits each `EnvItem` joined strictly by `\n` (LF), preserving trailing newline if present in input:
@@ -277,16 +278,18 @@ A standard `dotenv` loader discards comments, blank lines, and ordering. `envcre
 
 ### 3.2 `src/env_parser.rs` API, `EnvParseError` & Wave 8 `local_keys` / Comment Extensions (`FEAT-17`)
 
-* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` and lone `\r` to `\n`, scrubs commented-out assignments, tracks suspicious kept-comment line numbers, and parses into `ParsedEnv { items, trailing_newline, suspicious_comment_lines }`.
+* `parse_env(input: &str) -> Result<ParsedEnv, EnvParseError>` — strips optional UTF-8 BOM, normalizes `\r\n` and lone `\r` to `\n`, scrubs commented-out assignments, tracks suspicious comment line numbers (full-line and inline), and parses into `ParsedEnv { items, trailing_newline, suspicious_comments }`.
 * **Wave 8 Suspicious-Comment & `strict_example` Extensions (`FEAT-17` / `N8`):**
   * Expands `SUSPICIOUS_COMMENT_PREFIXES` with `sk-proj-`, `sk-svcacct-`, `sk-ant-`, `rk_test_`, `AIza`, `SG.`, `xapp-`, `xoxa-`, `ghs_`, `ghu_`, `ghr_`, `npm_`, `pypi-`, `ASIA`, `hf_`, `dop_v1_`, `whsec_`, plus structured JWT (`eyJ[A-Za-z0-9_-]{10,}\.eyJ`) and URI userinfo (`://[^/\s:]*:[^/\s]+@`, so `redis://:pass@host` with no user name is caught) credential checks. A token character must follow each prefix, so prose such as `ASIA region` is not flagged (emitting line-number-only warnings, `INV-SEC-08`).
   * `to_example_string_with_mode(keep_inline_comments: bool, strip_prose_comments: bool)`: when `strip_prose_comments` (`--strip-comments` or `profile.strict_example`) is `true` (`lock` then ignores `--keep-inline-comments`), drops `EnvItem::Comment` lines unless trimmed text starts with `# ---` or `## ` (preserving clean section dividers while eliminating free-text comment secret leaks).
 * **Wave 8 `Zeroizing` Lossless `local_keys` Split & Merge (`FEAT-17` / `F1`):**
-  * `strip_local_keys_for_encryption(input: &str, local_keys: &BTreeSet<&str>) -> Result<Zeroizing<String>, EnvParseError>` — scans logical items (keeping multiline single/double-quoted assignments intact), omits active and commented-out assignments whose key is in `local_keys`, and returns the shared payload inside `Zeroizing<String>` so `local_keys` values never enter `.env.enc` while `ParsedEnv` never stores values.
+  * `strip_local_keys_for_encryption(input: &str, local_keys: &BTreeSet<&str>) -> Result<SharedContent, EnvParseError>` — scans logical items (keeping multiline single/double-quoted assignments intact), omits active assignments whose key is in `local_keys` and every full-line comment that names one as a whole word, and returns `SharedContent { text: Zeroizing<String>, omitted_comment_lines }` so `local_keys` values never enter `.env.enc` while `ParsedEnv` never stores values.
+    Refuses an inline comment that names a local key (`LocalKeyInInlineComment`), because it could not be kept in the local file after `unlock`, and U+2028 / U+2029 (`UnicodeLineSeparator`). The merge below uses the same rule, so left-out comments stay in the developer's file.
+  * `parse_env_for_example(input, local_keys)` — `parse_env` without the prose comments that name a local key. `mentioned_keys(input, keys)` finds keys that are assigned or named in a comment, for the removed-key gate in `lock`.
   * `merge_decrypted_with_local_keys(decrypted: &str, existing_local: Option<&str>, local_keys: &[String]) -> Result<(Zeroizing<String>, Vec<String>), MergeError>` — extracts raw LF-normalized assignment slices for `local_keys` from `existing_local` (if present), merges them deterministically with `decrypted` shared lines inside `Zeroizing<String>`, appends `KEY=` for any `local_keys` missing locally, and returns `(merged_env, missing_key_names)` with redacted errors/`Debug` (`INV-SEC-08`). Local lines keep their place relative to the shared lines (aligned by variable name with `similar`), because `${VAR}` references depend on order. Values for `local_keys` found in `decrypted` are ignored; `unlock` warns about them, and refuses when the signature was verified, because the unsigned `.envcrew.toml` must not hide signed values. `MergeError::{Decrypted, ExistingLocal}` says which input failed; a broken existing file stops `unlock` even with `--force`, so local values are never lost.
   * `canonicalize(input: &str) -> Zeroizing<String>` — BOM-free, LF, terminated form used to compare the existing file with the merged output, so CRLF files do not trigger overwrite prompts.
   * `lock` appends `KEY=` to the example file for every `local_keys` entry missing from the locker's own file, because `unlock` creates all of them and `check` compares key sets.
-* `EnvParseError` (`thiserror`): `MissingEquals { line }`, `EmptyKey { line }`, `InvalidKey { line }`, `UnclosedQuote { line, quote }`, `UnexpectedTrailingContent { line }` — stores only 1-based line numbers and quote delimiter (never raw lines or secret values; `INV-SEC-08`).
+* `EnvParseError` (`thiserror`): `MissingEquals { line }`, `EmptyKey { line }`, `InvalidKey { line }`, `UnclosedQuote { line, quote }`, `UnexpectedTrailingContent { line }`, `UnclosedBacktick { line }`, `UnicodeLineSeparator { line }`, `LocalKeyInInlineComment { line }` — stores only 1-based line numbers and quote delimiter (never raw lines or secret values; `INV-SEC-08`).
 
 ---
 
@@ -443,6 +446,9 @@ pub struct EnvTrustRecord {
     /// `local_keys` seen on this machine (`FEAT-17`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub local_keys: BTreeSet<String>,
+    /// `strict_example` was seen on this machine (`FEAT-17`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strict_example: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,6 +481,7 @@ pub struct TrustAuditReport {
     pub allowed_signers: BTreeSet<String>,
     pub require_signature: bool,
     pub pinned_local_keys: BTreeSet<String>,
+    pub pinned_strict_example: bool,
 }
 
 impl TrustAuditReport {

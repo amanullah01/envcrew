@@ -12,6 +12,7 @@ use owo_colors::OwoColorize;
 use zeroize::Zeroizing;
 
 use crate::config::EnvcrewConfig;
+use crate::env_parser::SharedContent;
 use crate::signing::{self, CiphertextSigner};
 use crate::trust::RecipientTrustDiff;
 use crate::{crypto, env_parser, git, git_index, trust};
@@ -294,7 +295,20 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
 
     // Remove per-developer values and generate `.env.example` before prompting or
     // writing `.env.enc` so syntax errors abort cleanly.
-    let shared = strip_local_keys(&plaintext, &profile.local_keys, &profile.file)?;
+    let local_keys: BTreeSet<&str> = profile.local_keys.iter().map(String::as_str).collect();
+    let shared = strip_local_keys(&plaintext, &local_keys, &profile.file)?;
+    if let Some(shared) = &shared {
+        if !shared.omitted_comment_lines.is_empty() {
+            writeln!(
+                stderr,
+                "note: comment(s) on line(s) {} of `{}` name a `local_keys` variable, so they are not shared",
+                join_lines(&shared.omitted_comment_lines),
+                profile.file.display()
+            )?;
+        }
+    }
+    // Whether the example file gets comments that `strict_example` would drop.
+    let mut writes_prose = false;
     let strip_comments = example_options.strip_comments || profile.strict_example;
     // Inline comments are prose too, so strict mode wins.
     let keep_inline_comments = example_options.keep_inline_comments && !strip_comments;
@@ -305,30 +319,28 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 paths.file.display()
             )
         })?;
-        let parsed = env_parser::parse_env(utf8).with_context(|| {
+        let parsed = env_parser::parse_env_for_example(utf8, &local_keys).with_context(|| {
             format!(
                 "failed to parse `{}` for `.env.example` synchronization",
                 paths.file.display()
             )
         })?;
-        let suspicious_lines = parsed.scan_suspicious_comment_lines_with_mode(strip_comments);
+        let suspicious_lines =
+            parsed.scan_suspicious_comment_lines_with_mode(keep_inline_comments, strip_comments);
         if !suspicious_lines.is_empty() {
-            let line_list = suspicious_lines
-                .iter()
-                .map(usize::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let line_list = join_lines(&suspicious_lines);
             let example_name = example_path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or(".env.example");
             writeln!(
                 stderr,
-                "{} `{example_name}` kept full-line comment(s) on line(s) {line_list} matching a potential credential pattern; review before committing",
+                "{} `{example_name}` kept comment(s) on line(s) {line_list} matching a potential credential pattern; review before committing",
                 "warning:".yellow().bold()
             )?;
         }
         let mut example = parsed.to_example_string_with_mode(keep_inline_comments, strip_comments);
+        writes_prose = example != parsed.to_example_string_with_mode(false, true);
         // `unlock` creates every local key, so list even those unset here.
         let keys = parsed.keys();
         let unset: Vec<&str> = profile
@@ -557,7 +569,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     let removed_local_keys = report.removed_local_keys(&profile.local_keys);
     let exposed_local_keys = std::str::from_utf8(&plaintext)
         .ok()
-        .and_then(|text| env_parser::assigned_keys(text, &removed_local_keys).ok())
+        .and_then(|text| env_parser::mentioned_keys(text, &removed_local_keys).ok())
         // Unparseable content cannot be checked, so assume every key is in it.
         .unwrap_or(removed_local_keys);
     if !exposed_local_keys.is_empty() {
@@ -589,6 +601,37 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    // Gate 6: `strict_example` was turned off, so comments would be published (`FEAT-17`)
+    let publishes_comments =
+        report.pinned_strict_example && !profile.strict_example && writes_prose;
+    if publishes_comments {
+        writeln!(
+            stderr,
+            "{} `strict_example` is no longer set for `{env}`\n  this lock would write comments from `{}` to the unencrypted example file",
+            "warning:".yellow().bold(),
+            profile.file.display()
+        )?;
+        if yes {
+            bail!(
+                "aborted — `--yes` never publishes comments that `strict_example` kept out; pass `--strip-comments`, or check `git log -p .envcrew.toml` and run `envcrew trust --env={env}` to approve"
+            );
+        }
+        write!(stdout, "Write these comments to the example file? [y/N]: ")?;
+        stdout.flush()?;
+
+        let mut answer = String::new();
+        let bytes_read = reader
+            .read_line(&mut answer)
+            .context("failed to read confirmation from stdin")?;
+        let approved =
+            bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        if !approved {
+            bail!(
+                "aborted — nothing was written; restore `strict_example = true`, or pass `--strip-comments`"
+            );
+        }
+    }
+
     if signing_options.expected_file.is_some() || (should_sign && report.pinned_file.is_none()) {
         super::ensure_expected_file("lock", env, &profile.file, signing_options.expected_file)?;
     }
@@ -614,7 +657,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
 
     let payload = shared
         .as_ref()
-        .map_or(plaintext.as_slice(), |text| text.as_bytes());
+        .map_or(plaintext.as_slice(), |shared| shared.text.as_bytes());
     let armored = crypto::encrypt_armored(payload, &recipient_keys)
         .context("failed to encrypt environment secrets")?;
     drop(shared);
@@ -695,6 +738,14 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         config_dir,
     )
     .context("failed to record `local_keys` in local trust store")?;
+    trust::remember_strict_example(
+        repo_root,
+        env,
+        profile.strict_example,
+        publishes_comments,
+        config_dir,
+    )
+    .context("failed to record `strict_example` in local trust store")?;
     // Remember that this environment is signed, so a push that strips the
     // signature is refused here instead of being silently accepted.
     if signer.is_some() && !signature_required {
@@ -753,13 +804,19 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     Ok(())
 }
 
+/// Comma-separated line numbers for a message.
+fn join_lines(lines: &[usize]) -> String {
+    let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
+    lines.join(", ")
+}
+
 /// Shared content to encrypt without the `local_keys` assignments, or `None`
 /// when the environment has no `local_keys` and the file is encrypted as is.
 fn strip_local_keys(
     plaintext: &[u8],
-    local_keys: &[String],
+    local_keys: &BTreeSet<&str>,
     file: &Path,
-) -> Result<Option<Zeroizing<String>>> {
+) -> Result<Option<SharedContent>> {
     if local_keys.is_empty() {
         return Ok(None);
     }
@@ -769,8 +826,7 @@ fn strip_local_keys(
             file.display()
         )
     })?;
-    let keys = local_keys.iter().map(String::as_str).collect();
-    env_parser::strip_local_keys_for_encryption(text, &keys)
+    env_parser::strip_local_keys_for_encryption(text, local_keys)
         .map(Some)
         .with_context(|| format!("failed to exclude `local_keys` from `{}`", file.display()))
 }

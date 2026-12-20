@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvcrewConfig;
+use crate::config::{EnvProfile, EnvcrewConfig};
 use crate::env_parser::{self, MergeError};
 use crate::{crypto, git, signing, trust};
 use zeroize::Zeroizing;
@@ -390,13 +390,7 @@ fn run_in_with_env(
                 "`{}` is already up to date ({env})",
                 paths.file.display()
             )?;
-            remember_local_keys(
-                repo_root,
-                env,
-                &profile.local_keys,
-                trust_config_dir,
-                stderr,
-            )?;
+            remember_settings(repo_root, env, profile, trust_config_dir, stderr)?;
             return Ok(());
         }
 
@@ -445,29 +439,34 @@ fn run_in_with_env(
             missing_local_keys.join(", ")
         )?;
     }
-    remember_local_keys(
-        repo_root,
-        env,
-        &profile.local_keys,
-        trust_config_dir,
-        stderr,
-    )
+    remember_settings(repo_root, env, profile, trust_config_dir, stderr)
 }
 
-/// Remember `local_keys` so a later `lock` notices when a push drops one. The
-/// secrets are already written, so a read-only config directory only warns.
-fn remember_local_keys(
+/// Remember `local_keys` and `strict_example` so a later `lock` notices when a
+/// push drops one. The secrets are already written, so a read-only config
+/// directory only warns.
+fn remember_settings(
     repo_root: &Path,
     env: &str,
-    local_keys: &[String],
+    profile: &EnvProfile,
     trust_config_dir: Option<&Path>,
     stderr: &mut dyn Write,
 ) -> Result<()> {
-    if let Err(err) = trust::remember_local_keys(repo_root, env, local_keys, &[], trust_config_dir)
-    {
+    let recorded =
+        trust::remember_local_keys(repo_root, env, &profile.local_keys, &[], trust_config_dir)
+            .and_then(|()| {
+                trust::remember_strict_example(
+                    repo_root,
+                    env,
+                    profile.strict_example,
+                    false,
+                    trust_config_dir,
+                )
+            });
+    if let Err(err) = recorded {
         writeln!(
             stderr,
-            "{} could not record `local_keys` in the local trust store: {err}",
+            "{} could not record `local_keys` and `strict_example` in the local trust store: {err}",
             "warning:".yellow().bold()
         )?;
     }
