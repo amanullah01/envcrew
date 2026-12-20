@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
 ### Fixed
 
 - `envcrew unlock` is much faster with hundreds of recipients. Its time grew with the square of their number ([#85](https://github.com/amanullah01/envcrew/issues/85)).
@@ -225,7 +227,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/amanullah01/envcrew/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/amanullah01/envcrew/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/amanullah01/envcrew/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/amanullah01/envcrew/compare/v0.4.0...v0.4.1
