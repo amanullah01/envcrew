@@ -225,7 +225,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
         (&profile.file, &profile.encrypted),
         config_dir,
     )
-    .context("failed to record recipient(s) in local trust store")?;
+    .with_context(|| super::unrecorded_message(env))?;
 
     if selected.iter().any(|c| c.key_type == "ssh-rsa") {
         writeln!(
@@ -254,7 +254,7 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     } else {
         writeln!(
             stdout,
-            "Run 'envcrew lock --env {env}' to re-encrypt secrets for the newly added recipient(s)."
+            "Run 'envcrew lock --env={env}' to re-encrypt secrets for the newly added recipient(s)."
         )?;
     }
 
@@ -636,7 +636,8 @@ fn ensure_alias_keeps_its_key(
         return Ok(());
     }
     bail!(
-        "recipient alias `{alias}` already exists in `.envcrew.toml` with a different key; nothing was changed. Pass a different `--name`, or to replace the key run `envcrew remove {alias} --all` and add the new one to each environment"
+        "recipient alias `{alias}` already exists in `.envcrew.toml` with a different key; nothing was changed. Pass a different `--name`, or to replace the key run `{}` and add the new one to each environment",
+        super::remove_command(alias, "--all")
     )
 }
 
@@ -777,7 +778,7 @@ mod tests {
 
         let stdout_str = String::from_utf8(out).expect("utf8");
         assert!(stdout_str.contains("SHA256:"));
-        assert!(stdout_str.contains("envcrew lock --env prod"));
+        assert!(stdout_str.contains("envcrew lock --env=prod"));
     }
 
     #[test]

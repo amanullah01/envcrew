@@ -503,6 +503,8 @@ Key `src/trust.rs` API functions:
 * `upsert_trusted_env(repo_root, env, recipients, paths, config_dir)` (incremental insert/update used by `init` and `add` without pruning existing trusted entries or overwriting diverging pinned paths)
 * `load_local_records(repo_root, config_dir) -> Result<BTreeMap<String, EnvTrustRecord>, TrustError>` (used by `remove`, `add` and `init` to compare the untrusted `.envcrew.toml` with local trust before any write)
 * `revoke_trusted_recipient` / `revoke_trusted_recipient_with_fingerprint(repo_root, alias, config_fingerprint, env_opt, config_dir)` (revokes the fingerprint bound to `alias` in `trusted.toml`; `config_fingerprint` comes from the untrusted `.envcrew.toml` and only matches `legacy_fingerprints` when `alias` has no binding; a key shared with another alias loses its signing rights, so revocation fails closed)
+* `commands::AliasKeys` / `warn_remaining_trust` (shared by `remove` and `trust --revoke`): collect the keys of an alias from local trust and `.envcrew.toml` before the change, then report what the re-read trust store still allows. Names from the untrusted `.envcrew.toml` only annotate a listed signer; they never hide one.
+* Suggested commands use `--env=<name>` and `--revoke=<value>`, which also parse when the value starts with `-`. An alias with characters other than letters, digits, `-`, `_` and `.` is replaced by its trusted fingerprint (`revoke_command`) or by `<ALIAS>` (`remove_command`), because no quoting style works in every shell.
 * Backward-compatible wrappers: `find_untrusted_recipients`, `record_trusted_recipients`
 
 Example `version = 2` `<config_dir>/envcrew/trusted.toml` (`0o600` on Unix, LF-only):

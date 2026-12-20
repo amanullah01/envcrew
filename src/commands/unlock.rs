@@ -245,7 +245,7 @@ fn run_in_with_env(
         }
         if force {
             bail!(
-                "refusing to unlock `{env}` with `--force` because `.envcrew.toml` paths diverged from locally pinned paths; inspect `.envcrew.toml` and run `envcrew trust --env {env}`"
+                "refusing to unlock `{env}` with `--force` because `.envcrew.toml` paths diverged from locally pinned paths; inspect `.envcrew.toml` and run `envcrew trust --env={env}`"
             );
         }
         write!(
@@ -259,7 +259,7 @@ fn run_in_with_env(
         let normalized = answer.trim().to_ascii_lowercase();
         if read_bytes == 0 || (normalized != "y" && normalized != "yes") {
             bail!(
-                "aborted — `.envcrew.toml` paths for environment `{env}` diverged from pinned paths (inspect `.envcrew.toml` and run `envcrew trust --env {env}`)"
+                "aborted — `.envcrew.toml` paths for environment `{env}` diverged from pinned paths (inspect `.envcrew.toml` and run `envcrew trust --env={env}`)"
             );
         }
     }
@@ -304,7 +304,7 @@ fn run_in_with_env(
             let signature = match fs::read(&signature_path) {
                 Ok(bytes) => bytes,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(
-                    "refusing to unlock `{env}`: a signature is required but `{}` is missing (ask an allowed signer to run `envcrew lock --env {env} --sign`; only if your team stopped signing on purpose, run `envcrew trust --env {env} --allow-unsigned`)",
+                    "refusing to unlock `{env}`: a signature is required but `{}` is missing (ask an allowed signer to run `envcrew lock --env={env} --sign`; only if your team stopped signing on purpose, run `envcrew trust --env={env} --allow-unsigned`)",
                     signature_path.display()
                 ),
                 Err(err) => {
@@ -317,7 +317,7 @@ fn run_in_with_env(
             let signer = signing::verify_detached(&signature, &ciphertext, env, &signers.allowed)
                 .with_context(|| {
                     format!(
-                        "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
+                        "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`)",
                         paths.encrypted.display()
                     )
                 })?;
@@ -564,7 +564,7 @@ fn reject_hidden_shared_values(
     }
     writeln!(
         stderr,
-        "{} ignoring shared values for {names}, which `.envcrew.toml` lists in `local_keys`; if that is intended, run `envcrew lock --env {env}` again",
+        "{} ignoring shared values for {names}, which `.envcrew.toml` lists in `local_keys`; if that is intended, run `envcrew lock --env={env}` again",
         "warning:".yellow().bold()
     )?;
     Ok(())
@@ -652,7 +652,7 @@ fn effective_signers(
         .context("failed to check local trust store for moved projects")?
     {
         bail!(
-            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envcrew trust --env {env} --require-signature --allow-signer <SHA256:...>` here"
+            "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envcrew trust --env={env} --require-signature --allow-signer <SHA256:...>` here"
         );
     }
 
@@ -661,7 +661,7 @@ fn effective_signers(
     if policy.is_active() {
         if policy.allowed_signers.is_empty() {
             bail!(
-                "refusing to unlock `{env}`: a signature is required but no signer is allowed (run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)"
+                "refusing to unlock `{env}`: a signature is required but no signer is allowed (run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`)"
             );
         }
         return enforced(policy.allowed_signers);
@@ -679,7 +679,7 @@ fn effective_signers(
             .context("failed to check local trust store for related projects")?
         {
             bail!(
-                "refusing to unlock `{env}`: `{other}` in the same Git repository requires signatures, but this directory has no signer policy; run `envcrew trust --env {env} --require-signature --allow-signer <ALIAS_OR_FP>` here, or `--allow-unsigned` if this project is unsigned on purpose"
+                "refusing to unlock `{env}`: `{other}` in the same Git repository requires signatures, but this directory has no signer policy; run `envcrew trust --env={env} --require-signature --allow-signer <ALIAS_OR_FP>` here, or `--allow-unsigned` if this project is unsigned on purpose"
             );
         }
     }
@@ -689,7 +689,7 @@ fn effective_signers(
 
     writeln!(
         stderr,
-        "{} no local signer policy for `{env}`; checking the signature against recipients in `.envcrew.toml` only (pass `--verify-signer` or run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`)",
+        "{} no local signer policy for `{env}`; checking the signature against recipients in `.envcrew.toml` only (pass `--verify-signer` or run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`)",
         "warning:".yellow().bold()
     )?;
     let recipients = config.resolve_env_recipient_keys(env)?;

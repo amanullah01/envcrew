@@ -260,7 +260,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             // Untracking alone keeps the suspect values on disk, so point to the
             // last locked copy instead of suggesting to lock again right away.
             let recovery = if paths.encrypted.is_file() {
-                format!("run `envcrew unlock --env {env}` to restore the last locked values, redo your edits")
+                format!("run `envcrew unlock --env={env}` to restore the last locked values, redo your edits")
             } else {
                 "check every value in it".to_string()
             };
@@ -407,7 +407,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             }
             if yes {
                 bail!(
-                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envcrew trust --env {env}`)"
+                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envcrew trust --env={env}`)"
                 );
             }
             write!(
@@ -450,7 +450,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
         if yes {
             bail!(
-                "aborted — untrusted/new recipient(s) in `.envcrew.toml` for environment `{env}`; `--yes` never auto-approves new fingerprints (pass `--trust-fingerprint <SHA256:...>` or run `envcrew trust --env {env}`)"
+                "aborted — untrusted/new recipient(s) in `.envcrew.toml` for environment `{env}`; `--yes` never auto-approves new fingerprints (pass `--trust-fingerprint <SHA256:...>` or run `envcrew trust --env={env}`)"
             );
         }
         write!(
@@ -528,7 +528,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         // sign whatever file a push points `.envcrew.toml` at.
         if yes && should_sign {
             bail!(
-                "aborted — `--yes` never signs after a path change in `.envcrew.toml`; review it and run `envcrew trust --env {env}` first"
+                "aborted — `--yes` never signs after a path change in `.envcrew.toml`; review it and run `envcrew trust --env={env}` first"
             );
         }
         if !yes {
@@ -569,7 +569,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         )?;
         if yes {
             bail!(
-                "aborted — `--yes` never shares values that were local; check `git log -p .envcrew.toml`, then run `envcrew trust --env {env}` to approve"
+                "aborted — `--yes` never shares values that were local; check `git log -p .envcrew.toml`, then run `envcrew trust --env={env}` to approve"
             );
         }
         write!(stdout, "Share these values with every recipient? [y/N]: ")?;
@@ -657,7 +657,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     replace_companions(staged_signature, staged_example, &signature_path, stderr).with_context(
         || {
             format!(
-                "`{}` was already replaced, so it may not match its signature or example file; fix the cause and run `envcrew lock --env {env}{}` again",
+                "`{}` was already replaced, so it may not match its signature or example file; fix the cause and run `envcrew lock --env={env}{}` again",
                 paths.encrypted.display(),
                 if signer.is_some() { " --sign" } else { "" }
             )
@@ -723,7 +723,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         if !policy.allowed_signers.contains(fingerprint) {
             writeln!(
                 stderr,
-                "{} {alias} is not an allowed signer in your local trust store, so `envcrew unlock` will refuse this file here (run `envcrew trust --env {env} --allow-signer {fingerprint}`)",
+                "{} {alias} is not an allowed signer in your local trust store, so `envcrew unlock` will refuse this file here (run `envcrew trust --env={env} --allow-signer {fingerprint}`)",
                 "warning:".yellow().bold()
             )?;
         }
@@ -733,7 +733,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             Ok(false) => {}
             Ok(true) => writeln!(
                 stderr,
-                "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envcrew init --env {env}`",
+                "{} `{}` is ignored by `.gitignore` and will not be committed; add `!.env.enc.sig` and `!.env.*.enc.sig` or run `envcrew init --env={env}`",
                 "warning:".yellow().bold(),
                 rel_signature.display()
             )?,

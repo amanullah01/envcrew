@@ -963,7 +963,7 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
     git_ok(repo, &["commit", "-q", "-m", "innocent change"]);
     sign().assert().code(1).stderr(
         predicate::str::contains("is tracked by Git")
-            .and(predicate::str::contains("`envcrew unlock --env prod`"))
+            .and(predicate::str::contains("`envcrew unlock --env=prod`"))
             .and(predicate::str::contains("evil").not()),
     );
     assert_eq!(fs::read(f.file(".env.prod.enc")).expect("read"), before);
@@ -1188,7 +1188,7 @@ fn revoking_an_alias_ignores_the_key_in_the_untrusted_config() {
         f.cmd(args)
             .assert()
             .success()
-            .stderr(predicate::str::contains(format!("--revoke {}", f.bob.fp)));
+            .stderr(predicate::str::contains(format!("--revoke={}", f.bob.fp)));
 
         let policy =
             trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
@@ -1263,7 +1263,7 @@ fn remove_all_reports_signers_in_environments_the_config_omits() {
                 cfg.env.remove("prod");
             });
         }
-        let revoke = format!("envcrew trust --env prod --revoke {}", carol.fp);
+        let revoke = format!("envcrew trust --env=prod --revoke={}", carol.fp);
         f.cmd(&["remove", "carol", "--all"])
             .assert()
             .success()
@@ -1330,7 +1330,7 @@ fn lock_explains_recovery_when_a_stale_signature_cannot_be_removed() {
     fs::create_dir(f.file(".env.prod.enc.sig")).expect("block");
     f.cmd(&["lock", "-e", "prod"]).assert().code(1).stderr(
         predicate::str::contains("already replaced").and(predicate::str::contains(
-            "run `envcrew lock --env prod` again",
+            "run `envcrew lock --env=prod` again",
         )),
     );
 }
@@ -1427,5 +1427,84 @@ fn lock_refuses_gitignore_rules_that_only_git_understands() {
         init();
         assert!(git_ignores(), "{rules}");
         f.cmd(&["lock", "-e", "prod"]).assert().success();
+    }
+}
+
+/// Keys allowed by fingerprint have no local recipient, so revoking or removing an
+/// alias lists them, even when the config entry is unreadable or gone.
+#[test]
+fn revoking_lists_signers_without_a_known_recipient() {
+    for config_key in [Some("ssh-ed25519 not-a-key"), None] {
+        for args in [
+            &["trust", "-e", "prod", "--revoke", "bob"][..],
+            &["remove", "bob", "--all"],
+        ] {
+            let f = Fixture::new();
+            let old = keygen(f.home.path(), "bob-old");
+            f.cmd(&["trust", "-e", "prod", "--allow-signer", "aman"])
+                .args(["--allow-signer", &old.fp])
+                .assert()
+                .success();
+            edit_config(&f, |cfg| {
+                cfg.recipients.remove("bob");
+                if let Some(key) = config_key {
+                    cfg.recipients.insert("bob".to_string(), key.to_string());
+                }
+            });
+            f.cmd(args).assert().success().stderr(
+                predicate::str::contains("has no recipient for them")
+                    .and(predicate::str::contains(format!("- {}", old.fp)))
+                    .and(predicate::str::contains(&f.aman.fp).not()),
+            );
+        }
+    }
+}
+
+/// A pushed config cannot hide such a signer by listing its key for someone else.
+#[test]
+fn config_entries_do_not_hide_a_signer_without_a_local_recipient() {
+    let f = Fixture::new();
+    let old = keygen(f.home.path(), "bob-old");
+    f.cmd(&["trust", "-e", "prod", "--allow-signer", &old.fp])
+        .assert()
+        .success();
+    edit_config(&f, |cfg| {
+        cfg.recipients
+            .insert("carol".to_string(), old.public.clone());
+    });
+    f.cmd(&["remove", "bob", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!(
+            "- {} (listed as `carol` in `.envcrew.toml`)",
+            old.fp
+        )));
+}
+
+/// A `v1` fingerprint keeps its trust when the alias is bound to another key.
+#[test]
+fn remove_and_revoke_report_a_remaining_legacy_fingerprint() {
+    for args in [
+        &["trust", "-e", "prod", "--revoke", "bob"][..],
+        &["remove", "bob", "-e", "prod"],
+    ] {
+        let f = Fixture::new();
+        let new = keygen(f.home.path(), "bob-new");
+        let cfg_dir = f.home.path().join("cfg");
+        trust::record_trusted_recipients(
+            f.repo.path(),
+            "prod",
+            std::slice::from_ref(&new.fp),
+            Some(&cfg_dir),
+        )
+        .expect("seed legacy fingerprint");
+        edit_config(&f, |cfg| {
+            cfg.recipients.insert("bob".to_string(), new.public.clone());
+        });
+        f.cmd(args).assert().success().stderr(
+            predicate::str::contains("is still a trusted recipient of `prod`").and(
+                predicate::str::contains(format!("trust --env=prod --revoke={}", new.fp)),
+            ),
+        );
     }
 }

@@ -190,7 +190,7 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
 
     writeln!(
         stdout,
-        "{} `envcrew unlock --env {env}` now requires a valid signature in this repository.",
+        "{} `envcrew unlock --env={env}` now requires a valid signature in this repository.",
         "trusted:".green().bold()
     )?;
     for signer in &signers {
@@ -269,34 +269,31 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if trimmed.is_empty() {
             bail!("recipient alias for `--revoke` cannot be empty");
         }
-        let had_allowed_signers = !trust::load_signer_policy(repo_root, env, config_dir)
-            .context("failed to read local trust store")?
-            .allowed_signers
-            .is_empty();
-        // Untrusted: only a hint for `v1` records and for the warning below.
-        let config_fp = EnvcrewConfig::load_from_dir(repo_root)
-            .ok()
-            .and_then(|cfg| {
-                cfg.recipients
-                    .get(trimmed)
-                    .and_then(|key| crypto::compute_fingerprint(key).ok())
-            });
-        let revoked = if trimmed.starts_with("SHA256:") {
+        let local = trust::load_local_records(repo_root, config_dir)
+            .context("failed to read local trust store")?;
+        let had_allowed_signers = local
+            .get(env)
+            .is_some_and(|record| !record.allowed_signers.is_empty());
+        // Untrusted: only a hint for `v1` records and for the warnings below.
+        let config = EnvcrewConfig::load_from_dir(repo_root).ok();
+        let keys = super::AliasKeys::collect(config.as_ref(), &local, trimmed);
+        let by_fingerprint = trimmed.starts_with("SHA256:");
+        let revoked = if by_fingerprint {
             trust::revoke_fingerprint(repo_root, env, trimmed, config_dir)
         } else {
             trust::revoke_trusted_recipient_with_fingerprint(
                 repo_root,
                 trimmed,
-                config_fp.as_deref(),
+                keys.config.as_deref(),
                 Some(env),
                 config_dir,
             )
         }
         .context("failed to update local trust store")?;
-        if let Some(fp) = config_fp.as_deref() {
+        if !by_fingerprint {
             let local_after = trust::load_local_records(repo_root, config_dir)
                 .context("failed to read local trust store")?;
-            super::warn_if_still_signer(&local_after, env, trimmed, fp, stderr)?;
+            super::warn_remaining_trust(&local_after, env, trimmed, &keys, stderr)?;
         }
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");
@@ -311,7 +308,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if had_allowed_signers && policy.allowed_signers.is_empty() {
             writeln!(
                 stderr,
-                "{} no allowed signer remains for `{env}`, so `envcrew unlock` will refuse it until you run `envcrew trust --env {env} --allow-signer <ALIAS_OR_FP>`",
+                "{} no allowed signer remains for `{env}`, so `envcrew unlock` will refuse it until you run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`",
                 "warning:".yellow().bold()
             )?;
         }
@@ -410,7 +407,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
 
         if report.has_unapproved_changes() || !removed_local_keys.is_empty() {
             bail!(
-                "local trust store for environment `{env}` has unapproved changes (run `envcrew trust --env {env}` to review and approve)"
+                "local trust store for environment `{env}` has unapproved changes (run `envcrew trust --env={env}` to review and approve)"
             );
         }
         return Ok(());

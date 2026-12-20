@@ -238,7 +238,7 @@ fn tc_06_02_add_pub_files_inline_keys_multi_key_and_tofu_confirmation() {
         .success()
         .stdout(
             predicate::str::contains("prod-ci")
-                .and(predicate::str::contains("Run 'envcrew lock --env prod'")),
+                .and(predicate::str::contains("Run 'envcrew lock --env=prod'")),
         );
 
     // 4. Inline ssh-ed25519 key with interactive `y\n` TOFU confirmation
@@ -704,12 +704,12 @@ fn remove_all_names_every_environment_to_re_encrypt() {
     let bob_lines = lock_lines("bob");
     assert_eq!(bob_lines.len(), 2, "{bob_lines:?}");
     assert!(!bob_lines[0].contains("--env"), "{bob_lines:?}");
-    assert!(bob_lines[1].contains("--env prod"), "{bob_lines:?}");
+    assert!(bob_lines[1].contains("--env=prod"), "{bob_lines:?}");
 
     // One affected environment that is not `dev` must be named.
     let carol_lines = lock_lines("carol");
     assert_eq!(carol_lines.len(), 1, "{carol_lines:?}");
-    assert!(carol_lines[0].contains("--env qa"), "{carol_lines:?}");
+    assert!(carol_lines[0].contains("--env=qa"), "{carol_lines:?}");
 }
 
 #[test]
@@ -747,7 +747,7 @@ fn boundary_remove_nonexistent_env_and_named_env_warning() {
             "Removed recipient `alice` from environment `prod`",
         ))
         .stderr(
-            predicate::str::contains("envcrew lock --env prod")
+            predicate::str::contains("envcrew lock --env=prod")
                 .and(predicate::str::is_match("(?i)rotate").expect("regex"))
                 .and(predicate::str::contains("Git history")),
         );
@@ -1110,9 +1110,9 @@ fn remove_all_uses_local_trust_to_find_environments() {
         .assert()
         .success()
         .stderr(
-            predicate::str::contains("envcrew lock --env prod")
+            predicate::str::contains("envcrew lock --env=prod")
                 .and(predicate::str::contains("trusted recipient of `qa`"))
-                .and(predicate::str::contains("lock --env qa").not()),
+                .and(predicate::str::contains("lock --env=qa").not()),
         );
 }
 
@@ -1148,7 +1148,7 @@ fn add_and_init_refuse_to_replace_a_locally_trusted_key() {
         for args in [add.as_slice(), init.as_slice()] {
             envcrew_in(repo.path()).args(args).assert().code(1).stderr(
                 predicate::str::contains("KEY CHANGED")
-                    .and(predicate::str::contains("trust --env dev --revoke alice")),
+                    .and(predicate::str::contains("trust --env=dev --revoke=alice")),
             );
             assert_eq!(read_both(), before, "{args:?}");
         }
@@ -1178,5 +1178,184 @@ fn unsupported_key_types_from_the_config_are_escaped() {
         let text = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!text.contains("\u{1b}]0;pwn"), "{args:?}: {text:?}");
         assert!(!text.contains('\u{202e}'), "{args:?}: {text:?}");
+    }
+}
+
+#[test]
+fn remove_reports_the_same_key_under_other_aliases() {
+    let bob = generate_ephemeral_age_pub();
+    let repo = TempDir::new().expect("repo");
+    let mut cfg = EnvcrewConfig::default();
+    for (env, alias) in [
+        ("dev", "bob"),
+        ("dev", "bob-ci"),
+        ("dev", "bob-laptop"),
+        ("prod", "bob"),
+        ("prod", "bob-ci"),
+    ] {
+        cfg.upsert_recipient(env, alias, &bob).expect("upsert");
+    }
+    cfg.upsert_recipient("dev", "alice", &generate_ephemeral_age_pub())
+        .expect("alice");
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    // Only the environment in scope is reported, and every alias in it.
+    envcrew_in(repo.path())
+        .args(["remove", "bob"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("envcrew remove bob-ci --env=dev")
+                .and(predicate::str::contains(
+                    "envcrew remove bob-laptop --env=dev",
+                ))
+                .and(predicate::str::contains("--env=prod").not())
+                .and(predicate::str::contains("alice").not()),
+        );
+    envcrew_in(repo.path())
+        .args(["remove", "bob", "--all"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("envcrew remove bob-ci --env=dev")
+                .and(predicate::str::contains("envcrew remove bob-ci --env=prod")),
+        );
+}
+
+#[test]
+fn remove_points_to_revoke_when_only_local_trust_is_left() {
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    envcrew_in(repo.path())
+        .args(["add", &generate_ephemeral_age_pub()])
+        .args(["--name", "alice", "--yes"])
+        .assert()
+        .success();
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    cfg.remove_recipient("alice", "dev", true).expect("drop");
+    cfg.save_to_dir(repo.path()).expect("save");
+    for args in [&["remove", "alice", "--all"][..], &["remove", "alice"]] {
+        envcrew_in(repo.path()).args(args).assert().code(1).stderr(
+            predicate::str::contains("envcrew trust --env=dev --revoke=alice")
+                .and(predicate::str::contains("environment \"all\"").not()),
+        );
+    }
+    envcrew_in(repo.path())
+        .args(["trust", "--env=dev", "--revoke=alice"])
+        .assert()
+        .success();
+    envcrew_in(repo.path())
+        .args(["remove", "alice", "--all"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("\"alice\" is not in"));
+}
+
+/// Suggested commands must work when pasted, whatever the names are.
+#[test]
+fn suggested_commands_are_safe_for_unusual_names() {
+    let (old, new) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    let old_fp = envcrew::crypto::compute_fingerprint(&old).expect("fp");
+    for (alias, remove, revoke) in [
+        ("-x", "envcrew remove --all -- -x", "--revoke=-x"),
+        ("a;$(id)", "envcrew remove --all <ALIAS>", old_fp.as_str()),
+    ] {
+        let repo = TempDir::new().expect("repo");
+        init_empty_config(repo.path());
+        let name = format!("--name={alias}");
+        envcrew_in(repo.path())
+            .args(["add", &old, "--env=-qa", &name, "--yes"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("envcrew lock --env=-qa"));
+        envcrew_in(repo.path())
+            .args(["add", &new, "--env=-qa", &name, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(format!("`{remove}`")));
+
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        cfg.remove_recipient(alias, "-qa", true).expect("drop");
+        cfg.save_to_dir(repo.path()).expect("save");
+        envcrew_in(repo.path())
+            .args(["add", &new, "--env=-qa", &name, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains("envcrew trust --env=-qa --revoke=")
+                    .and(predicate::str::contains(format!("{revoke}`"))),
+            );
+        envcrew_in(repo.path())
+            .args(["trust", "--env=-qa"])
+            .arg(format!(
+                "--revoke={}",
+                revoke.trim_start_matches("--revoke=")
+            ))
+            .assert()
+            .success();
+    }
+
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    envcrew_in(repo.path())
+        .args(["add", &old, "--name=-x", "--yes"])
+        .assert()
+        .success();
+    envcrew_in(repo.path())
+        .args(["remove", "--all", "--", "-x"])
+        .assert()
+        .success();
+}
+
+#[cfg(unix)]
+#[test]
+fn unwritable_trust_store_is_explained() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    for env in ["dev", "prod"] {
+        envcrew_in(repo.path())
+            .args(["add", &alice, "--name", "alice", "--env", env, "--yes"])
+            .assert()
+            .success();
+    }
+    let store = envcrew::trust::trust_store_path(Some(&repo.path().join(".test-config")))
+        .expect("trust path");
+    let dir = store.parent().expect("parent");
+    let set_mode = |mode| {
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set_mode(0o500);
+    if fs::write(dir.join("probe"), "").is_ok() {
+        set_mode(0o700);
+        return; // Running as root, so permissions do not apply.
+    }
+    let add = envcrew_in(repo.path())
+        .args(["add", &bob, "--name", "bob", "--env", "prod", "--yes"])
+        .output()
+        .expect("add");
+    let remove = envcrew_in(repo.path())
+        .args(["remove", "alice", "--all"])
+        .output()
+        .expect("remove");
+    set_mode(0o700);
+
+    let add_err = String::from_utf8_lossy(&add.stderr);
+    assert_eq!(add.status.code(), Some(1), "{add_err}");
+    assert!(add_err.contains("was already changed"), "{add_err}");
+    assert!(add_err.contains("envcrew trust --env=prod`"), "{add_err}");
+    let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    assert!(cfg.recipients.contains_key("bob"));
+
+    let remove_err = String::from_utf8_lossy(&remove.stderr);
+    assert_eq!(remove.status.code(), Some(1), "{remove_err}");
+    for command in [
+        "envcrew trust --env=dev --revoke=alice",
+        "envcrew trust --env=prod --revoke=alice",
+        "envcrew lock --env=prod",
+    ] {
+        assert!(remove_err.contains(command), "{command}: {remove_err}");
     }
 }
