@@ -1476,7 +1476,7 @@ fn config_entries_do_not_hide_a_signer_without_a_local_recipient() {
         .assert()
         .success()
         .stderr(predicate::str::contains(format!(
-            "- {} (listed as `carol` in `.envcrew.toml`)",
+            "- {} (`.envcrew.toml` lists it as `carol`)",
             old.fp
         )));
 }
@@ -1507,4 +1507,135 @@ fn remove_and_revoke_report_a_remaining_legacy_fingerprint() {
             ),
         );
     }
+}
+
+/// Revoking one alias of a shared key names the others, even when a push dropped
+/// them from `.envcrew.toml` and could add them back later.
+#[test]
+fn remove_and_revoke_report_the_same_key_under_other_local_aliases() {
+    for (args, listed) in [
+        (&["trust", "-e", "prod", "--revoke", "bob"][..], true),
+        (&["trust", "-e", "prod", "--revoke", "bob"], false),
+        (&["remove", "bob", "--all"], false),
+    ] {
+        let f = Fixture::new();
+        edit_config(&f, |cfg| {
+            cfg.upsert_recipient("prod", "bob-ci", &f.bob.public)
+                .expect("second alias");
+        });
+        f.cmd(&["trust", "-e", "prod", "-y"]).assert().success();
+        if !listed {
+            edit_config(&f, |cfg| {
+                cfg.remove_recipient("bob-ci", "prod", true).expect("drop");
+            });
+        }
+        f.cmd(args).assert().success().stderr(
+            predicate::str::contains("is still a trusted recipient of `prod` as `bob-ci`")
+                .and(predicate::str::contains(
+                    "`envcrew trust --env=prod --revoke=bob-ci`",
+                ))
+                .and(predicate::str::contains("as `aman`").not()),
+        );
+        f.cmd(&["trust", "--env=prod", "--revoke=bob-ci"])
+            .assert()
+            .success();
+        let policy =
+            trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
+                .expect("policy");
+        assert!(!policy.trusted_recipients.contains(&f.bob.fp));
+        assert!(policy.trusted_recipients.contains(&f.aman.fp));
+    }
+}
+
+/// `remove` already reports an alias that `.envcrew.toml` lists, so it is not
+/// reported again from the trust store.
+#[test]
+fn remove_reports_a_listed_alias_of_a_shared_key_once() {
+    let f = Fixture::new();
+    edit_config(&f, |cfg| {
+        cfg.upsert_recipient("prod", "bob-ci", &f.bob.public)
+            .expect("second alias");
+    });
+    f.cmd(&["trust", "-e", "prod", "-y"]).assert().success();
+    f.cmd(&["remove", "bob", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("envcrew remove bob-ci --env=prod")
+                .and(predicate::str::contains("as `bob-ci`").count(1)),
+        );
+}
+
+/// A push can list a teammate's key for the alias. The warning names the local
+/// owner of that key and does not present it as a key of the removed alias.
+#[test]
+fn a_swapped_config_key_is_reported_with_its_local_owner() {
+    let f = Fixture::new();
+    edit_config(&f, |cfg| {
+        cfg.recipients
+            .insert("bob".to_string(), f.aman.public.clone());
+    });
+    f.cmd(&["trust", "-e", "prod", "--revoke", "bob"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("as `aman`; check whose key it is")
+                .and(predicate::str::contains("a key of `bob`").not()),
+        );
+}
+
+/// `v1` fingerprints have no alias, so a swapped config key cannot hide them.
+#[test]
+fn a_swapped_config_key_does_not_hide_a_legacy_fingerprint() {
+    for (args, code) in [
+        (&["trust", "-e", "prod", "--revoke", "bob"][..], 1),
+        (&["remove", "bob", "--all"], 0),
+    ] {
+        let f = Fixture::new();
+        let new = keygen(f.home.path(), "bob-new");
+        trust::record_trusted_recipients(
+            f.repo.path(),
+            "prod",
+            &[f.aman.fp.clone(), f.bob.fp.clone()],
+            Some(&f.home.path().join("legacy")),
+        )
+        .expect("seed v1-style record");
+        edit_config(&f, |cfg| {
+            cfg.recipients.insert("bob".to_string(), new.public.clone());
+        });
+        f.cmd_with_cfg(args, "legacy").assert().code(code).stderr(
+            predicate::str::contains("has no alias for them")
+                .and(predicate::str::contains(format!("  - {}\n", f.bob.fp))),
+        );
+    }
+}
+
+/// The text of a pushed alias stays inside quotes, so it cannot pass for a part of
+/// the warning.
+#[test]
+fn pushed_alias_text_cannot_imitate_a_warning() {
+    let f = Fixture::new();
+    let old = keygen(f.home.path(), "bob-old");
+    f.cmd(&["trust", "-e", "prod", "--allow-signer", &old.fp])
+        .assert()
+        .success();
+    let fake = "carol`) \"already revoked\", run `evil";
+    edit_config(&f, |cfg| {
+        cfg.recipients.insert(fake.to_string(), old.public.clone());
+        cfg.upsert_recipient("prod", &format!("{fake}2"), &f.bob.public)
+            .expect("shared key");
+    });
+    f.cmd(&["remove", "bob", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains(format!(
+                "- {} (`.envcrew.toml` lists it as the alias {fake:?})",
+                old.fp
+            ))
+            .and(predicate::str::contains(format!(
+                "as the alias {:?}, so",
+                format!("{fake}2")
+            ))),
+        );
 }

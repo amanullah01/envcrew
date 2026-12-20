@@ -293,7 +293,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         if !by_fingerprint {
             let local_after = trust::load_local_records(repo_root, config_dir)
                 .context("failed to read local trust store")?;
-            super::warn_remaining_trust(&local_after, env, trimmed, &keys, stderr)?;
+            super::warn_remaining_trust(&local_after, env, trimmed, &keys, &[], stderr)?;
         }
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");

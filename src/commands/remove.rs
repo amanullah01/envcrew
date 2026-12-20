@@ -114,7 +114,12 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     let local_after = trust::load_local_records(repo_root, config_dir)
         .context("failed to read local trust store")?;
     for name in &signer_envs {
-        super::warn_remaining_trust(&local_after, name, alias, &keys, stderr)?;
+        // `warn_if_still_recipient` covers these: `envcrew remove` also revokes them.
+        let reported = config
+            .env
+            .get(name)
+            .map_or(&[][..], |profile| &profile.recipients);
+        super::warn_remaining_trust(&local_after, name, alias, &keys, reported, stderr)?;
     }
     for (name, profile) in &config.env {
         if all || name == env {
@@ -254,8 +259,9 @@ fn warn_if_still_recipient(
         for other in others.filter(|other| recipients.contains(other)) {
             writeln!(
                 stderr,
-                "{} {fingerprint}, a key listed for `{alias}`, is still a recipient of `{env}` as `{other}`, so it can still decrypt future versions; if it should not, run `{}`",
+                "{} {fingerprint}, a key listed for `{alias}`, is still a recipient of `{env}` as {}, so it can still decrypt future versions; if it should not, run `{}`",
                 "warning:".yellow().bold(),
+                super::shown_alias(other),
                 super::remove_command(other, &format!("--env={env}"))
             )?;
         }

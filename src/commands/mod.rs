@@ -69,6 +69,16 @@ fn is_plain_alias(alias: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// `alias` for a message. One that is not plain is quoted and escaped, so that its
+/// text cannot pass for a part of the message.
+fn shown_alias(alias: &str) -> String {
+    if is_plain_alias(alias) {
+        format!("`{alias}`")
+    } else {
+        format!("the alias {alias:?}")
+    }
+}
+
 /// Command that revokes the key `fingerprint`, which this machine binds to
 /// `alias`. Names the fingerprint when the alias is not safe to paste.
 fn revoke_command(env: &str, alias: &str, fingerprint: &str) -> String {
@@ -139,14 +149,18 @@ impl AliasKeys {
 }
 
 /// Report what the local trust `records` still allow in `env` after `alias` was
-/// removed or revoked: its known keys, and signers that no local recipient
-/// explains. `.envcrew.toml` is untrusted, so a key only it names is reported
-/// instead of being revoked, and it never hides a signer.
+/// removed or revoked: its known keys, also under other aliases, and keys that no
+/// local recipient explains. `.envcrew.toml` is untrusted, so a key only it names
+/// is reported instead of being revoked, and it never hides another key.
+///
+/// `reported` are the aliases in `.envcrew.toml` that the caller reports itself if
+/// they share a key with `alias`.
 fn warn_remaining_trust(
     records: &BTreeMap<String, EnvTrustRecord>,
     env: &str,
     alias: &str,
     keys: &AliasKeys,
+    reported: &[String],
     stderr: &mut dyn Write,
 ) -> Result<()> {
     let Some(record) = records.get(env) else {
@@ -154,54 +168,94 @@ fn warn_remaining_trust(
     };
     let known = keys.all();
     for fingerprint in &known {
-        let rights = match (
-            record.allowed_signers.contains(*fingerprint),
-            record.legacy_fingerprints.contains(*fingerprint),
-        ) {
-            (true, true) => "can still sign and is still a trusted recipient of",
-            (true, false) => "can still sign",
-            (false, true) => "is still a trusted recipient of",
-            (false, false) => continue,
-        };
-        let source = if keys.trusted.contains(*fingerprint) {
+        let is_trusted = keys.trusted.contains(*fingerprint);
+        let source = if is_trusted {
             format!("{fingerprint}, a key of `{alias}`,")
         } else {
             format!("`.envcrew.toml` lists {fingerprint} for `{alias}`, but your local trust store does not; that key")
         };
-        writeln!(
-            stderr,
-            "{} {source} {rights} `{env}`; if it should not, run `envcrew trust --env={env} --revoke={fingerprint}`",
-            "warning:".yellow().bold()
-        )?;
-    }
-
-    let unexplained: Vec<&String> = record
-        .allowed_signers
-        .iter()
-        .filter(|fp| !known.contains(fp) && !record.recipients.values().any(|bound| bound == *fp))
-        .collect();
-    if unexplained.is_empty() {
-        return Ok(());
-    }
-    writeln!(
-        stderr,
-        "{} these keys can still sign `{env}`, but your local trust store has no recipient for them:",
-        "warning:".yellow().bold()
-    )?;
-    for fingerprint in unexplained {
-        match keys.others.get(fingerprint) {
-            Some(names) => writeln!(
+        let rights = match (
+            record.allowed_signers.contains(*fingerprint),
+            record.legacy_fingerprints.contains(*fingerprint),
+        ) {
+            (true, true) => Some("can still sign and is still a trusted recipient of"),
+            (true, false) => Some("can still sign"),
+            (false, true) => Some("is still a trusted recipient of"),
+            (false, false) => None,
+        };
+        if let Some(rights) = rights {
+            writeln!(
                 stderr,
-                "  - {fingerprint} (listed as `{}` in `.envcrew.toml`)",
-                names.join("`, `")
-            )?,
-            None => writeln!(stderr, "  - {fingerprint}")?,
+                "{} {source} {rights} `{env}`; if it should not, run `envcrew trust --env={env} --revoke={fingerprint}`",
+                "warning:".yellow().bold()
+            )?;
+        }
+
+        let listed = keys.others.get(*fingerprint);
+        for (other, _) in record.recipients.iter().filter(|(other, bound)| {
+            bound == fingerprint
+                && *other != alias
+                && !(reported.contains(other) && listed.is_some_and(|names| names.contains(other)))
+        }) {
+            // A push can list anyone's key for `alias`, so do not assume it is theirs.
+            let advice = if is_trusted {
+                "if it should not be"
+            } else {
+                "check whose key it is, and if it should not be trusted"
+            };
+            writeln!(
+                stderr,
+                "{} {source} is still a trusted recipient of `{env}` as {}; {advice}, run `{}`",
+                "warning:".yellow().bold(),
+                shown_alias(other),
+                revoke_command(env, other, fingerprint)
+            )?;
         }
     }
-    writeln!(
-        stderr,
-        "  if one belongs to `{alias}`, run `envcrew trust --env={env} --revoke=<SHA256:...>`"
-    )?;
+
+    for (fingerprints, problem) in [
+        (
+            &record.allowed_signers,
+            format!("these keys can still sign `{env}`, but your local trust store has no recipient for them:"),
+        ),
+        (
+            &record.legacy_fingerprints,
+            format!("these keys are still trusted recipients of `{env}`, but your local trust store has no alias for them:"),
+        ),
+    ] {
+        let unexplained: Vec<&String> = fingerprints
+            .iter()
+            .filter(|fp| {
+                !known.contains(fp) && !record.recipients.values().any(|bound| bound == *fp)
+            })
+            .collect();
+        if unexplained.is_empty() {
+            continue;
+        }
+        writeln!(stderr, "{} {problem}", "warning:".yellow().bold())?;
+        for fingerprint in unexplained {
+            let names: Vec<String> = keys
+                .others
+                .get(fingerprint)
+                .into_iter()
+                .flatten()
+                .map(|name| shown_alias(name))
+                .collect();
+            if names.is_empty() {
+                writeln!(stderr, "  - {fingerprint}")?;
+            } else {
+                writeln!(
+                    stderr,
+                    "  - {fingerprint} (`.envcrew.toml` lists it as {})",
+                    names.join(", ")
+                )?;
+            }
+        }
+        writeln!(
+            stderr,
+            "  if one belongs to `{alias}`, run `envcrew trust --env={env} --revoke=<SHA256:...>`"
+        )?;
+    }
     Ok(())
 }
 
