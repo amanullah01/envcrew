@@ -46,6 +46,26 @@ jobs:
       - name: Check the crate packages and builds
         run: cargo publish --dry-run --locked
 
+  audit:
+    name: Audit Dependencies
+    needs: verify-tag
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      # Keep this version the same as in ci.yml.
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit --version 0.23.0
+
+      - name: Run cargo audit
+        run: cargo audit
+
   # Separate from `build`, so test code never runs where release files are made.
   test:
     name: Test (${{ matrix.target }})
@@ -181,7 +201,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [test, build]
+    needs: [audit, test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

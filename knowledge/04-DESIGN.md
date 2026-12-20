@@ -170,6 +170,7 @@ pub const CONFIG_FILE_NAME: &str = ".envcrew.toml";
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct EnvcrewConfig {
     pub version: u32,
     #[serde(default)]
@@ -228,7 +229,7 @@ pub struct EnvProfile {
 * `InvalidPath { env, path }` — `file`/`encrypted`/`example` must be relative, contain a real component, avoid `..`, `.git`, `.github`, `:`, and `.envcrew.toml`, and be unique across all envs (case-insensitive). In addition (`FEAT-14` / `N1`):
   1. **Single-Token Role Suffixes (`is_safe_env_suffix`):** `file` must be `.env` or `.env.<suffix>`; `encrypted` must be `.env.enc` or `.env.<suffix>.enc`; `example` must be `.env.example` or `.env.<suffix>.example`, where `<suffix>` is `1..=32` `[A-Za-z0-9_-]` characters (**zero dots**, preventing multi-extension Apache `mod_mime` web shells like `.env.php.prod`) and lowercased `<suffix>` does not start with `"php"` and is not in `FORBIDDEN_ROLE_SUFFIXES` (`phtml`, `phar`, `inc`, `cgi`, `fcgi`, `pl`, `py`, `pyc`, `rb`, `erb`, `sh`, `bash`, `zsh`, `ksh`, `fish`, `csh`, `js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `html`, `htm`, `xhtml`, `shtml`, `svg`, `xml`, `wasm`, `asp`, `aspx`, `jsp`, `jspx`, `ps1`, `psm1`, `bat`, `cmd`, `vbs`, `exe`, `dll`, `so`, `dylib`, `bin`, `jar`, `war`, `htaccess`, `htpasswd`, `conf`, `config`, `ini`, `json`, `yml`, `yaml`, `toml`, `sql`, `enc`, `example`, `sig`, `tmp`, `envcrew-tmp`, `bak`, `swp`).
   2. **Web-Root Folder Refusal (`FORBIDDEN_WEB_ROOT_COMPONENTS`):** `profile.file` must not contain directory components equal (case-insensitively) to `public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, or `static` (while permitting monorepo application directories such as `apps/web/.env` or `services/api/.env.staging`).
-* `InvalidLocalKey { env, reason }` *(Wave 8: `FEAT-17`)* — `local_keys` must contain `<= 200` unique `[A-Za-z_][A-Za-z0-9_]*` variable names and must be empty on production environment profiles (in the environment name or the `file` / `encrypted` role suffix, any `-` / `_` separated part equal to `prod` or `production`, case-insensitive; `product*` is allowed). `EnvProfile` uses `deny_unknown_fields`, so a misspelled setting is a `ParseError`.
+* `InvalidLocalKey { env, reason }` *(Wave 8: `FEAT-17`)* — `local_keys` must contain `<= 200` unique `[A-Za-z_][A-Za-z0-9_]*` variable names and must be empty on production environment profiles (in the environment name or the `file` / `encrypted` role suffix, any `-` / `_` separated part equal to `prod` or `production`, case-insensitive; `product*` is allowed). `EnvcrewConfig` and `EnvProfile` use `deny_unknown_fields`, so a misspelled or misplaced setting is a `ParseError`. The version is checked first, so a newer schema is still `UnsupportedVersion` (issue #96).
 * `ParseError { line, column }` (location only — never the source line or value, since serde messages quote values; `INV-SEC-08`) / `SerializeError(#[from] toml::ser::Error)` / `Io(#[from] std::io::Error)`
 
 ---
@@ -503,7 +504,7 @@ pub struct TrustStore {
 ```
 
 Key `src/trust.rs` API functions:
-* `resolve_config_dir` / `trust_store_path` / `canonical_repo_key` / `normalize_rel_path`
+* `resolve_config_dir` / `trust_store_path` / `canonical_repo_key` / `normalize_rel_path`. A relative `ENVCREW_CONFIG_DIR` is `TrustError::RelativeConfigDir`; a relative `XDG_CONFIG_HOME` is ignored, as the XDG specification says. An absolute folder inside the project is allowed, because the home folder can itself be a repository (issue #96).
 * `load_trust_store` / `save_trust_store` (refusing symlinks on `<config_dir>/envcrew` and `trusted.toml`; atomic `create_new` + `sync_all` + `rename` with `0o700` dir / `0o600` file on Unix)
 * `audit_env_trust(repo_root, env, current_recipients, current_paths, config_dir) -> Result<TrustAuditReport, TrustError>`
 * `check_pinned_paths(repo_root, env, current_paths, config_dir) -> Result<Vec<PathChange>, TrustError>`

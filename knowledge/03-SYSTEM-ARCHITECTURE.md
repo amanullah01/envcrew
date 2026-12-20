@@ -46,6 +46,7 @@ envcrew/
 │   ├── ISSUE_TEMPLATE/          # Bug report & feature request forms; security reports routed to private disclosure
 │   ├── pull_request_template.md
 │   └── workflows/
+│       ├── audit.yml            # Weekly cargo audit for new advisories (SHA-pinned)
 │       ├── ci.yml               # Multi-OS fmt, clippy, test, cargo audit & case-insensitive .env gate (SHA-pinned)
 │       └── release.yml          # Uncached tag-triggered (`v*`) binary, SHA256SUMS & provenance publisher (SHA-pinned)
 ├── docs/
@@ -101,7 +102,7 @@ envcrew/
   * `github.rs` -> depends on `reqwest` and `crypto.rs` (for key validation & SHA-256 fingerprint computation).
   * `git.rs` -> filesystem helper for hierarchical `.gitignore` verification (matching in `gitignore.rs`, `FEAT-14`) and `.git/hooks/pre-commit` (zero network or crypto dependencies); `git_config.rs` finds `core.hooksPath` without running Git.
   * `git_index.rs` -> read-only, in-process Git index parser telling `lock` / `unlock` whether a plaintext file is tracked (zero dependencies, network or shell).
-  * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution; zero network or crypto dependencies).
+  * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution, absolute paths only; zero network or crypto dependencies).
   * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.
 
 ---
@@ -131,7 +132,7 @@ Every feature and PR **must** preserve all eight security invariants:
 | **Forged Fingerprint Prompt** | Crafted `.pub` file hides terminal control codes in a key comment to show a false fingerprint in `envcrew add` | Comments are never displayed, and one with unsafe characters is not pinned (`FEAT-06`). |
 | **Hostile Network Response** | Proxy or server answers the `.keys` request with an endless body or a redirect to another host | `github.rs` uses HTTPS only, follows no redirects, and limits body size, key count and total time (`FEAT-06`). |
 | **Command Injection / Binary Hijacking** | Malicious `$PATH` intercepts `ssh` or `age` subprocess | **Invariant #4:** Zero `std::process::Command` calls for crypto or Git operations; 100% in-process Rust crates (`FEAT-04`, `FEAT-05`). |
-| **CI/CD & Release Supply-Chain Tampering** | Mutable action tags, cached release artifacts, or unverified binary downloads | All actions in `ci.yml` / `release.yml` pinned to verified 40-char commit SHAs (with weekly Dependabot), `release.yml` uses top-level `contents: read` (write/OIDC scoped to `publish`, OIDC to `publish-crate` for tokenless crates.io publishing), zero build cache in `release.yml`, publishing only if the tagged commit is on `main` and the test suite passes, `--locked` Cargo commands, `actions/attest-build-provenance` (including `SHA256SUMS.txt`), and a version-pinned `cargo audit` (`FEAT-13`). The checks in `release.yml` run from the tagged commit, so they catch mistakes, not an attacker who can push a tag with an edited workflow; only tag rulesets and the `crates-io` environment approval limit that. |
+| **CI/CD & Release Supply-Chain Tampering** | Mutable action tags, cached release artifacts, or unverified binary downloads | All actions in `ci.yml` / `release.yml` pinned to verified 40-char commit SHAs (with weekly Dependabot), `release.yml` uses top-level `contents: read` (write/OIDC scoped to `publish`, OIDC to `publish-crate` for tokenless crates.io publishing), zero build cache in `release.yml`, publishing only if the tagged commit is on `main` and the test suite passes, `--locked` Cargo commands, `actions/attest-build-provenance` (including `SHA256SUMS.txt`), and a version-pinned `cargo audit` in CI, weekly (`audit.yml`) and before publishing (`FEAT-13`, issue #96). The checks in `release.yml` run from the tagged commit, so they catch mistakes, not an attacker who can push a tag with an edited workflow; only tag rulesets and the `crates-io` environment approval limit that. |
 | **Stale Access After Teammate Offboarding** | Removed user decrypts historical Git commits | `envcrew remove` emits mandatory high-visibility warning requiring immediate re-`lock` and credential rotation (`FEAT-06`). |
 
 ### 4.2 Mandatory Security Invariants Checklist
