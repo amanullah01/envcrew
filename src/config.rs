@@ -133,10 +133,11 @@ pub enum ConfigError {
     )]
     InvalidEnvName(String),
     #[error(
-        "invalid recipient alias {0:?} (control and text-direction characters are not allowed)"
+        "invalid recipient alias {} (control, text-direction and invisible characters are not allowed)",
+        escape_where(&format!("{:?}", .0), is_alias_unsafe)
     )]
     InvalidAlias(String),
-    #[error("environment {env:?} uses an unsafe, duplicate, or non-.env path {path:?} (must be a unique relative path inside the repo using `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` filenames)")]
+    #[error("environment {env:?} uses an unsafe, duplicate, or non-.env path {} (must be a unique relative path inside the repo using `.env` / `.env.<name>`, `.env*.enc`, and `.env*.example` filenames)", escaped_debug(.path))]
     InvalidPath { env: String, path: PathBuf },
     /// `reason` never quotes an invalid entry, which could be a pasted `KEY=secret`.
     #[error("invalid `local_keys` for environment {env:?}: {reason}")]
@@ -338,7 +339,7 @@ impl EnvcrewConfig {
     fn validate(&self) -> Result<(), ConfigError> {
         let listed = self.env.values().flat_map(|profile| &profile.recipients);
         for alias in self.recipients.keys().chain(listed) {
-            if alias.chars().any(is_display_unsafe) {
+            if alias.chars().any(is_alias_unsafe) {
                 return Err(ConfigError::InvalidAlias(alias.clone()));
             }
         }
@@ -533,19 +534,55 @@ fn path_key(path: &Path) -> String {
         .join("/")
 }
 
-/// Characters that let a committed string rewrite or hide terminal output,
-/// such as the untrusted-recipient warning in `lock` (`FEAT-11`).
+/// Characters that can rewrite terminal output or make two names look the same:
+/// control characters, line separators, bidi controls, and invisible characters
+/// (`Default_Ignorable_Code_Point`), except the variation selectors U+FE00 to
+/// U+FE0F, which emoji in directory names use.
 pub(crate) fn is_display_unsafe(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        || matches!(c,
+            '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}')
+}
+
+/// Like [`is_display_unsafe`], but stricter, because an alias identifies a person:
+/// also variation selectors, the blank U+2800, and any space but the plain one.
+pub(crate) fn is_alias_unsafe(c: char) -> bool {
+    is_display_unsafe(c)
+        || matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{2800}')
+        || (c.is_whitespace() && c != ' ')
+}
+
+/// Quoted `value` with every [`is_display_unsafe`] character escaped. `Debug`
+/// alone prints some invisible characters, such as U+3164, as they are.
+pub(crate) fn escaped_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> String {
+    escape_unsafe(&format!("{value:?}"))
 }
 
 /// `text` with every [`is_display_unsafe`] character escaped, for messages that
 /// quote a committed file.
 pub(crate) fn escape_unsafe(text: &str) -> String {
+    escape_where(text, is_display_unsafe)
+}
+
+fn escape_where(text: &str, is_unsafe: fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if is_display_unsafe(c) {
+        if is_unsafe(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -689,7 +726,10 @@ fn is_safe_relative(path: &Path) -> bool {
                 let name = name.to_string_lossy().to_lowercase();
                 // On Unix `a\b` is one odd directory name, yet it reads (and compares,
                 // after normalization) like `a/b`, so it could bypass path pinning.
-                if name.contains([':', '\\']) || PROTECTED_COMPONENTS.contains(&name.as_str()) {
+                // A backtick could end the quoting of a path in a message and forge a
+                // suggested command.
+                if name.contains([':', '\\', '`']) || PROTECTED_COMPONENTS.contains(&name.as_str())
+                {
                     return false;
                 }
                 has_normal = true;
@@ -1383,6 +1423,56 @@ recipients = []
         ] {
             parse(file, encrypted, "[\"DB_URL\"]").expect(file);
         }
+    }
+
+    #[test]
+    fn invisible_characters_are_rejected_and_shown_escaped() {
+        for c in [
+            '\u{00AD}',
+            '\u{061C}',
+            '\u{200B}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202E}',
+            '\u{2060}',
+            '\u{2069}',
+            '\u{3164}',
+            '\u{FEFF}',
+            '\u{FFA0}',
+            '\u{E0041}',
+        ] {
+            let escape = format!("\\u{{{:x}}}", u32::from(c));
+            let alias = format!("version = 1\n\n[recipients]\n\"bob{c}\" = \"age1x\"\n");
+            let path = format!(
+                "version = 1\n\n[env.dev]\nfile = \"a{c}b/.env\"\nencrypted = \".env.enc\"\n"
+            );
+            for text in [alias, path] {
+                let err = EnvcrewConfig::from_toml_str(&text)
+                    .expect_err(&escape)
+                    .to_string();
+                assert!(err.contains(&escape), "{err:?}");
+                assert!(!err.contains(c), "{err:?}");
+            }
+        }
+        for c in ['\u{00A0}', '\u{2800}', '\u{FE0F}', '\u{FFF9}'] {
+            let text = format!("version = 1\n\n[recipients]\n\"bob{c}\" = \"age1x\"\n");
+            let err = EnvcrewConfig::from_toml_str(&text)
+                .expect_err("alias")
+                .to_string();
+            assert!(!err.contains(c), "{err:?}");
+        }
+        EnvcrewConfig::from_toml_str(
+            "version = 1\n\n[env.dev]\nfile = \"a`; run `id/.env\"\nencrypted = \".env.enc\"\n",
+        )
+        .expect_err("backtick in a path");
+        for name in ["José", "王芳", "বব", "a b"] {
+            let text = format!("version = 1\n\n[recipients]\n\"{name}\" = \"age1x\"\n");
+            EnvcrewConfig::from_toml_str(&text).expect(name);
+        }
+        EnvcrewConfig::from_toml_str(
+            "version = 1\n\n[env.dev]\nfile = \"\u{2699}\u{FE0F}/.env\"\nencrypted = \".env.enc\"\n",
+        )
+        .expect("emoji directory");
     }
 
     #[test]

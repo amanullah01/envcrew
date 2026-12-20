@@ -70,7 +70,7 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         .context("failed to read local trust store; nothing was changed")?;
     let keys = super::AliasKeys::collect(Some(&config), &local, alias);
     let revocations = revoke_commands(&local, &keys, alias, (!all).then_some(env));
-    let affected = affected_envs(&config, &local, alias, env, all);
+    let affected = affected_envs(&config, &local, &keys, alias, env, all);
     // `.envcrew.toml` is untrusted and may omit environments, so also check the local ones.
     let signer_envs: BTreeSet<String> = if all {
         config.env.keys().chain(local.keys()).cloned().collect()
@@ -80,15 +80,26 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     let missing_envs: Vec<&String> = local
         .iter()
         .filter(|(name, record)| {
-            all && record.recipients.contains_key(alias) && !config.env.contains_key(*name)
+            all && keys.is_trusted_in(record, alias) && !config.env.contains_key(*name)
         })
         .map(|(name, _)| name)
         .collect();
-    match config.remove_recipient(alias, env, all) {
+    let removal = config.remove_recipient(alias, env, all);
+    if removal.is_err() && keys.config.is_some() && keys.own_config_key().is_none() {
+        // The key was not used to find trust to revoke, so report what it still has.
+        super::warn_remaining_trust(&local, env, alias, &keys, &[], stderr)?;
+    }
+    match removal {
         Err(ConfigError::UnknownRecipientAlias { .. }) if !revocations.is_empty() => bail!(
-            "`{alias}` is not a recipient in `.envcrew.toml`, but this machine still trusts it; nothing was changed. To revoke that trust, run {}, then re-encrypt with {}",
+            "`{alias}` is not a recipient in `.envcrew.toml`, but this machine still trusts {}; nothing was changed. To revoke that trust, run {}, then re-encrypt with {}",
+            trusted_as(&local, env, alias, all),
             quoted(&revocations),
             quoted(&affected.iter().map(|name| lock_command(name)).collect::<Vec<_>>())
+        ),
+        Err(ConfigError::EnvironmentNotFound(_)) if !revocations.is_empty() => bail!(
+            "environment `{env}` is not in `.envcrew.toml`, but this machine still trusts {0} for it; nothing was changed. To revoke that trust, run {1}. If the encrypted file of `{env}` is still in the repository, {0} can still decrypt it",
+            trusted_as(&local, env, alias, all),
+            quoted(&revocations)
         ),
         Err(ConfigError::UnknownRecipientAlias { .. }) if all => {
             bail!("recipient alias {alias:?} is not in `.envcrew.toml`")
@@ -96,10 +107,12 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         result => result?,
     }
     config.save_to_dir(repo_root)?;
-    trust::revoke_trusted_recipient_with_fingerprint(
+    // Use the returned records, because reading the store again could fail and hide
+    // the instructions below.
+    let (_, local_after) = trust::revoke_alias(
         repo_root,
         alias,
-        keys.config.as_deref(),
+        keys.own_config_key().map(String::as_str),
         if all { None } else { Some(env) },
         config_dir,
     )
@@ -110,9 +123,6 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
             quoted(&affected.iter().map(|name| lock_command(name)).collect::<Vec<_>>())
         )
     })?;
-    // Re-read after the revocation, once for all environments.
-    let local_after = trust::load_local_records(repo_root, config_dir)
-        .context("failed to read local trust store")?;
     for name in &signer_envs {
         // `warn_if_still_recipient` covers these: `envcrew remove` also revokes them.
         let reported = config
@@ -123,15 +133,16 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     }
     for (name, profile) in &config.env {
         if all || name == env {
-            warn_if_still_recipient(name, &profile.recipients, alias, &keys, stderr)?;
+            warn_if_still_recipient(name, &profile.recipients, alias, &keys, &local, stderr)?;
         }
     }
 
     for name in missing_envs {
         writeln!(
             stderr,
-            "{} `{alias}` was a trusted recipient of `{name}`, which is no longer in `.envcrew.toml`; if its encrypted file is still in the repository, `{alias}` can still decrypt it",
-            "warning:".yellow().bold()
+            "{0} {1} was a trusted recipient of `{name}`, which is no longer in `.envcrew.toml`; if its encrypted file is still in the repository, {1} can still decrypt it",
+            "warning:".yellow().bold(),
+            trusted_as(&local, name, alias, false)
         )?;
     }
 
@@ -188,11 +199,12 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
 /// Environments whose encrypted file must be rewritten. Call before removal.
 ///
 /// An alias can be dropped from a recipient list without re-encrypting, so this
-/// includes environments where only the local trust store still binds it. If
+/// includes environments where only the local trust store still trusts it. If
 /// neither source names one, every environment is returned.
 fn affected_envs(
     config: &EnvcrewConfig,
     local: &BTreeMap<String, EnvTrustRecord>,
+    keys: &AliasKeys,
     alias: &str,
     env: &str,
     all: bool,
@@ -207,7 +219,7 @@ fn affected_envs(
             profile.recipients.iter().any(|a| a == alias)
                 || local
                     .get(*name)
-                    .is_some_and(|record| record.recipients.contains_key(alias))
+                    .is_some_and(|record| keys.is_trusted_in(record, alias))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -217,6 +229,24 @@ fn affected_envs(
         vec![env.to_string()]
     } else {
         config.env.keys().cloned().collect()
+    }
+}
+
+/// Who the local trust store trusts in `env` (or anywhere, for `all`) when `alias`
+/// is removed. A `v1` entry does not prove that its key belongs to the alias.
+fn trusted_as(
+    local: &BTreeMap<String, EnvTrustRecord>,
+    env: &str,
+    alias: &str,
+    all: bool,
+) -> String {
+    let is_bound = local
+        .iter()
+        .any(|(name, record)| (all || name == env) && record.recipients.contains_key(alias));
+    if is_bound {
+        format!("`{alias}`")
+    } else {
+        format!("a key that `.envcrew.toml` lists for `{alias}`")
     }
 }
 
@@ -236,7 +266,7 @@ fn revoke_commands(
                 return Some(super::revoke_command(name, alias, fingerprint));
             }
             // A `v1` entry has no alias, so only its fingerprint can find it.
-            let fingerprint = keys.config.as_ref()?;
+            let fingerprint = keys.own_config_key()?;
             record
                 .legacy_fingerprints
                 .contains(fingerprint)
@@ -247,21 +277,61 @@ fn revoke_commands(
 
 /// Warn when a key of the removed `alias` is still listed for `env` under another
 /// alias. `recipients` are the aliases left after the removal.
+///
+/// `.envcrew.toml` is untrusted: a push may have listed a teammate's key for `alias`,
+/// or the key of `alias` for a teammate. If the `local` trust store shows that,
+/// removing the other alias would lock the teammate out, so no command is suggested.
 fn warn_if_still_recipient(
     env: &str,
     recipients: &[String],
     alias: &str,
     keys: &AliasKeys,
+    local: &BTreeMap<String, EnvTrustRecord>,
     stderr: &mut dyn Write,
 ) -> Result<()> {
     for fingerprint in keys.all() {
+        let is_own = keys.trusted.contains(fingerprint);
+        let bindings = || local.values().flat_map(|record| &record.recipients);
+        let owners: BTreeSet<String> = bindings()
+            .filter(|(_, bound)| *bound == fingerprint)
+            .map(|(owner, _)| super::shown_alias(owner))
+            .collect();
         let others = keys.others.get(fingerprint).into_iter().flatten();
         for other in others.filter(|other| recipients.contains(other)) {
+            let shown = super::shown_alias(other);
+            let mut other_keys = bindings()
+                .filter(|(name, _)| *name == other)
+                .map(|(_, bound)| bound)
+                .peekable();
+            let problem = if !is_own && !owners.is_empty() {
+                let owners = Vec::from_iter(owners.iter().map(String::as_str)).join(", ");
+                Some(format!(
+                    "`.envcrew.toml` listed {fingerprint} for `{alias}`, but your local trust store binds that key to {owners}, not to `{alias}`"
+                ))
+            } else if !is_own && !keys.trusted.is_empty() {
+                Some(format!(
+                    "`.envcrew.toml` listed {fingerprint} for `{alias}`, but your local trust store binds `{alias}` to a different key"
+                ))
+            } else if other_keys.peek().is_some() && other_keys.all(|key| key != fingerprint) {
+                Some(format!(
+                    "`.envcrew.toml` lists {fingerprint}, a key of `{alias}`, for {shown}, but your local trust store binds that alias to a different key"
+                ))
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                writeln!(
+                    stderr,
+                    "{} {problem}. The key is still a recipient of `{env}` as {shown}, so it can still decrypt future versions. Do not remove that alias before you know whose key it is; check `git log -p .envcrew.toml` for who changed it, and correct the key if it is wrong",
+                    "warning:".yellow().bold()
+                )?;
+                continue;
+            }
             writeln!(
                 stderr,
                 "{} {fingerprint}, a key listed for `{alias}`, is still a recipient of `{env}` as {}, so it can still decrypt future versions; if it should not, run `{}`",
                 "warning:".yellow().bold(),
-                super::shown_alias(other),
+                shown,
                 super::remove_command(other, &format!("--env={env}"))
             )?;
         }

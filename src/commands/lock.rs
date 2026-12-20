@@ -265,8 +265,9 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
                 "check every value in it".to_string()
             };
             bail!(
-                "refusing to sign `{env}`: plaintext `{0}` is tracked by Git, so a pull may have replaced your values with someone else's; run `git rm --cached {0}` and commit, then {recovery}, and only then lock again",
-                profile.file.display()
+                "refusing to sign `{env}`: plaintext {} is tracked by Git, so a pull may have replaced your values with someone else's; run `git rm --cached {}` and commit, then {recovery}, and only then lock again",
+                super::shown_path(&profile.file),
+                super::path_argument(&profile.file)
             );
         }
     } else {

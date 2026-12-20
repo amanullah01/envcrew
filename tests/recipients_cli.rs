@@ -1307,6 +1307,212 @@ fn suggested_commands_are_safe_for_unusual_names() {
         .success();
 }
 
+/// A push can list a teammate's key for the alias that is being removed.
+#[test]
+fn remove_does_not_suggest_locking_out_the_owner_of_a_swapped_key() {
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    for (alias, key) in [("alice", &alice), ("bob", &bob)] {
+        envcrew_in(repo.path())
+            .args(["add", key, "--name", alias, "--yes"])
+            .assert()
+            .success();
+    }
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    cfg.recipients.insert("bob".to_string(), alice.clone());
+    cfg.save_to_dir(repo.path()).expect("save");
+
+    envcrew_in(repo.path())
+        .args(["remove", "bob"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("binds that key to `alice`, not to `bob`")
+                .and(predicate::str::contains("Do not remove that alias"))
+                .and(predicate::str::contains("envcrew remove alice").not()),
+        );
+}
+
+/// Same attack, when local trust does not know the teammate or the keys are swapped.
+#[test]
+fn remove_gives_no_command_against_a_teammate_with_an_unknown_or_swapped_key() {
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    let carol = generate_ephemeral_age_pub();
+    for (entries, other) in [
+        ([("bob", &carol), ("carol", &carol)], "carol"),
+        ([("bob", &alice), ("alice", &bob)], "alice"),
+    ] {
+        let repo = TempDir::new().expect("repo");
+        init_empty_config(repo.path());
+        for (alias, key) in [("alice", &alice), ("bob", &bob)] {
+            envcrew_in(repo.path())
+                .args(["add", key, "--name", alias, "--yes"])
+                .assert()
+                .success();
+        }
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        for (alias, key) in entries {
+            cfg.upsert_recipient("dev", alias, key).expect("upsert");
+        }
+        cfg.save_to_dir(repo.path()).expect("save");
+        envcrew_in(repo.path())
+            .args(["remove", "bob"])
+            .assert()
+            .success()
+            .stderr(
+                predicate::str::contains("to a different key")
+                    .and(predicate::str::contains(format!("of `dev` as `{other}`")))
+                    .and(predicate::str::contains(format!("envcrew remove {other}")).not()),
+            );
+    }
+}
+
+/// An old trust record has no alias, so a push can make it look like anyone's.
+#[test]
+fn remove_never_revokes_an_old_record_of_another_key() {
+    let (bob, carol) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    let carol_fp = compute_fingerprint(&carol).expect("fp");
+    for args in [
+        &["remove", "bob", "--env", "prod"][..],
+        &["remove", "bob", "--all"],
+    ] {
+        let repo = TempDir::new().expect("repo");
+        let config_dir = repo.path().join(".test-config");
+        init_empty_config(repo.path());
+        envcrew_in(repo.path())
+            .args(["add", &bob, "--name", "bob", "--yes"])
+            .assert()
+            .success();
+        envcrew::trust::record_trusted_recipients(
+            repo.path(),
+            "prod",
+            std::slice::from_ref(&carol_fp),
+            Some(&config_dir),
+        )
+        .expect("old record");
+        let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        cfg.recipients.insert("bob".to_string(), carol.clone());
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        envcrew_in(repo.path()).args(args).assert().stderr(
+            predicate::str::contains("still trusts `bob`")
+                .not()
+                .and(predicate::str::contains("`bob` was a trusted recipient").not())
+                .and(predicate::str::contains(format!(
+                    "lists {carol_fp} for `bob`, but your local trust store does not"
+                ))),
+        );
+        let records =
+            envcrew::trust::load_local_records(repo.path(), Some(&config_dir)).expect("records");
+        assert!(records["prod"].legacy_fingerprints.contains(&carol_fp));
+    }
+}
+
+#[test]
+fn remove_explains_trust_left_for_an_environment_missing_from_the_config() {
+    let repo = TempDir::new().expect("repo");
+    init_empty_config(repo.path());
+    for env in ["dev", "qa"] {
+        envcrew_in(repo.path())
+            .args(["add", &generate_ephemeral_age_pub()])
+            .args(["--name", &format!("alice-{env}"), "--env", env, "--yes"])
+            .assert()
+            .success();
+    }
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    cfg.env.remove("qa");
+    cfg.save_to_dir(repo.path()).expect("save");
+    let before = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("before");
+
+    envcrew_in(repo.path())
+        .args(["remove", "alice-qa", "--env", "qa"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("still trusts `alice-qa`")
+                .and(predicate::str::contains("nothing was changed"))
+                .and(predicate::str::contains(
+                    "`envcrew trust --env=qa --revoke=alice-qa`",
+                )),
+        );
+    let after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("after");
+    assert_eq!(before, after);
+
+    // The suggested command works, and then nothing is left to explain.
+    envcrew_in(repo.path())
+        .args(["trust", "--env=qa", "--revoke=alice-qa"])
+        .assert()
+        .success();
+    envcrew_in(repo.path())
+        .args(["remove", "alice-qa", "--env", "qa"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("is not defined"));
+}
+
+/// Trust stores from old versions hold fingerprints without an alias.
+#[test]
+fn remove_all_finds_environments_through_old_trust_records() {
+    let repo = TempDir::new().expect("repo");
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    let mut cfg = EnvcrewConfig::default();
+    for env in ["dev", "prod", "staging"] {
+        cfg.upsert_recipient(env, "alice", &alice).expect("alice");
+    }
+    cfg.upsert_recipient("dev", "bob", &bob).expect("bob");
+    cfg.save_to_dir(repo.path()).expect("save");
+    let bob_fp = compute_fingerprint(&bob).expect("fp");
+    for env in ["prod", "qa"] {
+        envcrew::trust::record_trusted_recipients(
+            repo.path(),
+            env,
+            std::slice::from_ref(&bob_fp),
+            Some(&repo.path().join(".test-config")),
+        )
+        .expect("old record");
+    }
+
+    envcrew_in(repo.path())
+        .args(["remove", "bob", "--all"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("envcrew lock --env=prod")
+                .and(predicate::str::contains(
+                    "a key that `.envcrew.toml` lists for `bob` was a trusted recipient of `qa`",
+                ))
+                .and(predicate::str::contains("--env=staging").not()),
+        );
+}
+
+/// Such an alias looks like another one, and the config would not load again.
+#[test]
+fn add_and_init_reject_invisible_characters_in_names() {
+    let key = generate_ephemeral_age_pub();
+    for c in ['\u{200b}', '\u{2060}', '\u{3164}', '\u{feff}'] {
+        let name = format!("--name=bo{c}b");
+        let repo = TempDir::new().expect("repo");
+        envcrew_in(repo.path())
+            .args(["init", "--key", &key, &name, "--yes"])
+            .assert()
+            .code(1);
+        assert!(!EnvcrewConfig::path_in(repo.path()).exists());
+
+        let before = init_empty_config(repo.path());
+        envcrew_in(repo.path())
+            .args(["add", &key, &name, "--yes"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains(format!("\\u{{{:x}}}", u32::from(c)))
+                    .and(predicate::str::contains(c).not()),
+            );
+        let after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("after");
+        assert_eq!(before, after);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn unwritable_trust_store_is_explained() {
