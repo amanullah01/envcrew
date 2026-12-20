@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `envcrew unlock` is much faster with hundreds of recipients. Its time grew with the square of their number ([#85](https://github.com/amanullah01/envcrew/issues/85)).
 - `envcrew add` offers and pins a key once, even if a `.pub` file or GitHub lists it several times. Before, each copy got its own alias, so removing one left the others ([#85](https://github.com/amanullah01/envcrew/issues/85)).
+- `envcrew remove` points to `envcrew trust --revoke` when an alias is gone from `.envcrew.toml` but your machine still trusts it. Before, `--all` failed with a confusing error about an environment called "all" ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- When the local trust store cannot be written, `envcrew add`, `init` and `remove` say that `.envcrew.toml` was already changed and print the commands that finish the job ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- Suggested commands can be pasted safely when an alias has unusual characters or an environment name starts with `-` ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+
+### Security
+
+- `envcrew remove` warns when the same key is still a recipient under another alias ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- `envcrew remove` and `envcrew trust --revoke` list allowed signers that match no recipient your machine trusts, so a changed or unreadable `.envcrew.toml` cannot hide a key that can still sign. They also warn when your machine still trusts the same key under another alias, and list keys still trusted through a record from an old version. Text in a pushed alias is quoted, so it cannot pass for a part of the warning ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 
 ## [0.5.1] - 2026-12-20
 

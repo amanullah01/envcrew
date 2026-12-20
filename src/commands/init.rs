@@ -218,7 +218,7 @@ fn run_in_with_io<R: BufRead>(
         (&profile.file, &profile.encrypted),
         config_dir,
     )
-    .context("failed to record initializer key in local trust store")?;
+    .with_context(|| super::unrecorded_message(&env))?;
 
     let gitignore_status = update_gitignore(repo_root, &profile.file)?;
     let hook_status = if hook {
@@ -476,7 +476,7 @@ fn print_initialized_summary(
     if env == "dev" {
         println!("  next: run `envcrew add @teammate` or `envcrew lock`");
     } else {
-        println!("  next: run `envcrew add @teammate --env {env}` or `envcrew lock --env {env}`");
+        println!("  next: run `envcrew add @teammate --env={env}` or `envcrew lock --env={env}`");
     }
 }
 

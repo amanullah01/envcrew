@@ -8,14 +8,15 @@ pub mod remove;
 pub mod trust;
 pub mod unlock;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvProfile;
+use crate::config::{EnvProfile, EnvcrewConfig};
+use crate::crypto;
 use crate::git_index;
 use crate::trust::{self as trust_store, normalize_rel_path, EnvTrustRecord};
 
@@ -59,27 +60,208 @@ fn warn_if_tracked(path: &Path, file: &Path, stderr: &mut dyn Write) -> Result<(
     Ok(())
 }
 
-/// Warn when the key `.envcrew.toml` lists for a revoked `alias` can still sign
-/// `env` according to the local trust `records`. That file is untrusted, so the
-/// key is reported instead of being revoked.
-fn warn_if_still_signer(
+/// Whether `alias` can be pasted into any shell as is, and cannot be read as a
+/// fingerprint by `--revoke`.
+fn is_plain_alias(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `alias` for a message. One that is not plain is quoted and escaped, so that its
+/// text cannot pass for a part of the message.
+fn shown_alias(alias: &str) -> String {
+    if is_plain_alias(alias) {
+        format!("`{alias}`")
+    } else {
+        format!("the alias {alias:?}")
+    }
+}
+
+/// Command that revokes the key `fingerprint`, which this machine binds to
+/// `alias`. Names the fingerprint when the alias is not safe to paste.
+fn revoke_command(env: &str, alias: &str, fingerprint: &str) -> String {
+    let target = if is_plain_alias(alias) {
+        alias
+    } else {
+        fingerprint
+    };
+    format!("envcrew trust --env={env} --revoke={target}")
+}
+
+/// Command that removes `alias` from `scope` (`--all` or `--env=<name>`), with a
+/// placeholder when the alias is not safe to paste.
+fn remove_command(alias: &str, scope: &str) -> String {
+    if !is_plain_alias(alias) {
+        format!("envcrew remove {scope} <ALIAS>")
+    } else if alias.starts_with('-') {
+        format!("envcrew remove {scope} -- {alias}")
+    } else {
+        format!("envcrew remove {alias} {scope}")
+    }
+}
+
+/// Keys known for an alias that is being removed or revoked. Collect them before
+/// the change.
+struct AliasKeys {
+    /// Bound to the alias in any environment by the local trust store.
+    trusted: BTreeSet<String>,
+    /// Listed for the alias in the untrusted `.envcrew.toml`.
+    config: Option<String>,
+    /// Fingerprint to aliases, for the other recipients in `.envcrew.toml`.
+    others: BTreeMap<String, Vec<String>>,
+}
+
+impl AliasKeys {
+    fn collect(
+        config: Option<&EnvcrewConfig>,
+        records: &BTreeMap<String, EnvTrustRecord>,
+        alias: &str,
+    ) -> Self {
+        let mut keys = Self {
+            trusted: records
+                .values()
+                .filter_map(|record| record.recipients.get(alias).cloned())
+                .collect(),
+            config: None,
+            others: BTreeMap::new(),
+        };
+        for (name, key) in config.iter().flat_map(|config| &config.recipients) {
+            let Ok(fingerprint) = crypto::compute_fingerprint(key) else {
+                continue;
+            };
+            if name == alias {
+                keys.config = Some(fingerprint);
+            } else {
+                keys.others
+                    .entry(fingerprint)
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
+        keys
+    }
+
+    fn all(&self) -> BTreeSet<&String> {
+        self.trusted.iter().chain(&self.config).collect()
+    }
+}
+
+/// Report what the local trust `records` still allow in `env` after `alias` was
+/// removed or revoked: its known keys, also under other aliases, and keys that no
+/// local recipient explains. `.envcrew.toml` is untrusted, so a key only it names
+/// is reported instead of being revoked, and it never hides another key.
+///
+/// `reported` are the aliases in `.envcrew.toml` that the caller reports itself if
+/// they share a key with `alias`.
+fn warn_remaining_trust(
     records: &BTreeMap<String, EnvTrustRecord>,
     env: &str,
     alias: &str,
-    config_fingerprint: &str,
+    keys: &AliasKeys,
+    reported: &[String],
     stderr: &mut dyn Write,
 ) -> Result<()> {
-    let can_sign = records
-        .get(env)
-        .is_some_and(|record| record.allowed_signers.contains(config_fingerprint));
-    if can_sign {
+    let Some(record) = records.get(env) else {
+        return Ok(());
+    };
+    let known = keys.all();
+    for fingerprint in &known {
+        let is_trusted = keys.trusted.contains(*fingerprint);
+        let source = if is_trusted {
+            format!("{fingerprint}, a key of `{alias}`,")
+        } else {
+            format!("`.envcrew.toml` lists {fingerprint} for `{alias}`, but your local trust store does not; that key")
+        };
+        let rights = match (
+            record.allowed_signers.contains(*fingerprint),
+            record.legacy_fingerprints.contains(*fingerprint),
+        ) {
+            (true, true) => Some("can still sign and is still a trusted recipient of"),
+            (true, false) => Some("can still sign"),
+            (false, true) => Some("is still a trusted recipient of"),
+            (false, false) => None,
+        };
+        if let Some(rights) = rights {
+            writeln!(
+                stderr,
+                "{} {source} {rights} `{env}`; if it should not, run `envcrew trust --env={env} --revoke={fingerprint}`",
+                "warning:".yellow().bold()
+            )?;
+        }
+
+        let listed = keys.others.get(*fingerprint);
+        for (other, _) in record.recipients.iter().filter(|(other, bound)| {
+            bound == fingerprint
+                && *other != alias
+                && !(reported.contains(other) && listed.is_some_and(|names| names.contains(other)))
+        }) {
+            // A push can list anyone's key for `alias`, so do not assume it is theirs.
+            let advice = if is_trusted {
+                "if it should not be"
+            } else {
+                "check whose key it is, and if it should not be trusted"
+            };
+            writeln!(
+                stderr,
+                "{} {source} is still a trusted recipient of `{env}` as {}; {advice}, run `{}`",
+                "warning:".yellow().bold(),
+                shown_alias(other),
+                revoke_command(env, other, fingerprint)
+            )?;
+        }
+    }
+
+    for (fingerprints, problem) in [
+        (
+            &record.allowed_signers,
+            format!("these keys can still sign `{env}`, but your local trust store has no recipient for them:"),
+        ),
+        (
+            &record.legacy_fingerprints,
+            format!("these keys are still trusted recipients of `{env}`, but your local trust store has no alias for them:"),
+        ),
+    ] {
+        let unexplained: Vec<&String> = fingerprints
+            .iter()
+            .filter(|fp| {
+                !known.contains(fp) && !record.recipients.values().any(|bound| bound == *fp)
+            })
+            .collect();
+        if unexplained.is_empty() {
+            continue;
+        }
+        writeln!(stderr, "{} {problem}", "warning:".yellow().bold())?;
+        for fingerprint in unexplained {
+            let names: Vec<String> = keys
+                .others
+                .get(fingerprint)
+                .into_iter()
+                .flatten()
+                .map(|name| shown_alias(name))
+                .collect();
+            if names.is_empty() {
+                writeln!(stderr, "  - {fingerprint}")?;
+            } else {
+                writeln!(
+                    stderr,
+                    "  - {fingerprint} (`.envcrew.toml` lists it as {})",
+                    names.join(", ")
+                )?;
+            }
+        }
         writeln!(
             stderr,
-            "{} `.envcrew.toml` lists {config_fingerprint} for `{alias}`, but your local trust store does not, so that key can still sign `{env}`; if it should not, run `envcrew trust --env {env} --revoke {config_fingerprint}`",
-            "warning:".yellow().bold()
+            "  if one belongs to `{alias}`, run `envcrew trust --env={env} --revoke=<SHA256:...>`"
         )?;
     }
     Ok(())
+}
+
+/// Error text for when `.envcrew.toml` was saved but the trust store was not.
+fn unrecorded_message(env: &str) -> String {
+    format!("`.envcrew.toml` was already changed, but the local trust store could not be updated; fix the cause, then run `envcrew trust --env={env}` to review and approve the recipients of `{env}`")
 }
 
 /// Refuse to bind an alias to a different key than the one this machine trusts
@@ -99,7 +281,8 @@ fn ensure_local_bindings_unchanged(
     for (alias, fingerprint) in recipients {
         if let Some(trusted) = record.recipients.get(alias).filter(|fp| *fp != fingerprint) {
             bail!(
-                "KEY CHANGED: this machine trusts `{alias}` in `{env}` with {trusted}, but the new key is {fingerprint}; nothing was changed. If the new key is correct, run `envcrew trust --env {env} --revoke {alias}` and try again. Otherwise pass a different `--name`"
+                "KEY CHANGED: this machine trusts `{alias}` in `{env}` with {trusted}, but the new key is {fingerprint}; nothing was changed. If the new key is correct, run `{}` and try again. Otherwise pass a different `--name`",
+                revoke_command(env, alias, trusted)
             );
         }
     }

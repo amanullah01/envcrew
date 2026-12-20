@@ -442,7 +442,7 @@ fn tc_09_01_multi_environment_prod_is_isolated_from_dev() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("envcrew lock --env prod"));
+        .stdout(predicate::str::contains("envcrew lock --env=prod"));
 
     let prod_env = b"PROD_DB_PASSWORD=prod_only_secret_9911\nREPLICAS=3\n";
     fs::write(root.join(".env.prod"), prod_env).expect("write .env.prod");

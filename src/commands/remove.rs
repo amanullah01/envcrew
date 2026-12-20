@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::EnvcrewConfig;
+use super::AliasKeys;
+use crate::config::{ConfigError, EnvcrewConfig};
 use crate::crypto;
 use crate::trust::{self, EnvTrustRecord};
 
@@ -54,24 +55,21 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     stderr: &mut E,
 ) -> Result<()> {
     let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
-    let config_fp = match config
+    if let Some(Err(err)) = config
         .recipients
         .get(alias)
         .map(|key| crypto::compute_fingerprint(key))
     {
-        Some(Ok(fp)) => Some(fp),
-        Some(Err(err)) => {
-            writeln!(
-                stderr,
-                "{} could not read the key of `{alias}` in `.envcrew.toml` ({err}); run `envcrew trust --status --env <ENV>` to check that no trust for it remains",
-                "warning:".yellow().bold()
-            )?;
-            None
-        }
-        None => None,
-    };
+        writeln!(
+            stderr,
+            "{} could not read the key of `{alias}` in `.envcrew.toml` ({err}); run `envcrew trust --status --env <ENV>` to check that no trust for it remains",
+            "warning:".yellow().bold()
+        )?;
+    }
     let local = trust::load_local_records(repo_root, config_dir)
         .context("failed to read local trust store; nothing was changed")?;
+    let keys = super::AliasKeys::collect(Some(&config), &local, alias);
+    let revocations = revoke_commands(&local, &keys, alias, (!all).then_some(env));
     let affected = affected_envs(&config, &local, alias, env, all);
     // `.envcrew.toml` is untrusted and may omit environments, so also check the local ones.
     let signer_envs: BTreeSet<String> = if all {
@@ -86,24 +84,46 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         })
         .map(|(name, _)| name)
         .collect();
-    config.remove_recipient(alias, env, all)?;
+    match config.remove_recipient(alias, env, all) {
+        Err(ConfigError::UnknownRecipientAlias { .. }) if !revocations.is_empty() => bail!(
+            "`{alias}` is not a recipient in `.envcrew.toml`, but this machine still trusts it; nothing was changed. To revoke that trust, run {}, then re-encrypt with {}",
+            quoted(&revocations),
+            quoted(&affected.iter().map(|name| lock_command(name)).collect::<Vec<_>>())
+        ),
+        Err(ConfigError::UnknownRecipientAlias { .. }) if all => {
+            bail!("recipient alias {alias:?} is not in `.envcrew.toml`")
+        }
+        result => result?,
+    }
     config.save_to_dir(repo_root)?;
     trust::revoke_trusted_recipient_with_fingerprint(
         repo_root,
         alias,
-        config_fp.as_deref(),
+        keys.config.as_deref(),
         if all { None } else { Some(env) },
         config_dir,
     )
     .with_context(|| {
-        format!("`{alias}` was removed from `.envcrew.toml`, but revoking it in the local trust store failed; run `envcrew trust --revoke {alias} --env <ENV>` for each affected environment, then re-encrypt with `envcrew lock`")
+        format!(
+            "`{alias}` was removed from `.envcrew.toml`, but revoking it in the local trust store failed; fix the cause, run {}, then re-encrypt with {}",
+            quoted(&revocations),
+            quoted(&affected.iter().map(|name| lock_command(name)).collect::<Vec<_>>())
+        )
     })?;
-    if let Some(fp) = config_fp.as_deref() {
-        // Re-read after the revocation, once for all environments.
-        let local_after = trust::load_local_records(repo_root, config_dir)
-            .context("failed to read local trust store")?;
-        for name in &signer_envs {
-            super::warn_if_still_signer(&local_after, name, alias, fp, stderr)?;
+    // Re-read after the revocation, once for all environments.
+    let local_after = trust::load_local_records(repo_root, config_dir)
+        .context("failed to read local trust store")?;
+    for name in &signer_envs {
+        // `warn_if_still_recipient` covers these: `envcrew remove` also revokes them.
+        let reported = config
+            .env
+            .get(name)
+            .map_or(&[][..], |profile| &profile.recipients);
+        super::warn_remaining_trust(&local_after, name, alias, &keys, reported, stderr)?;
+    }
+    for (name, profile) in &config.env {
+        if all || name == env {
+            warn_if_still_recipient(name, &profile.recipients, alias, &keys, stderr)?;
         }
     }
 
@@ -200,11 +220,69 @@ fn affected_envs(
     }
 }
 
+/// Commands that revoke every local trust entry that removing `alias` from `env`,
+/// or from all environments, would revoke.
+fn revoke_commands(
+    local: &BTreeMap<String, EnvTrustRecord>,
+    keys: &AliasKeys,
+    alias: &str,
+    env: Option<&str>,
+) -> Vec<String> {
+    local
+        .iter()
+        .filter(|(name, _)| env.is_none_or(|env| env == *name))
+        .filter_map(|(name, record)| {
+            if let Some(fingerprint) = record.recipients.get(alias) {
+                return Some(super::revoke_command(name, alias, fingerprint));
+            }
+            // A `v1` entry has no alias, so only its fingerprint can find it.
+            let fingerprint = keys.config.as_ref()?;
+            record
+                .legacy_fingerprints
+                .contains(fingerprint)
+                .then(|| format!("envcrew trust --env={name} --revoke={fingerprint}"))
+        })
+        .collect()
+}
+
+/// Warn when a key of the removed `alias` is still listed for `env` under another
+/// alias. `recipients` are the aliases left after the removal.
+fn warn_if_still_recipient(
+    env: &str,
+    recipients: &[String],
+    alias: &str,
+    keys: &AliasKeys,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    for fingerprint in keys.all() {
+        let others = keys.others.get(fingerprint).into_iter().flatten();
+        for other in others.filter(|other| recipients.contains(other)) {
+            writeln!(
+                stderr,
+                "{} {fingerprint}, a key listed for `{alias}`, is still a recipient of `{env}` as {}, so it can still decrypt future versions; if it should not, run `{}`",
+                "warning:".yellow().bold(),
+                super::shown_alias(other),
+                super::remove_command(other, &format!("--env={env}"))
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `commands` in backticks, separated by commas.
+fn quoted(commands: &[String]) -> String {
+    commands
+        .iter()
+        .map(|command| format!("`{command}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn lock_command(env: &str) -> String {
     if env == "dev" {
         "envcrew lock".to_string()
     } else {
-        format!("envcrew lock --env {env}")
+        format!("envcrew lock --env={env}")
     }
 }
 
