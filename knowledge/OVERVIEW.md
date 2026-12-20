@@ -10,7 +10,7 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.5.2` release prepared (security fixes); no feature in progress |
+| **Current Phase** | `v0.5.2` released on GitHub and crates.io on `2026-12-20`; no feature in progress |
 | **Features Completed** | `18 / 18` (`100%`) — *`FEAT-01`..`FEAT-18` merged* |
 | **Tasks Completed** | `62 / 62` (`100%`) — *`TASK-01-01`..`TASK-18-03` completed* |
 | **Test Cases Passed** | `65 / 65` (`100%`) — `TC-01-01`..`TC-18-03` `PASSED`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
