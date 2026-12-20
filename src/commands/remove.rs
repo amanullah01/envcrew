@@ -80,7 +80,7 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     let missing_envs: Vec<&String> = local
         .iter()
         .filter(|(name, record)| {
-            all && keys.is_trusted_in(record, alias) && !config.env.contains_key(*name)
+            all && keys.may_be_trusted_in(record, alias) && !config.env.contains_key(*name)
         })
         .map(|(name, _)| name)
         .collect();
@@ -88,6 +88,9 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     if removal.is_err() && keys.config.is_some() && keys.own_config_key().is_none() {
         // The key was not used to find trust to revoke, so report what it still has.
         super::warn_remaining_trust(&local, env, alias, &keys, &[], stderr)?;
+    }
+    if let Err(err) = &removal {
+        warn_if_listed_elsewhere(err, &config, env, alias, all, &keys, &local, stderr)?;
     }
     match removal {
         Err(ConfigError::UnknownRecipientAlias { .. }) if !revocations.is_empty() => bail!(
@@ -219,7 +222,7 @@ fn affected_envs(
             profile.recipients.iter().any(|a| a == alias)
                 || local
                     .get(*name)
-                    .is_some_and(|record| keys.is_trusted_in(record, alias))
+                    .is_some_and(|record| keys.may_be_trusted_in(record, alias))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -273,6 +276,59 @@ fn revoke_commands(
                 .then(|| format!("envcrew trust --env={name} --revoke={fingerprint}"))
         })
         .collect()
+}
+
+/// Warn when `.envcrew.toml` still lists `alias` or one of its keys although the
+/// removal failed. A push may have renamed the alias or the environment, and then
+/// revoking local trust and locking again would not stop the key.
+#[allow(clippy::too_many_arguments)]
+fn warn_if_listed_elsewhere(
+    removal_error: &ConfigError,
+    config: &EnvcrewConfig,
+    env: &str,
+    alias: &str,
+    all: bool,
+    keys: &AliasKeys,
+    local: &BTreeMap<String, EnvTrustRecord>,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    let is_env_missing = matches!(removal_error, ConfigError::EnvironmentNotFound(_));
+    // A push can also add a new environment under the old name.
+    let may_be_renamed = is_env_missing
+        || local
+            .get(env)
+            .is_some_and(|record| keys.is_trusted_in(record, alias));
+    if may_be_renamed {
+        let listing: Vec<String> = config
+            .env
+            .iter()
+            .filter(|(_, profile)| profile.recipients.iter().any(|name| name == alias))
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        if !listing.is_empty() {
+            // With a swapped key, the command would remove a teammate's key.
+            let advice = if keys.config.is_some() && keys.own_config_key().is_none() {
+                format!(", but with a key that your local trust store does not bind to `{alias}`; check whose key it is before you remove it (`git log -p .envcrew.toml` shows who changed it)")
+            } else {
+                format!(
+                    "; if `{env}` was renamed to one of these, run `{}` with the new name",
+                    super::remove_command(alias, "--env=<ENV>")
+                )
+            };
+            writeln!(
+                stderr,
+                "{} `.envcrew.toml` still lists `{alias}` as a recipient of {}{advice}",
+                "warning:".yellow().bold(),
+                listing.join(", ")
+            )?;
+        }
+    }
+    for (name, profile) in &config.env {
+        if all || may_be_renamed || name == env {
+            warn_if_still_recipient(name, &profile.recipients, alias, keys, local, stderr)?;
+        }
+    }
+    Ok(())
 }
 
 /// Warn when a key of the removed `alias` is still listed for `env` under another

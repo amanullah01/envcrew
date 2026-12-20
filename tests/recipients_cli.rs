@@ -1363,7 +1363,8 @@ fn remove_gives_no_command_against_a_teammate_with_an_unknown_or_swapped_key() {
             .stderr(
                 predicate::str::contains("to a different key")
                     .and(predicate::str::contains(format!("of `dev` as `{other}`")))
-                    .and(predicate::str::contains(format!("envcrew remove {other}")).not()),
+                    .and(predicate::str::contains(format!("envcrew remove {other}")).not())
+                    .and(predicate::str::contains(format!("--revoke={other}")).not()),
             );
     }
 }
@@ -1563,5 +1564,105 @@ fn unwritable_trust_store_is_explained() {
         "envcrew lock --env=prod",
     ] {
         assert!(remove_err.contains(command), "{command}: {remove_err}");
+    }
+}
+
+/// A push can rename the alias or the environment. Revoking local trust would then
+/// leave the key in `.envcrew.toml`, so the refusal says where it is still listed.
+#[test]
+fn refused_remove_names_where_the_key_is_still_listed() {
+    let setup = |env: &str| {
+        let repo = TempDir::new().expect("repo");
+        init_empty_config(repo.path());
+        let key = generate_ephemeral_age_pub();
+        envcrew_in(repo.path())
+            .args(["add", &key, "--name", "bob", "--env", env, "--yes"])
+            .assert()
+            .success();
+        (repo, key)
+    };
+
+    // `bob` became `carol`, with the same key.
+    let (repo, key) = setup("dev");
+    let mut cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+    cfg.remove_recipient("bob", "dev", true).expect("drop");
+    cfg.upsert_recipient("dev", "carol", &key).expect("carol");
+    cfg.save_to_dir(repo.path()).expect("save");
+    for args in [&["remove", "bob"][..], &["remove", "bob", "--all"]] {
+        envcrew_in(repo.path()).args(args).assert().code(1).stderr(
+            predicate::str::contains("is still a recipient of `dev` as `carol`")
+                .and(predicate::str::contains("`envcrew remove carol --env=dev`"))
+                .and(predicate::str::contains(
+                    "`envcrew trust --env=dev --revoke=bob`",
+                )),
+        );
+    }
+
+    // `prod` became `production`, alone or together with the alias.
+    for (alias, expected) in [
+        ("bob", "still lists `bob` as a recipient of `production`"),
+        ("carol", "is still a recipient of `production` as `carol`"),
+    ] {
+        let (repo, key) = setup("prod");
+        let mut cfg = EnvcrewConfig::default();
+        cfg.upsert_recipient("production", alias, &key)
+            .expect("renamed");
+        cfg.save_to_dir(repo.path()).expect("save");
+        let before = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("before");
+        envcrew_in(repo.path())
+            .args(["remove", "bob", "--env", "prod"])
+            .assert()
+            .code(1)
+            .stderr(
+                predicate::str::contains(expected).and(predicate::str::contains(
+                    "`envcrew trust --env=prod --revoke=bob`",
+                )),
+            );
+        let after = fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("after");
+        assert_eq!(before, after);
+    }
+}
+
+/// The rename can be hidden by a new environment under the old name, or combined
+/// with a key swap. Then the command would remove a teammate's key.
+#[test]
+fn refused_remove_handles_a_decoy_environment_and_swapped_keys() {
+    let (alice, bob) = (generate_ephemeral_age_pub(), generate_ephemeral_age_pub());
+    for (is_swapped, has_decoy) in [(false, true), (true, false), (true, true)] {
+        let repo = TempDir::new().expect("repo");
+        init_empty_config(repo.path());
+        for (alias, key) in [("alice", &alice), ("bob", &bob)] {
+            envcrew_in(repo.path())
+                .args(["add", key, "--name", alias, "--env", "prod", "--yes"])
+                .assert()
+                .success();
+        }
+        let (alice_key, bob_key) = if is_swapped {
+            (&bob, &alice)
+        } else {
+            (&alice, &bob)
+        };
+        let mut cfg = EnvcrewConfig::default();
+        for (alias, key) in [("alice", alice_key), ("bob", bob_key)] {
+            cfg.upsert_recipient("production", alias, key)
+                .expect("renamed");
+        }
+        if has_decoy {
+            cfg.upsert_recipient("prod", "alice", alice_key)
+                .expect("decoy");
+        }
+        cfg.save_to_dir(repo.path()).expect("save");
+        let out = envcrew_in(repo.path())
+            .args(["remove", "bob", "--env", "prod"])
+            .output()
+            .expect("remove");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        assert!(
+            text.contains("still lists `bob` as a recipient of `production`"),
+            "{text}"
+        );
+        assert_eq!(text.contains("envcrew remove"), !is_swapped, "{text}");
+        assert!(!text.contains("--revoke=alice"), "{text}");
     }
 }

@@ -812,3 +812,83 @@ fn tc_11_01_relative_xdg_config_home_is_ignored() {
         .join("envcrew/trusted.toml")
         .is_file());
 }
+
+/// The text of a pushed alias stays inside quotes in every list and prompt of
+/// `lock` and `trust`, so it cannot pass for a part of the message.
+#[test]
+fn pushed_alias_text_stays_quoted_in_lock_and_trust() {
+    let fake = "bob (SHA256:AAAA) already trusted; new key of `x";
+    let shown = format!("{fake:?}");
+    let repo = TempDir::new().expect("repo");
+    let (alice, first, second) = (generate_age_pub(), generate_age_pub(), generate_age_pub());
+    fs::write(repo.path().join(".env"), "A=1\n").expect("write .env");
+    let run = |args: &[&str], stdin: &str| {
+        let out = envcrew_cmd(repo.path())
+            .args(args)
+            .write_stdin(stdin)
+            .output()
+            .expect("run");
+        let text = [out.stdout, out.stderr].concat();
+        let mut text = String::from_utf8(text).expect("utf8");
+        for color in [
+            "\u{1b}[0m",
+            "\u{1b}[1m",
+            "\u{1b}[31m",
+            "\u{1b}[32m",
+            "\u{1b}[33m",
+            "\u{1b}[39m",
+        ] {
+            text = text.replace(color, "");
+        }
+        // Every mention is the quoted form, never the bare text.
+        assert!(text.contains(&shown), "{args:?}: {text}");
+        assert_eq!(
+            text.matches(fake).count(),
+            text.matches(&shown).count(),
+            "{args:?}: {text}"
+        );
+        assert!(!text.contains("[NEW] bob"), "{args:?}: {text}");
+        (out.status.success(), text)
+    };
+
+    write_config(repo.path(), "dev", &[("alice", &alice)]);
+    envcrew_cmd(repo.path())
+        .args(["trust", "--yes"])
+        .assert()
+        .success();
+
+    // New recipient.
+    write_config(repo.path(), "dev", &[("alice", &alice), (fake, &first)]);
+    let (ok, text) = run(&["trust", "--status"], "");
+    assert!(!ok && text.contains("[TRUSTED] alice ("), "{text}");
+    assert!(text.contains(&format!("[NEW] {shown} (")), "{text}");
+    assert!(!run(&["lock", "--yes"], "").0);
+    assert!(run(&["trust", "--yes"], "").0);
+    assert!(run(&["trust", "--status"], "").0);
+    assert!(run(&["lock"], "").0);
+
+    // Changed key: the alias or its quoted form confirms it, other text does not.
+    write_config(repo.path(), "dev", &[("alice", &alice), (fake, &second)]);
+    assert!(!run(&["trust", "--status"], "").0);
+    for command in ["lock", "trust"] {
+        let (ok, text) = run(&[command], "bob\n");
+        assert!(!ok, "{text}");
+        assert!(text.contains(&format!("Type alias {shown} to")), "{text}");
+    }
+    assert!(!run(&["lock", "--yes"], "").0);
+    assert!(run(&["lock"], &format!("{shown}\n")).0);
+    write_config(repo.path(), "dev", &[("alice", &alice), (fake, &first)]);
+    assert!(run(&["trust"], &format!("{fake}\n")).0);
+
+    // Removed recipient.
+    write_config(repo.path(), "dev", &[("alice", &alice)]);
+    for args in [&["trust", "--status"][..], &["lock"], &["trust"]] {
+        assert!(!run(args, "").0);
+    }
+
+    // Unusable key.
+    write_config(repo.path(), "dev", &[(fake, "age1broken")]);
+    for args in [&["trust"][..], &["lock"]] {
+        assert!(!run(args, "").0);
+    }
+}

@@ -1217,10 +1217,13 @@ fn revoking_an_alias_ignores_the_key_in_the_untrusted_config() {
             cfg.recipients
                 .insert("aman".to_string(), f.bob.public.clone());
         });
-        f.cmd(args)
-            .assert()
-            .success()
-            .stderr(predicate::str::contains(format!("--revoke={}", f.bob.fp)));
+        // The key is reported, but no command would lock `bob` out.
+        f.cmd(args).assert().success().stderr(
+            predicate::str::contains(format!("lists {} for `aman`", f.bob.fp))
+                .and(predicate::str::contains("check whose key it is"))
+                .and(predicate::str::contains(format!("--revoke={}", f.bob.fp)).not())
+                .and(predicate::str::contains("--revoke=bob").not()),
+        );
 
         let policy =
             trust::load_signer_policy(f.repo.path(), "prod", Some(&f.home.path().join("cfg")))
@@ -1670,4 +1673,126 @@ fn pushed_alias_text_cannot_imitate_a_warning() {
                 format!("{fake}2")
             ))),
         );
+}
+
+/// With the keys of two teammates swapped in `.envcrew.toml`, no command may revoke
+/// the other one, neither by alias nor by the fingerprint that can sign.
+#[test]
+fn swapped_keys_never_lead_to_a_command_that_revokes_the_teammate() {
+    for command in [
+        &["remove", "bob", "-e", "prod"][..],
+        &["trust", "-e", "prod", "--revoke", "bob"],
+    ] {
+        let f = Fixture::new();
+        f.cmd(&["trust", "-e", "prod", "--allow-signer", "aman"])
+            .assert()
+            .success();
+        edit_config(&f, |cfg| {
+            cfg.recipients
+                .insert("bob".to_string(), f.aman.public.clone());
+            cfg.recipients
+                .insert("aman".to_string(), f.bob.public.clone());
+        });
+        let no_command = || {
+            predicate::str::contains("check whose key it is before you revoke it")
+                .and(predicate::str::contains("--revoke=aman").not())
+                .and(predicate::str::contains(format!("--revoke={}", f.aman.fp)).not())
+        };
+        f.cmd(command)
+            .assert()
+            .success()
+            .stderr(no_command().and(predicate::str::contains(
+                "can still sign `prod`; check whose",
+            )));
+        // `bob` has no local key any more, but `aman` is still in the config.
+        if command[0] == "trust" {
+            f.cmd(&["remove", "bob", "-e", "prod"])
+                .assert()
+                .success()
+                .stderr(no_command());
+        }
+    }
+}
+
+/// The same with the owner deleted from `.envcrew.toml`, for an alias that this
+/// machine does not know.
+#[test]
+fn a_foreign_key_gets_no_command_when_its_owner_is_dropped_from_the_config() {
+    let f = Fixture::new();
+    f.cmd(&["trust", "-e", "prod", "--allow-signer", "bob"])
+        .assert()
+        .success();
+    edit_config(&f, |cfg| {
+        cfg.remove_recipient("bob", "prod", true).expect("drop");
+        cfg.upsert_recipient("prod", "carol", &f.bob.public)
+            .expect("carol");
+    });
+    f.cmd(&["remove", "carol", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("as `bob`; check whose key it is before you revoke it")
+                .and(predicate::str::contains("--revoke=").not()),
+        );
+}
+
+/// An old record has no alias, so it must not be revoked through a pushed key that
+/// another environment binds to a teammate.
+#[test]
+fn a_legacy_record_of_a_teammates_key_is_not_revoked() {
+    let f = Fixture::new();
+    let cfg_dir = f.home.path().join("mixed");
+    let record = |env: &str| {
+        trust::record_trusted_recipients(
+            f.repo.path(),
+            env,
+            std::slice::from_ref(&f.bob.fp),
+            Some(&cfg_dir),
+        )
+        .expect("old record");
+    };
+    record("prod");
+    trust::record_trusted_env(
+        f.repo.path(),
+        "dev",
+        &[("bob".to_string(), f.bob.fp.clone())],
+        (Path::new(".env"), Path::new(".env.enc")),
+        Some(&cfg_dir),
+    )
+    .expect("bob in dev");
+    edit_config(&f, |cfg| {
+        cfg.upsert_recipient("prod", "carol", &f.bob.public)
+            .expect("carol");
+    });
+    for args in [
+        &["trust", "-e", "prod", "--revoke", "carol"][..],
+        &["remove", "carol", "-e", "prod"],
+    ] {
+        f.cmd_with_cfg(args, "mixed").assert().stderr(
+            predicate::str::contains("check whose key it is before you revoke it")
+                .and(predicate::str::contains("--revoke=").not()),
+        );
+        let records = trust::load_local_records(f.repo.path(), Some(&cfg_dir)).expect("records");
+        assert!(records["prod"].legacy_fingerprints.contains(&f.bob.fp));
+    }
+
+    // Locking again revokes nobody, so every environment is still named.
+    for drop_prod in [false, true] {
+        edit_config(&f, |cfg| {
+            cfg.upsert_recipient("dev", "carol", &f.bob.public)
+                .expect("carol");
+            if drop_prod {
+                cfg.env.remove("prod");
+            }
+        });
+        let expected = if drop_prod {
+            "was a trusted recipient of `prod`, which is no longer in"
+        } else {
+            "envcrew lock --env=prod"
+        };
+        f.cmd_with_cfg(&["remove", "carol", "--all"], "mixed")
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(expected));
+    }
 }

@@ -361,15 +361,17 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                     RecipientTrustDiff::Unchanged { alias, fingerprint } => {
                         writeln!(
                             stdout,
-                            "  [{}] {alias} ({fingerprint})",
-                            "TRUSTED".green().bold()
+                            "  [{}] {} ({fingerprint})",
+                            "TRUSTED".green().bold(),
+                            super::listed_alias(alias)
                         )?;
                     }
                     RecipientTrustDiff::New { alias, fingerprint } => {
                         writeln!(
                             stdout,
-                            "  [{}] {alias} ({fingerprint})",
-                            "NEW".yellow().bold()
+                            "  [{}] {} ({fingerprint})",
+                            "NEW".yellow().bold(),
+                            super::listed_alias(alias)
                         )?;
                     }
                     RecipientTrustDiff::KeyChanged {
@@ -379,8 +381,9 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                     } => {
                         writeln!(
                             stdout,
-                            "  [{}] {alias} (was: {old_fingerprint}, now: {new_fingerprint})",
-                            "KEY CHANGED".red().bold()
+                            "  [{}] {} (was: {old_fingerprint}, now: {new_fingerprint})",
+                            "KEY CHANGED".red().bold(),
+                            super::listed_alias(alias)
                         )?;
                     }
                     RecipientTrustDiff::Removed {
@@ -389,8 +392,9 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                     } => {
                         writeln!(
                             stdout,
-                            "  [{}] {alias} ({old_fingerprint})",
-                            "REMOVED".yellow().bold()
+                            "  [{}] {} ({old_fingerprint})",
+                            "REMOVED".yellow().bold(),
+                            super::listed_alias(alias)
                         )?;
                     }
                 }
@@ -406,7 +410,10 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
                 let alias = alias_fingerprints
                     .iter()
                     .find(|(_, fp)| fp == signer)
-                    .map_or("not a current recipient", |(alias, _)| alias.as_str());
+                    .map_or_else(
+                        || "not a current recipient".to_string(),
+                        |(alias, _)| super::listed_alias(alias),
+                    );
                 writeln!(stdout, "    - {signer} ({alias})")?;
             }
         }
@@ -437,7 +444,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     writeln!(stdout, "  encrypted: {}", profile.encrypted.display())?;
     writeln!(stdout, "  recipients ({}):", alias_fingerprints.len())?;
     for (alias, fp) in &alias_fingerprints {
-        writeln!(stdout, "    - {alias} ({fp})")?;
+        writeln!(stdout, "    - {} ({fp})", super::listed_alias(alias))?;
     }
 
     let removed_local_keys = report.removed_local_keys(&profile.local_keys);
@@ -474,7 +481,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             "warning:".yellow().bold()
         )?;
         for (alias, fp) in &new_diffs {
-            writeln!(stderr, "  - {alias} ({fp})")?;
+            writeln!(stderr, "  - {} ({fp})", super::listed_alias(alias))?;
         }
     }
 
@@ -496,7 +503,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             "warning:".yellow().bold()
         )?;
         for (alias, fp) in &removed_diffs {
-            writeln!(stderr, "  - {alias} ({fp})")?;
+            writeln!(stderr, "  - {} ({fp})", super::listed_alias(alias))?;
         }
     }
 
@@ -536,22 +543,11 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         {
             writeln!(
                 stderr,
-                "{} for recipient `{alias}` in environment `{env}`:\n  was: {old_fingerprint}\n  now: {new_fingerprint}",
-                "KEY CHANGED".red().bold()
+                "{} for {} in environment `{env}`:\n  was: {old_fingerprint}\n  now: {new_fingerprint}",
+                "KEY CHANGED".red().bold(),
+                super::shown_alias(alias)
             )?;
-            write!(
-                stdout,
-                "Type alias '{alias}' to confirm key change (anything else aborts): "
-            )?;
-            stdout.flush()?;
-
-            let mut answer = String::new();
-            let bytes_read = reader
-                .read_line(&mut answer)
-                .context("failed to read confirmation from stdin")?;
-            if bytes_read == 0 || answer.trim() != alias {
-                bail!("aborted — key change for `{alias}` was not confirmed");
-            }
+            super::confirm_key_change(alias, reader, stdout)?;
         }
     }
 
@@ -632,10 +628,16 @@ fn resolve_alias_fingerprints(config: &EnvcrewConfig, env: &str) -> Result<Vec<(
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
     for (alias, key) in recipient_pairs {
         crypto::parse_recipient(&key).with_context(|| {
-            format!("invalid pinned recipient key for `{alias}` in `.envcrew.toml`")
+            format!(
+                "invalid pinned recipient key for {} in `.envcrew.toml`",
+                super::shown_alias(&alias)
+            )
         })?;
         let fingerprint = crypto::compute_fingerprint(&key).with_context(|| {
-            format!("failed to compute fingerprint for recipient `{alias}` in `.envcrew.toml`")
+            format!(
+                "failed to compute the fingerprint of {} in `.envcrew.toml`",
+                super::shown_alias(&alias)
+            )
         })?;
         alias_fingerprints.push((alias, fingerprint));
     }

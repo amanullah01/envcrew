@@ -234,10 +234,16 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     let mut alias_fingerprints = Vec::with_capacity(recipient_pairs.len());
     for (alias, key) in recipient_pairs.iter().cloned() {
         crypto::parse_recipient(&key).with_context(|| {
-            format!("invalid pinned recipient key for `{alias}` in `.envcrew.toml`")
+            format!(
+                "invalid pinned recipient key for {} in `.envcrew.toml`",
+                super::shown_alias(&alias)
+            )
         })?;
         let fingerprint = crypto::compute_fingerprint(&key).with_context(|| {
-            format!("failed to compute fingerprint for recipient `{alias}` in `.envcrew.toml`")
+            format!(
+                "failed to compute the fingerprint of {} in `.envcrew.toml`",
+                super::shown_alias(&alias)
+            )
         })?;
         recipient_keys.push(key);
         alias_fingerprints.push((alias, fingerprint));
@@ -377,7 +383,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     };
     writeln!(stdout, "Encrypting `{env}` for {recipient_count} {noun}:")?;
     for (alias, fingerprint) in &alias_fingerprints {
-        writeln!(stdout, "  - {alias} ({fingerprint})")?;
+        writeln!(stdout, "  - {} ({fingerprint})", super::listed_alias(alias))?;
     }
     if !profile.local_keys.is_empty() {
         writeln!(
@@ -412,30 +418,20 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         {
             writeln!(
                 stderr,
-                "{} for recipient `{alias}` in environment `{env}`:\n  was: {old_fingerprint}\n  now: {new_fingerprint}",
-                "KEY CHANGED".red().bold()
+                "{} for {} in environment `{env}`:\n  was: {old_fingerprint}\n  now: {new_fingerprint}",
+                "KEY CHANGED".red().bold(),
+                super::shown_alias(alias)
             )?;
             if trusted_fp_set.contains(new_fingerprint.as_str()) {
                 continue;
             }
             if yes {
                 bail!(
-                    "aborted — key changed for recipient `{alias}` in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envcrew trust --env={env}`)"
+                    "aborted — key changed for {} in environment `{env}`; `--yes` never auto-approves key changes (pass `--trust-fingerprint {new_fingerprint}` or run `envcrew trust --env={env}`)",
+                    super::shown_alias(alias)
                 );
             }
-            write!(
-                stdout,
-                "Type alias '{alias}' to confirm key change (anything else aborts): "
-            )?;
-            stdout.flush()?;
-
-            let mut answer = String::new();
-            let bytes_read = reader
-                .read_line(&mut answer)
-                .context("failed to read confirmation from stdin")?;
-            if bytes_read == 0 || answer.trim() != alias {
-                bail!("aborted — key change for `{alias}` was not confirmed");
-            }
+            super::confirm_key_change(alias, reader, stdout)?;
         }
     }
 
@@ -459,7 +455,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             "warning:".yellow().bold()
         )?;
         for (alias, fingerprint) in &unapproved_new {
-            writeln!(stderr, "  - {alias} ({fingerprint})")?;
+            writeln!(stderr, "  - {} ({fingerprint})", super::listed_alias(alias))?;
         }
         if yes {
             bail!(
@@ -503,7 +499,11 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             "warning:".yellow().bold()
         )?;
         for (alias, old_fingerprint) in &removed_entries {
-            writeln!(stderr, "  - {alias} ({old_fingerprint})")?;
+            writeln!(
+                stderr,
+                "  - {} ({old_fingerprint})",
+                super::listed_alias(alias)
+            )?;
         }
         if !yes {
             write!(
@@ -767,16 +767,18 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             .map_or("unknown", |(alias, _)| alias.as_str());
         writeln!(
             stdout,
-            "Signed `{env}` -> `{}` by {alias} ({fingerprint})",
-            signature_path.display()
+            "Signed `{env}` -> `{}` by {} ({fingerprint})",
+            signature_path.display(),
+            super::listed_alias(alias)
         )?;
         let policy = trust::load_signer_policy(repo_root, env, config_dir)
             .context("failed to read local trust store")?;
         if !policy.allowed_signers.contains(fingerprint) {
             writeln!(
                 stderr,
-                "{} {alias} is not an allowed signer in your local trust store, so `envcrew unlock` will refuse this file here (run `envcrew trust --env={env} --allow-signer {fingerprint}`)",
-                "warning:".yellow().bold()
+                "{} {} is not an allowed signer in your local trust store, so `envcrew unlock` will refuse this file here (run `envcrew trust --env={env} --allow-signer {fingerprint}`)",
+                "warning:".yellow().bold(),
+                super::shown_alias(alias)
             )?;
         }
         let rel_signature = signing::signature_path(&profile.encrypted);
