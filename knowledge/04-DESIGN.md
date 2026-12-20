@@ -594,7 +594,7 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 ### 10.3 Known Limits
 
 * **Rollback:** an older `.enc` + `.sig` pair signed for the same environment still verifies. Branch protection covers this.
-* **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies if the server can decrypt it.
+* **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies, and unlocks if the server can decrypt it. A repository-bound `envcrew-v2` namespace is proposed in issue #91.
 * **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
 * **Moved or copied clones** start without a policy, because records are keyed by canonical path.
 * **Untracking without checking:** after `git rm --cached`, the replaced values are still on disk and no longer tracked, so `lock` would sign them. The refusal message therefore points to `envcrew unlock`, which restores the last locked values. Pulling a later commit that removes the file is not a bypass: Git deletes the file, or refuses the pull if it was edited.

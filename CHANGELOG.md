@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aliases and paths in `.envcrew.toml` with more kinds of invisible characters are refused, such as U+2060, U+3164 and U+FEFF. Aliases also cannot contain emoji variation selectors or unusual spaces. A configuration that uses one stops loading until it is removed ([#88](https://github.com/amanullah01/envcrew/issues/88)).
 - `envcrew remove` warns when the same key is still a recipient under another alias ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 - `envcrew remove` and `envcrew trust --revoke` list allowed signers that match no recipient your machine trusts, so a changed or unreadable `.envcrew.toml` cannot hide a key that can still sign. They also warn when your machine still trusts the same key under another alias, and list keys still trusted through a record from an old version. Text in a pushed alias is quoted, so it cannot pass for a part of the warning ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- The signing instructions in `README.md` and `docs/GUIDE.md` explain that a signed file from another repository with the same signer and environment name is accepted, and how to limit this ([#60](https://github.com/amanullah01/envcrew/issues/60)).
 
 ## [0.5.1] - 2026-12-20
 
