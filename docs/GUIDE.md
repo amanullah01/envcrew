@@ -269,7 +269,7 @@ git pull
 What happens:
 1. If you already have pinned `(file, encrypted)` paths in your local `<CONFIG_DIR>/envcrew/trusted.toml` for this repo and environment, `envcrew unlock` checks that `.envcrew.toml` still matches them before touching disk (and refuses `--force` if paths diverged—inspect `.envcrew.toml` and run `envcrew trust --env <env>` if an authorized path change occurred; fresh clones or stateless CI runners without prior `trusted.toml` state proceed cleanly).
 2. `envcrew` finds your private key locally (if it has a passphrase, it prompts you securely with hidden input and wipes the passphrase from memory on drop).
-3. Decrypts `.env.enc` into a `zeroize::Zeroizing` memory buffer and writes `.env` atomically via `.env.envcrew-tmp` (`create_new`, `sync_all`, `rename`, refusing symlinks) with `0600` (`rw-------`) permissions on Linux/macOS.
+3. Decrypts `.env.enc` into a `zeroize::Zeroizing` memory buffer and writes `.env` atomically via `.env.envcrew-tmp-<pid>-<n>` (`create_new`, `sync_all`, `rename`, refusing symlinks) with `0600` (`rw-------`) permissions on Linux/macOS.
 4. You are ready to run your app!
 
 ### Step 3 — Inspect or approve local trust on a fresh clone (`envcrew trust`, 100% offline)

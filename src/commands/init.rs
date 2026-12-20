@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use anstream::{eprintln, println};
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 

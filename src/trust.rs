@@ -20,12 +20,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::fs_util::{Access, TempFile};
 
 /// Environment variable overriding the base configuration directory for
 /// `trusted.toml` (`<ENVCREW_CONFIG_DIR>/envcrew/trusted.toml`).
@@ -40,8 +41,13 @@ const ENVCREW_APP_DIR_NAME: &str = "envcrew";
 /// File name of the local recipient fingerprint trust store.
 const TRUST_STORE_FILE_NAME: &str = "trusted.toml";
 
-/// Monotonic counter combined with PID for unique sibling temp filenames.
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// File next to the trust store that [`StoreLock`] locks. It is never deleted: a
+/// process still waiting for a deleted one would not exclude the next.
+const LOCK_FILE_NAME: &str = "trusted.toml.lock";
+
+/// How long to wait for another process. The lock is held only for milliseconds
+/// and never while waiting for an answer.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Typed errors for local trust-store resolution, parsing, symlink checks, and
 /// atomic persistence.
@@ -73,6 +79,8 @@ pub enum TrustError {
         #[source]
         source: std::io::Error,
     },
+    #[error("another `envcrew` process is using the trust store (`{}` is locked); try again when it has finished", .0.display())]
+    Locked(PathBuf),
     #[error("I/O error on trust store: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -255,6 +263,15 @@ struct VersionProbe {
 }
 
 impl TrustStore {
+    /// The record for one environment of one repository, created if missing.
+    fn record_mut(&mut self, repo_key: &str, env: &str) -> &mut EnvTrustRecord {
+        self.repos
+            .entry(repo_key.to_string())
+            .or_default()
+            .entry(env.to_string())
+            .or_default()
+    }
+
     /// Parse and validate `trusted.toml` content (accepting LF or CRLF),
     /// losslessly migrating `version = 1` stores to `version = 2` in memory.
     pub fn from_toml_str(text: &str) -> Result<Self, TrustError> {
@@ -423,9 +440,11 @@ pub fn normalize_rel_path(path: &Path) -> PathBuf {
     PathBuf::from(segments.join("/"))
 }
 
-/// Load `<config_dir>/envcrew/trusted.toml`, returning `None` when the file does
-/// not exist yet while refusing symlinks on `<config_dir>/envcrew` and `trusted.toml`.
-fn load_existing_trust_store(config_dir: Option<&Path>) -> Result<Option<TrustStore>, TrustError> {
+/// Load `<config_dir>/envcrew/trusted.toml`, returning an empty version-2
+/// [`TrustStore`] when the file does not exist yet.
+///
+/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`.
+pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError> {
     let base_dir = resolve_config_dir(config_dir)?;
     let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
     let store_path = app_dir.join(TRUST_STORE_FILE_NAME);
@@ -436,26 +455,85 @@ fn load_existing_trust_store(config_dir: Option<&Path>) -> Result<Option<TrustSt
     let text = match fs::read_to_string(&store_path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None);
+            return Ok(TrustStore::default());
         }
         Err(err) => return Err(TrustError::Io(err)),
     };
 
-    TrustStore::from_toml_str(&text).map(Some)
+    TrustStore::from_toml_str(&text)
 }
 
-/// Load `<config_dir>/envcrew/trusted.toml`, returning an empty version-2
-/// [`TrustStore`] when the file does not exist yet.
+/// Advisory lock on the trust store, held until dropped. Not reentrant: do not
+/// call a function that changes the store while holding it.
+pub(crate) struct StoreLock {
+    _file: fs::File,
+}
+
+impl StoreLock {
+    pub(crate) fn acquire(config_dir: Option<&Path>) -> Result<Self, TrustError> {
+        Self::acquire_within(config_dir, LOCK_TIMEOUT)
+    }
+
+    fn acquire_within(config_dir: Option<&Path>, timeout: Duration) -> Result<Self, TrustError> {
+        let base_dir = resolve_config_dir(config_dir)?;
+        let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
+        ensure_app_dir(&base_dir, &app_dir)?;
+        let path = app_dir.join(LOCK_FILE_NAME);
+        reject_if_symlink(&path)?;
+
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(TrustError::Locked(path)),
+                // Some network file systems have no locks. Saving is still atomic.
+                Err(fs::TryLockError::Error(_)) => break,
+            }
+        }
+        Ok(Self { _file: file })
+    }
+}
+
+/// Apply `change` to the store while holding [`StoreLock`], so that concurrent
+/// processes do not undo each other's changes. `change` returns whether to save
+/// the store, and a result for the caller.
 ///
-/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`.
-pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustError> {
-    Ok(load_existing_trust_store(config_dir)?.unwrap_or_default())
+/// It first runs on a copy without the lock, so that a call that changes nothing
+/// also works when the config directory is read-only.
+fn update_store<T>(
+    config_dir: Option<&Path>,
+    change: impl Fn(&mut TrustStore) -> (bool, T),
+) -> Result<T, TrustError> {
+    let (must_save, result) = change(&mut load_trust_store(config_dir)?);
+    if !must_save {
+        return Ok(result);
+    }
+    let _lock = StoreLock::acquire(config_dir)?;
+    let mut store = load_trust_store(config_dir)?;
+    let (must_save, result) = change(&mut store);
+    if must_save {
+        save_trust_store(&store, config_dir)?;
+    }
+    Ok(result)
 }
 
 /// Atomically write `store` to `<config_dir>/envcrew/trusted.toml` with LF
 /// line endings and `0o600` permissions on Unix (`#[cfg(unix)]`).
 ///
-/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`.
+/// Refuses symlinks on both `<config_dir>/envcrew` and `trusted.toml`. Does not
+/// lock the store against other processes.
 pub fn save_trust_store(
     store: &TrustStore,
     config_dir: Option<&Path>,
@@ -468,20 +546,9 @@ pub fn save_trust_store(
     ensure_app_dir(&base_dir, &app_dir)?;
     reject_if_symlink(&store_path)?;
 
-    let (tmp_path, mut tmp_file) = open_unique_temp_file(&app_dir)?;
-    let write_and_rename = (|| -> Result<(), TrustError> {
-        tmp_file.write_all(serialized.as_bytes())?;
-        tmp_file.sync_all()?;
-        drop(tmp_file);
-        reject_if_symlink(&store_path)?;
-        fs::rename(&tmp_path, &store_path)?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_and_rename {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
+    let temp = TempFile::write(&store_path, serialized.as_bytes(), Access::OwnerOnly)?;
+    reject_if_symlink(&store_path)?;
+    temp.commit()?;
 
     Ok(store_path)
 }
@@ -719,24 +786,22 @@ pub fn forget_redirected_policies(
     config_dir: Option<&Path>,
 ) -> Result<Vec<String>, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let mut forgotten = Vec::new();
-    for (key, envs) in &mut store.repos {
-        if !is_redirected_to(key, &repo_key) {
-            continue;
+    update_store(config_dir, |store| {
+        let mut forgotten = Vec::new();
+        for (key, envs) in &mut store.repos {
+            if !is_redirected_to(key, &repo_key) {
+                continue;
+            }
+            if envs
+                .get(env)
+                .is_some_and(EnvTrustRecord::requires_signature)
+            {
+                envs.remove(env);
+                forgotten.push(key.clone());
+            }
         }
-        if envs
-            .get(env)
-            .is_some_and(EnvTrustRecord::requires_signature)
-        {
-            envs.remove(env);
-            forgotten.push(key.clone());
-        }
-    }
-    if !forgotten.is_empty() {
-        save_trust_store(&store, config_dir)?;
-    }
-    Ok(forgotten)
+        (!forgotten.is_empty(), forgotten)
+    })
 }
 
 /// Turn off the signature policy for `(repo_root, env)` and remember that this
@@ -747,19 +812,14 @@ pub fn clear_signer_policy(
     config_dir: Option<&Path>,
 ) -> Result<bool, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let record = store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default();
-    let was_active = record.requires_signature();
-    record.require_signature = false;
-    record.allowed_signers.clear();
-    record.allow_unsigned = true;
-    save_trust_store(&store, config_dir)?;
-    Ok(was_active)
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        let was_active = record.requires_signature();
+        record.require_signature = false;
+        record.allowed_signers.clear();
+        record.allow_unsigned = true;
+        (true, was_active)
+    })
 }
 
 /// Load every local trust record of `repo_root`, keyed by environment. Unlike
@@ -811,17 +871,14 @@ pub fn tighten_signer_policy(
     config_dir: Option<&Path>,
 ) -> Result<PathBuf, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let record = store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default();
-    record.allow_unsigned = false;
-    record.require_signature |= require_signature;
-    record.allowed_signers.extend(allow_signers.iter().cloned());
-    save_trust_store(&store, config_dir)
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        record.allow_unsigned = false;
+        record.require_signature |= require_signature;
+        record.allowed_signers.extend(allow_signers.iter().cloned());
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
 }
 
 /// Remove `fingerprint` from `allowed_signers`. Emptying the list turns on
@@ -853,27 +910,22 @@ pub fn revoke_fingerprint(
     config_dir: Option<&Path>,
 ) -> Result<bool, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let Some(mut store) = load_existing_trust_store(config_dir)? else {
-        return Ok(false);
-    };
-    let Some(record) = store
-        .repos
-        .get_mut(&repo_key)
-        .and_then(|envs| envs.get_mut(env))
-    else {
-        return Ok(false);
-    };
+    update_store(config_dir, |store| {
+        let Some(record) = store
+            .repos
+            .get_mut(&repo_key)
+            .and_then(|envs| envs.get_mut(env))
+        else {
+            return (false, false);
+        };
 
-    let recipients_before = record.recipients.len();
-    record.recipients.retain(|_, fp| fp != fingerprint);
-    let mut changed = record.recipients.len() != recipients_before;
-    changed |= record.legacy_fingerprints.remove(fingerprint);
-    changed |= remove_allowed_signer(record, fingerprint);
-
-    if changed {
-        save_trust_store(&store, config_dir)?;
-    }
-    Ok(changed)
+        let recipients_before = record.recipients.len();
+        record.recipients.retain(|_, fp| fp != fingerprint);
+        let mut changed = record.recipients.len() != recipients_before;
+        changed |= record.legacy_fingerprints.remove(fingerprint);
+        changed |= remove_allowed_signer(record, fingerprint);
+        (changed, changed)
+    })
 }
 
 /// Record the full approved `(alias, fingerprint)` snapshot and normalized
@@ -890,29 +942,24 @@ pub fn record_trusted_env(
     config_dir: Option<&Path>,
 ) -> Result<PathBuf, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let record = store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default();
-
-    let mut previous = std::mem::take(&mut record.legacy_fingerprints);
-    previous.extend(std::mem::take(&mut record.recipients).into_values());
-    for (alias, fingerprint) in recipients {
-        let fp = fingerprint.trim();
-        if !fp.is_empty() {
-            record.recipients.insert(alias.clone(), fp.to_string());
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        let mut previous = std::mem::take(&mut record.legacy_fingerprints);
+        previous.extend(std::mem::take(&mut record.recipients).into_values());
+        for (alias, fingerprint) in recipients {
+            let fp = fingerprint.trim();
+            if !fp.is_empty() {
+                record.recipients.insert(alias.clone(), fp.to_string());
+            }
         }
-    }
-    for old_fp in &previous {
-        drop_signer_unless_recipient(record, old_fp);
-    }
-    record.pinned_file = Some(normalize_rel_path(paths.0));
-    record.pinned_encrypted = Some(normalize_rel_path(paths.1));
-
-    save_trust_store(&store, config_dir)
+        for old_fp in &previous {
+            drop_signer_unless_recipient(record, old_fp);
+        }
+        record.pinned_file = Some(normalize_rel_path(paths.0));
+        record.pinned_encrypted = Some(normalize_rel_path(paths.1));
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
 }
 
 /// Remember `current` as local keys of `(repo_root, env)` and forget those in
@@ -926,28 +973,13 @@ pub fn remember_local_keys(
     config_dir: Option<&Path>,
 ) -> Result<(), TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let mut keys = store
-        .repos
-        .get(&repo_key)
-        .and_then(|envs| envs.get(env))
-        .map(|record| record.local_keys.clone())
-        .unwrap_or_default();
-    let before = keys.clone();
-    keys.retain(|key| !approved_removals.contains(&key.as_str()));
-    keys.extend(current.iter().cloned());
-    if keys == before {
-        return Ok(());
-    }
-    store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default()
-        .local_keys = keys;
-    save_trust_store(&store, config_dir)?;
-    Ok(())
+    update_store(config_dir, |store| {
+        let keys = &mut store.record_mut(&repo_key, env).local_keys;
+        let before = keys.clone();
+        keys.retain(|key| !approved_removals.contains(&key.as_str()));
+        keys.extend(current.iter().cloned());
+        (*keys != before, ())
+    })
 }
 
 /// Remember that `(repo_root, env)` uses `strict_example`, or forget it when
@@ -961,25 +993,12 @@ pub fn remember_strict_example(
     config_dir: Option<&Path>,
 ) -> Result<(), TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let mut store = load_trust_store(config_dir)?;
-    let before = store
-        .repos
-        .get(&repo_key)
-        .and_then(|envs| envs.get(env))
-        .is_some_and(|record| record.strict_example);
-    let after = current || (before && !approved_removal);
-    if after == before {
-        return Ok(());
-    }
-    store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default()
-        .strict_example = after;
-    save_trust_store(&store, config_dir)?;
-    Ok(())
+    update_store(config_dir, |store| {
+        let remembered = &mut store.record_mut(&repo_key, env).strict_example;
+        let before = *remembered;
+        *remembered = current || (before && !approved_removal);
+        (*remembered != before, ())
+    })
 }
 
 /// Incrementally insert/update `recipients` `(alias, fingerprint)` for
@@ -1005,29 +1024,24 @@ pub fn upsert_trusted_env(
         return trust_store_path(config_dir);
     }
 
-    let mut store = load_trust_store(config_dir)?;
-    let record = store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default();
-
-    for (alias, fp) in cleaned {
-        let replaced = record.recipients.insert(alias.to_string(), fp.to_string());
-        record.legacy_fingerprints.remove(fp);
-        if let Some(old_fp) = replaced {
-            drop_signer_unless_recipient(record, &old_fp);
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        for &(alias, fp) in &cleaned {
+            let replaced = record.recipients.insert(alias.to_string(), fp.to_string());
+            record.legacy_fingerprints.remove(fp);
+            if let Some(old_fp) = replaced {
+                drop_signer_unless_recipient(record, &old_fp);
+            }
         }
-    }
-    if record.pinned_file.is_none() {
-        record.pinned_file = Some(normalize_rel_path(paths.0));
-    }
-    if record.pinned_encrypted.is_none() {
-        record.pinned_encrypted = Some(normalize_rel_path(paths.1));
-    }
-
-    save_trust_store(&store, config_dir)
+        if record.pinned_file.is_none() {
+            record.pinned_file = Some(normalize_rel_path(paths.0));
+        }
+        if record.pinned_encrypted.is_none() {
+            record.pinned_encrypted = Some(normalize_rel_path(paths.1));
+        }
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
 }
 
 /// Remove `alias` from local trust for `env_opt` (`Some(env)`) or all
@@ -1079,48 +1093,32 @@ pub(crate) fn revoke_alias(
     config_dir: Option<&Path>,
 ) -> Result<(bool, BTreeMap<String, EnvTrustRecord>), TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
-    let Some(mut store) = load_existing_trust_store(config_dir)? else {
-        return Ok((false, BTreeMap::new()));
-    };
-    let Some(envs) = store.repos.get_mut(&repo_key) else {
-        return Ok((false, BTreeMap::new()));
-    };
-
     let config_fp = config_fingerprint
         .map(str::trim)
         .filter(|fp| !fp.is_empty());
-    let mut changed = false;
 
-    let mut revoke_in_record = |record: &mut EnvTrustRecord| {
-        if let Some(removed_fp) = record.recipients.remove(alias) {
-            changed = true;
-            record.legacy_fingerprints.remove(&removed_fp);
-            remove_allowed_signer(record, &removed_fp);
-        } else if let Some(fp) = config_fp {
-            if record.legacy_fingerprints.remove(fp) {
+    update_store(config_dir, |store| {
+        let Some(envs) = store.repos.get_mut(&repo_key) else {
+            return (false, (false, BTreeMap::new()));
+        };
+        let mut changed = false;
+        for (env, record) in envs.iter_mut() {
+            if env_opt.is_some_and(|only| only != env) {
+                continue;
+            }
+            if let Some(removed_fp) = record.recipients.remove(alias) {
                 changed = true;
-                remove_allowed_signer(record, fp);
+                record.legacy_fingerprints.remove(&removed_fp);
+                remove_allowed_signer(record, &removed_fp);
+            } else if let Some(fp) = config_fp {
+                if record.legacy_fingerprints.remove(fp) {
+                    changed = true;
+                    remove_allowed_signer(record, fp);
+                }
             }
         }
-    };
-
-    match env_opt {
-        Some(env) => {
-            if let Some(record) = envs.get_mut(env) {
-                revoke_in_record(record);
-            }
-        }
-        None => {
-            for record in envs.values_mut() {
-                revoke_in_record(record);
-            }
-        }
-    }
-
-    if changed {
-        save_trust_store(&store, config_dir)?;
-    }
-    Ok((changed, store.repos.remove(&repo_key).unwrap_or_default()))
+        (changed, (changed, envs.clone()))
+    })
 }
 
 /// Return all `(alias, fingerprint)` pairs in `recipients` (preserving input
@@ -1181,19 +1179,14 @@ pub fn record_trusted_recipients(
         return trust_store_path(config_dir);
     }
 
-    let mut store = load_trust_store(config_dir)?;
-    let record = store
-        .repos
-        .entry(repo_key)
-        .or_default()
-        .entry(env.to_string())
-        .or_default();
-
-    for fp in cleaned {
-        record.legacy_fingerprints.insert(fp.to_string());
-    }
-
-    save_trust_store(&store, config_dir)
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        for fp in &cleaned {
+            record.legacy_fingerprints.insert((*fp).to_string());
+        }
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
 }
 
 fn reject_if_symlink(path: &Path) -> Result<(), TrustError> {
@@ -1262,44 +1255,6 @@ fn create_private_dir(dir: &Path) -> Result<(), TrustError> {
         }
         Err(err) => Err(TrustError::Io(err)),
     }
-}
-
-fn open_unique_temp_file(app_dir: &Path) -> Result<(PathBuf, fs::File), TrustError> {
-    let pid = std::process::id();
-    for _ in 0..32 {
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = app_dir.join(format!(".{TRUST_STORE_FILE_NAME}.envcrew-tmp-{pid}-{seq}"));
-        match create_new_private_file(&candidate) {
-            Ok(file) => return Ok((candidate, file)),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(TrustError::Io(err)),
-        }
-    }
-    Err(TrustError::Io(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "failed to allocate unique temporary file for `trusted.toml`",
-    )))
-}
-
-#[cfg(unix)]
-fn create_new_private_file(path: &Path) -> Result<fs::File, std::io::Error> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    Ok(file)
-}
-
-#[cfg(not(unix))]
-fn create_new_private_file(path: &Path) -> Result<fs::File, std::io::Error> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
 }
 
 fn normalize_lf(text: &str) -> String {
@@ -2243,5 +2198,69 @@ mod tests {
             check_pinned_paths(repo.path(), "dev", diverging_paths, Some(cfg_dir.path()))
                 .expect("check diverging paths");
         assert_eq!(path_changes.len(), 2);
+    }
+
+    // TC-11-01
+    #[test]
+    fn concurrent_updates_are_all_kept() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let (cfg_dir, repo) = (&cfg_dir, &repo);
+                scope.spawn(move || {
+                    for round in 0..5 {
+                        upsert_trusted_env(
+                            repo.path(),
+                            "dev",
+                            &[pair(&format!("w{writer}-{round}"), FP_ALICE)],
+                            (Path::new(".env"), Path::new(".env.enc")),
+                            Some(cfg_dir.path()),
+                        )
+                        .expect("upsert");
+                    }
+                });
+            }
+        });
+        let records = load_local_records(repo.path(), Some(cfg_dir.path())).expect("load");
+        assert_eq!(records["dev"].recipients.len(), 40);
+    }
+
+    // TC-11-01
+    #[test]
+    fn lock_wait_is_limited_and_ends_with_the_holder() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let cfg = Some(cfg_dir.path());
+        let held = StoreLock::acquire(cfg).expect("first");
+        let Err(err) = StoreLock::acquire_within(cfg, Duration::from_millis(30)) else {
+            panic!("a held lock must not be acquired");
+        };
+        assert!(matches!(err, TrustError::Locked(_)), "{err:?}");
+        // Reading never waits.
+        load_trust_store(cfg).expect("load");
+        drop(held);
+        StoreLock::acquire_within(cfg, Duration::ZERO).expect("released");
+    }
+
+    // TC-17-01
+    #[cfg(unix)]
+    #[test]
+    fn updates_without_changes_need_no_write_access() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        let cfg = Some(cfg_dir.path());
+        let keys = ["DB_PASSWORD".to_string()];
+        remember_local_keys(repo.path(), "dev", &keys, &[], cfg).expect("first");
+
+        let app_dir = cfg_dir.path().join("envcrew");
+        let lock_file = app_dir.join(LOCK_FILE_NAME);
+        fs::remove_file(&lock_file).expect("remove lock file");
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o500)).expect("chmod");
+        let unchanged = remember_local_keys(repo.path(), "dev", &keys, &[], cfg);
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).expect("chmod back");
+        unchanged.expect("no change");
+        assert!(!lock_file.exists());
     }
 }

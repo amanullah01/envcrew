@@ -30,6 +30,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::fs_util::{self, Access, TempFile};
+
 /// Environment variable checked in step 2 of private identity discovery.
 pub const ENVCREW_IDENTITY_VAR: &str = "ENVCREW_IDENTITY";
 
@@ -337,7 +339,7 @@ pub fn resolve_identity_source_with(
     if let Some(raw_env) = env_identity {
         let trimmed = raw_env.trim();
         if !trimmed.is_empty() {
-            if trimmed.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-1") {
+            if starts_with_ignore_case(trimmed, "AGE-SECRET-KEY-1") {
                 return Ok(IdentitySource::InlineAgeKey(InlineSecretKey(
                     Zeroizing::new(trimmed.to_string()),
                 )));
@@ -379,11 +381,16 @@ pub(crate) fn env_identity_file(path: &Path) -> Result<IdentitySource, CryptoErr
 
 fn verify_explicit_identity_file(path: &Path) -> Result<IdentitySource, CryptoError> {
     regular_file(path).map_err(|err| {
-        let text = path.to_string_lossy().to_ascii_uppercase();
+        // Compared in place: a copy of a key would not be wiped.
+        let text = path.as_os_str().as_encoded_bytes();
+        let contains = |marker: &str| {
+            text.windows(marker.len())
+                .any(|part| part.eq_ignore_ascii_case(marker.as_bytes()))
+        };
         let may_be_key = text.len() > MAX_ECHOED_PATH_LEN
-            || text.contains(['\n', '\r'])
-            || text.contains("-----BEGIN")
-            || text.contains("AGE-SECRET-KEY-");
+            || ["\n", "\r", "-----BEGIN", "AGE-SECRET-KEY-"]
+                .into_iter()
+                .any(contains);
         if may_be_key {
             CryptoError::InlineKeyInPath
         } else {
@@ -504,7 +511,7 @@ where
     // Reject age plugin identity lines (`INV-SEC-02`).
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.to_ascii_uppercase().starts_with("AGE-PLUGIN-") {
+        if starts_with_ignore_case(trimmed, "AGE-PLUGIN-") {
             return Err(CryptoError::UnsupportedKeyType(
                 "age plugins are disabled for security".to_string(),
             ));
@@ -578,7 +585,9 @@ pub fn decrypt_bytes_with_identities<'a>(
         other => CryptoError::Decrypt(other.to_string()),
     })?;
 
-    let mut plaintext = Zeroizing::new(Vec::new());
+    // The plaintext is smaller than the ciphertext, so this never grows and leaves
+    // no copy of the secrets behind.
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(ciphertext.len()));
     plain_reader
         .read_to_end(&mut plaintext)
         .map_err(|err| CryptoError::Decrypt(err.to_string()))?;
@@ -595,11 +604,7 @@ pub fn ensure_path_within_repo(repo_root: &Path, path: &Path) -> Result<(), Cryp
         path.to_path_buf()
     };
 
-    if let Ok(meta) = fs::symlink_metadata(&full_path) {
-        if meta.file_type().is_symlink() {
-            return Err(CryptoError::SymlinkNotAllowed(full_path));
-        }
-    }
+    reject_symlink(&full_path)?;
 
     let canonical_root = fs::canonicalize(repo_root)?;
     let parent = match full_path.parent() {
@@ -620,75 +625,48 @@ pub fn ensure_path_within_repo(repo_root: &Path, path: &Path) -> Result<(), Cryp
 /// Atomically write decrypted secret bytes to `path` with restrictive
 /// permissions (`INV-SEC-05`).
 ///
-/// - Refuses to write through a symlink at the destination or sibling temp path
-///   (`<filename>.envcrew-tmp`) (`SymlinkNotAllowed`).
-/// - Creates `<filename>.envcrew-tmp` exclusively (`create_new(true)`), sets
-///   `0o600` (`rw-------`) at open time and via `set_permissions` on Unix
-///   (`#[cfg(unix)]`) before writing secret bytes, flushes via `sync_all`, and
-///   atomically replaces `path` via `fs::rename`.
-/// - Cleans up `<filename>.envcrew-tmp` on any write, chmod, sync, or rename error.
-/// - On non-Unix platforms (Windows), writes without Unix-only imports.
+/// - Writes to a sibling `<filename>.envcrew-tmp-<pid>-<counter>` first, created
+///   exclusively and with `0o600` (`rw-------`) on Unix before it holds any
+///   secret, then renames it over `path`. It is deleted on any error, and files
+///   left by an earlier crash are removed.
+/// - Refuses to write through a symlink at `path`, or at the fixed temporary name
+///   `<filename>.envcrew-tmp` of older versions (`SymlinkNotAllowed`).
 pub fn write_secret_file(path: &Path, contents: &[u8]) -> Result<(), CryptoError> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            return Err(CryptoError::SymlinkNotAllowed(path.to_path_buf()));
+    reject_symlink(path)?;
+    remove_legacy_temp_file(path)?;
+    let temp = TempFile::write(path, contents, Access::OwnerOnly)?;
+    // The destination may have been swapped in the meantime.
+    reject_symlink(path)?;
+    Ok(temp.commit()?)
+}
+
+/// Remove the temporary file that a crash of version 0.5.2 or older left behind.
+fn remove_legacy_temp_file(path: &Path) -> Result<(), CryptoError> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(fs_util::TEMP_SUFFIX);
+    let legacy = path.with_file_name(name);
+    reject_symlink(&legacy)?;
+    match fs::remove_file(&legacy) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
+    }
+}
+
+fn reject_symlink(path: &Path) -> Result<(), CryptoError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(CryptoError::SymlinkNotAllowed(path.to_path_buf()))
         }
+        _ => Ok(()),
     }
+}
 
-    let file_name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("invalid secret file path `{}`", path.display()),
-        )
-    })?;
-    let tmp_path = path.with_file_name(format!("{file_name}.envcrew-tmp"));
-
-    if let Ok(meta) = fs::symlink_metadata(&tmp_path) {
-        if meta.file_type().is_symlink() {
-            return Err(CryptoError::SymlinkNotAllowed(tmp_path));
-        }
-        fs::remove_file(&tmp_path)?;
-    }
-
-    let mut open_options = fs::OpenOptions::new();
-    open_options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open_options.mode(0o600);
-    }
-
-    let mut file = open_options.open(&tmp_path)?;
-
-    let write_result: Result<(), std::io::Error> = (|| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        file.write_all(contents)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
-    if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(CryptoError::SymlinkNotAllowed(path.to_path_buf()));
-        }
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
-    Ok(())
+/// Whether `text` starts with the ASCII `prefix` in any case. Compares in place,
+/// because an uppercase copy of a secret key would not be wiped (`INV-SEC-08`).
+pub(crate) fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
+    text.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// Convert CRLF (and lone CR) to LF.
@@ -1159,5 +1137,39 @@ mod tests {
         // About 2 s in a debug build, against 50 s when the header is parsed
         // again after every read.
         assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
+    }
+
+    // TC-13-02
+    #[test]
+    fn key_prefixes_match_in_any_case() {
+        assert!(starts_with_ignore_case(
+            "age-Secret-Key-1abc",
+            "AGE-SECRET-KEY-1"
+        ));
+        for text in [
+            "",
+            "AGE-SECRET-KEY-",
+            "AGE-SECRET-KEY-2",
+            "xAGE-SECRET-KEY-1",
+            "äöüäöüäöü",
+        ] {
+            assert!(!starts_with_ignore_case(text, "AGE-SECRET-KEY-1"), "{text}");
+        }
+        for missing in ["keys/age-secret-key-1abc", "-----begin key", "a\nb"] {
+            let err = verify_explicit_identity_file(Path::new(missing)).expect_err("missing");
+            assert!(matches!(err, CryptoError::InlineKeyInPath), "{missing:?}");
+        }
+    }
+
+    // TC-13-02
+    #[test]
+    fn decrypted_bytes_are_never_moved_to_a_larger_buffer() {
+        let identity = age::x25519::Identity::generate();
+        let secret = vec![b'x'; 200_000];
+        let keys = [identity.to_public().to_string()];
+        let armored = encrypt_armored(&secret, &keys).expect("encrypt");
+        let plaintext = decrypt_bytes(armored.as_bytes(), &identity).expect("decrypt");
+        assert_eq!(*plaintext, secret);
+        assert_eq!(plaintext.capacity(), armored.len());
     }
 }

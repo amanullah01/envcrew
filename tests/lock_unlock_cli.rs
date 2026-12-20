@@ -1918,3 +1918,36 @@ fn tc_17_02_removed_strict_example_needs_confirmation() {
     run("trust", &["--status"], "").success();
     run("lock", &["--yes"], "").success();
 }
+
+// TC-13-02
+#[test]
+fn lock_and_unlock_remove_plaintext_left_by_a_crash() {
+    let repo = TempDir::new().expect("repo");
+    let keys = TempDir::new().expect("keys");
+    let id = age::x25519::Identity::generate();
+    let key_path = write_age_key(keys.path(), "alice.age", &id);
+    save_config(
+        repo.path(),
+        "dev",
+        &[("alice", &id.to_public().to_string())],
+    );
+    fs::write(repo.path().join(".env"), "API_KEY=secret\n").expect("write .env");
+    let leftover = repo.path().join(".env.envcrew-tmp-1-2");
+    let leave_by_crash = || {
+        let file = fs::File::create(&leftover).expect("create");
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        file.set_modified(hour_ago).expect("mtime");
+    };
+
+    leave_by_crash();
+    envcrew_cmd(repo.path()).arg("lock").assert().success();
+    assert!(!leftover.exists());
+
+    leave_by_crash();
+    envcrew_cmd(repo.path())
+        .args(["unlock", "--force", "--identity"])
+        .arg(&key_path)
+        .assert()
+        .success();
+    assert!(!leftover.exists());
+}

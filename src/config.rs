@@ -9,13 +9,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::env_parser::is_valid_key;
+use crate::fs_util::{Access, TempFile, TEMP_SUFFIX};
 
 /// Name of the config file at the repository root.
 pub const CONFIG_FILE_NAME: &str = ".envcrew.toml";
@@ -294,6 +294,7 @@ impl EnvcrewConfig {
     /// Load `.envcrew.toml` from `repo_root`.
     pub fn load_from_dir(repo_root: &Path) -> Result<Self, ConfigError> {
         let path = Self::path_in(repo_root);
+        reject_symlink(&path)?;
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -309,32 +310,10 @@ impl EnvcrewConfig {
     pub fn save_to_dir(&self, repo_root: &Path) -> Result<(), ConfigError> {
         let text = self.to_toml_string()?;
         let path = Self::path_in(repo_root);
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            if meta.file_type().is_symlink() {
-                return Err(ConfigError::Io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "`.envcrew.toml` is a symlink; refusing to write through it",
-                )));
-            }
-        }
+        reject_symlink(&path)?;
         // Write a sibling temp file then rename, so a crash never leaves a
         // truncated config (it holds the pinned TOFU keys).
-        let tmp = repo_root.join(format!("{CONFIG_FILE_NAME}.tmp"));
-        if fs::symlink_metadata(&tmp).is_ok() {
-            fs::remove_file(&tmp)?;
-        }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        if let Err(err) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(ConfigError::Io(err));
-        }
-        Ok(())
+        Ok(TempFile::write(&path, text.as_bytes(), Access::Default)?.commit()?)
     }
 
     /// Reject env names and paths that could escape the repository root,
@@ -343,9 +322,7 @@ impl EnvcrewConfig {
     fn validate(&self) -> Result<(), ConfigError> {
         let listed = self.env.values().flat_map(|profile| &profile.recipients);
         for alias in self.recipients.keys().chain(listed) {
-            if alias.chars().any(is_alias_unsafe) {
-                return Err(ConfigError::InvalidAlias(alias.clone()));
-            }
+            validate_alias(alias)?;
         }
 
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -405,6 +382,7 @@ impl EnvcrewConfig {
         public_key: &str,
     ) -> Result<(), ConfigError> {
         validate_env_name(env_name)?;
+        validate_alias(alias)?;
         self.recipients
             .insert(alias.to_string(), public_key.to_string());
         let profile = self
@@ -495,6 +473,24 @@ impl EnvcrewConfig {
     }
 }
 
+/// A linked config could be read from outside the repository.
+fn reject_symlink(path: &Path) -> Result<(), ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "`.envcrew.toml` is a symlink; refusing to use it",
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn validate_alias(alias: &str) -> Result<(), ConfigError> {
+    if alias.chars().any(is_alias_unsafe) {
+        return Err(ConfigError::InvalidAlias(alias.to_string()));
+    }
+    Ok(())
+}
+
 /// Convert CRLF (and lone CR) to LF.
 fn normalize_lf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
@@ -503,7 +499,8 @@ fn normalize_lf(text: &str) -> String {
 /// Validate a single-token environment name or `.env.<suffix>` role suffix (`FEAT-14`).
 ///
 /// Allows `1..=MAX_ENV_SUFFIX_LEN` ASCII `[A-Za-z0-9_-]` characters (no dots,
-/// slashes, or whitespace) and rejects `php*` prefixes and `FORBIDDEN_ROLE_SUFFIXES`.
+/// slashes, or whitespace) and rejects `php*` prefixes, `FORBIDDEN_ROLE_SUFFIXES`
+/// and names of temporary files, which are deleted when they are old.
 pub fn is_safe_env_suffix(s: &str) -> bool {
     if !(1..=MAX_ENV_SUFFIX_LEN).contains(&s.len()) {
         return false;
@@ -515,7 +512,9 @@ pub fn is_safe_env_suffix(s: &str) -> bool {
         return false;
     }
     let lower = s.to_ascii_lowercase();
-    !lower.starts_with("php") && !FORBIDDEN_ROLE_SUFFIXES.contains(&lower.as_str())
+    !lower.starts_with("php")
+        && !lower.starts_with(TEMP_SUFFIX.trim_start_matches('.'))
+        && !FORBIDDEN_ROLE_SUFFIXES.contains(&lower.as_str())
 }
 
 /// Env names become part of file names, so keep them to a safe single-token suffix.
@@ -721,7 +720,8 @@ fn validate_local_keys(env_name: &str, profile: &EnvProfile) -> Result<(), Confi
 
 /// A path is safe if it only descends from the repo root (no `..`, root or
 /// drive prefix), names at least one real component, avoids `.git`,
-/// `.github`, alternate-data-stream `:` names, and is not the config itself.
+/// `.github`, alternate-data-stream `:` names, and trailing dots or spaces, and is
+/// not the config itself.
 fn is_safe_relative(path: &Path) -> bool {
     let mut has_normal = false;
     for component in path.components() {
@@ -732,7 +732,10 @@ fn is_safe_relative(path: &Path) -> bool {
                 // after normalization) like `a/b`, so it could bypass path pinning.
                 // A backtick could end the quoting of a path in a message and forge a
                 // suggested command.
-                if name.contains([':', '\\', '`']) || PROTECTED_COMPONENTS.contains(&name.as_str())
+                // Windows drops trailing dots and spaces, so `public.` is `public`.
+                if name.contains([':', '\\', '`'])
+                    || name.ends_with(['.', ' '])
+                    || PROTECTED_COMPONENTS.contains(&name.as_str())
                 {
                     return false;
                 }
@@ -1565,5 +1568,50 @@ recipients = []
         profile.strict_example = true;
         let text = config.to_toml_string().expect("serialize");
         assert_eq!(EnvcrewConfig::from_toml_str(&text).expect("parse"), config);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_refuses_a_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("outside");
+        sample().save_to_dir(outside.path()).expect("save");
+        let link = EnvcrewConfig::path_in(dir.path());
+        std::os::unix::fs::symlink(EnvcrewConfig::path_in(outside.path()), &link).expect("symlink");
+        let err = EnvcrewConfig::load_from_dir(dir.path()).expect_err("symlink");
+        assert!(err.to_string().contains("symlink"), "{err}");
+    }
+
+    #[test]
+    fn upsert_refuses_unsafe_aliases_without_changing_anything() {
+        for alias in ["a\nb", "\u{1b}[31mred", "bob\u{200b}", "al\u{202e}ice"] {
+            let mut config = EnvcrewConfig::default();
+            let err = config
+                .upsert_recipient("dev", alias, "age1x")
+                .expect_err("unsafe alias");
+            assert!(matches!(err, ConfigError::InvalidAlias(_)), "{alias:?}");
+            assert_eq!(config, EnvcrewConfig::default());
+        }
+    }
+
+    // TC-14-01: Windows opens `public.` and `public ` as `public`.
+    #[test]
+    fn trailing_dots_and_spaces_do_not_bypass_folder_checks() {
+        for folder in ["public.", "public ", "www. .", ".git.", ".github ", "apps."] {
+            let mut config = EnvcrewConfig::default();
+            let mut profile = EnvProfile::for_env("dev");
+            profile.file = PathBuf::from(format!("{folder}/.env"));
+            config.env.insert("dev".to_string(), profile);
+            let err = config.validate().expect_err(folder);
+            assert!(matches!(err, ConfigError::InvalidPath { .. }), "{folder:?}");
+        }
+    }
+
+    // TC-14-01: old temporary files are deleted, so no environment may use such a name.
+    #[test]
+    fn temporary_file_names_are_not_environment_names() {
+        for suffix in ["envcrew-tmp", "envcrew-tmp-1-2", "ENVCREW-TMP-1-2"] {
+            assert!(!is_safe_env_suffix(suffix), "{suffix}");
+        }
     }
 }

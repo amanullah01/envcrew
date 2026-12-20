@@ -18,6 +18,7 @@ use thiserror::Error;
 
 use crate::config::escape_unsafe;
 use crate::crypto::{self, CryptoError};
+use crate::fs_util;
 use crate::gitignore::{evaluate, GitBehavior, RuleSet, Verdict};
 use crate::{git_config, git_index};
 
@@ -203,7 +204,7 @@ pub fn verify_gitignore_protects_secrets(repo_root: &Path) -> Result<(), GitErro
 }
 
 /// Hierarchical `gitignore(5)` defense-in-depth check (`FEAT-14` / `TASK-14-02`, `INV-SEC-06`):
-/// verify that `rel_file`, its sibling `<filename>.envcrew-tmp` temp path, and `.env`,
+/// verify that `rel_file`, its sibling `<filename>.envcrew-tmp*` temp paths, and `.env`,
 /// `.env.local` and `.env.prod` in `project` are all ignored by the Git repository
 /// that contains them. That can be `project` itself, a folder above it, or a
 /// repository nested inside it. Precedence follows Git:
@@ -225,9 +226,12 @@ pub fn verify_gitignore_protects_file(project: &Path, rel_file: &Path) -> Result
     let real_project = fs::canonicalize(project)?;
 
     if let Some(repository) = Repository::containing(&real_project, folders)? {
-        let temp = format!("{name}.envcrew-tmp");
         repository.verify_ignores(name, "plaintext file")?;
-        repository.verify_ignores(&temp, "temporary secret file")?;
+        // Older versions used the fixed name, and a crash may have left one.
+        let legacy_temp = format!("{name}{}", fs_util::TEMP_SUFFIX);
+        for temp in [legacy_temp, temp_name(name)] {
+            repository.verify_ignores(&temp, "temporary secret file")?;
+        }
     }
     if let Some(repository) = Repository::containing(&real_project, &[])? {
         for name in [".env", ".env.local", ".env.prod"] {
@@ -235,6 +239,13 @@ pub fn verify_gitignore_protects_file(project: &Path, rel_file: &Path) -> Result
         }
     }
     Ok(())
+}
+
+/// A temporary file name this process uses when it writes `file_name`.
+fn temp_name(file_name: &str) -> String {
+    fs_util::temp_name(file_name.as_ref(), 0)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The parts of `path` below `project`.
@@ -687,7 +698,8 @@ fn append_patterns(text: &str, patterns: &[&str]) -> String {
 /// Whether the root rules ignore plaintext `.env` files and keep encrypted,
 /// signature and example files tracked.
 fn patterns_in_effect(rules: &RuleSet) -> bool {
-    [".env", ".env.local", ".env.prod", ".env.envcrew-tmp"]
+    let temp = temp_name(".env");
+    [".env", ".env.local", ".env.prod", ".env.envcrew-tmp", &temp]
         .into_iter()
         .all(|path| why_trackable(&[rules], path).is_none())
         && ![
@@ -1681,6 +1693,19 @@ mod tests {
         let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
             .expect_err("unignored .env.envcrew-tmp must fail");
         assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+
+        // So does an unprotected unique temporary name, which `init` then repairs
+        let rules = ".env\n.env.*\n!.env.envcrew-tmp-*\n";
+        fs::write(repo.path().join(".gitignore"), rules).expect("write");
+        let err = verify_gitignore_protects_file(repo.path(), Path::new(".env"))
+            .expect_err("unignored unique name must fail");
+        assert!(matches!(err, GitError::UnprotectedPlaintextSecrets { .. }));
+        assert!(
+            ensure_gitignore_patterns(repo.path())
+                .expect("ensure")
+                .moved
+        );
+        verify_gitignore_protects_file(repo.path(), Path::new(".env")).expect("repaired");
 
         // Valid `.gitignore` with root `.env` and `apps/api/.env.staging` passes
         fs::remove_file(repo.path().join(".gitignore")).expect("rm");

@@ -6,7 +6,7 @@
 //! immediate re-encryption (`envcrew lock`) and secret rotation (`RSK-01`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -26,8 +26,8 @@ pub fn run(alias: String, env: String, all: bool) -> Result<()> {
 
 /// Execute `envcrew remove` rooted at `repo_root` using process `stdout` and `stderr`.
 pub fn run_in(repo_root: &Path, alias: &str, env: &str, all: bool) -> Result<()> {
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
     run_in_with_io(repo_root, alias, env, all, &mut stdout, &mut stderr)
 }
 

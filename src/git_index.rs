@@ -13,6 +13,8 @@ use std::fs;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use crate::fs_util::parent_dir;
+
 /// Object id lengths Git supports: SHA-1 and SHA-256.
 const HASH_LENGTHS: [usize; 2] = [20, 32];
 /// Fixed `stat` data stored before each entry's object id.
@@ -31,11 +33,11 @@ struct ParsedIndex {
 /// Paths are compared without regard to case, since a tracked `.ENV.prod`
 /// replaces `.env.prod` on case-insensitive filesystems.
 pub fn is_tracked(file: &Path) -> Result<bool, Error> {
-    let (Some(parent), Some(name)) = (file.parent(), file.file_name()) else {
+    let Some(name) = file.file_name() else {
         return Ok(false);
     };
     // Git records real folders, so resolve any symlink on the way to the file.
-    let parent = match fs::canonicalize(parent) {
+    let parent = match fs::canonicalize(parent_dir(file)) {
         Ok(parent) => parent,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(err),

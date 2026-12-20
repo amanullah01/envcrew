@@ -55,8 +55,8 @@ pub fn run_with_signer_policy(
         yes,
         update,
         &mut stdin.lock(),
-        &mut io::stdout(),
-        &mut io::stderr(),
+        &mut anstream::stdout(),
+        &mut anstream::stderr(),
     )
 }
 
@@ -70,8 +70,8 @@ pub fn run_in(
 ) -> Result<()> {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
     run_in_with_io(
         repo_root,
         None,
