@@ -280,21 +280,19 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         let by_fingerprint = trimmed.starts_with("SHA256:");
         let revoked = if by_fingerprint {
             trust::revoke_fingerprint(repo_root, env, trimmed, config_dir)
+                .context("failed to update local trust store")?
         } else {
-            trust::revoke_trusted_recipient_with_fingerprint(
+            let (revoked, local_after) = trust::revoke_alias(
                 repo_root,
                 trimmed,
-                keys.config.as_deref(),
+                keys.own_config_key().map(String::as_str),
                 Some(env),
                 config_dir,
             )
-        }
-        .context("failed to update local trust store")?;
-        if !by_fingerprint {
-            let local_after = trust::load_local_records(repo_root, config_dir)
-                .context("failed to read local trust store")?;
+            .context("failed to update local trust store")?;
             super::warn_remaining_trust(&local_after, env, trimmed, &keys, &[], stderr)?;
-        }
+            revoked
+        };
         if !revoked {
             bail!("recipient alias `{trimmed}` is not trusted for environment `{env}`");
         }

@@ -13,10 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `envcrew add` offers and pins a key once, even if a `.pub` file or GitHub lists it several times. Before, each copy got its own alias, so removing one left the others ([#85](https://github.com/amanullah01/envcrew/issues/85)).
 - `envcrew remove` points to `envcrew trust --revoke` when an alias is gone from `.envcrew.toml` but your machine still trusts it. Before, `--all` failed with a confusing error about an environment called "all" ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 - When the local trust store cannot be written, `envcrew add`, `init` and `remove` say that `.envcrew.toml` was already changed and print the commands that finish the job ([#74](https://github.com/amanullah01/envcrew/issues/74)).
+- `envcrew remove <ALIAS> --env <ENV>` points to `envcrew trust --revoke` when the environment is gone from `.envcrew.toml` but your machine still trusts the alias for it ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- `envcrew remove <ALIAS> --all` also names environments that only a trust record from an old version links to the alias ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- `envcrew remove` and `envcrew trust --revoke` no longer read the trust store again after saving. An error there could hide the instructions to re-encrypt and rotate ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- `envcrew add --name` and `envcrew init --name` refuse names with invisible or control characters. Before, they saved a `.envcrew.toml` that could not be loaded again ([#88](https://github.com/amanullah01/envcrew/issues/88)).
 - Suggested commands can be pasted safely when an alias has unusual characters or an environment name starts with `-` ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 
 ### Security
 
+- Suggested commands never contain unusual characters from a path in `.envcrew.toml`, such as `;` or `$(...)`. They show `<PATH>` instead ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- `envcrew remove` no longer suggests removing a teammate when a changed `.envcrew.toml` lists the teammate's key for the removed alias, or swaps the two keys. It explains what your local trust store says instead ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- `envcrew remove` and `envcrew trust --revoke` no longer revoke a teammate's trust record from an old version when a changed `.envcrew.toml` lists the teammate's key for that alias ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- Paths in `.envcrew.toml` with a backtick are refused, because they could forge a suggested command in a message ([#88](https://github.com/amanullah01/envcrew/issues/88)).
+- Aliases and paths in `.envcrew.toml` with more kinds of invisible characters are refused, such as U+2060, U+3164 and U+FEFF. Aliases also cannot contain emoji variation selectors or unusual spaces. A configuration that uses one stops loading until it is removed ([#88](https://github.com/amanullah01/envcrew/issues/88)).
 - `envcrew remove` warns when the same key is still a recipient under another alias ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 - `envcrew remove` and `envcrew trust --revoke` list allowed signers that match no recipient your machine trusts, so a changed or unreadable `.envcrew.toml` cannot hide a key that can still sign. They also warn when your machine still trusts the same key under another alias, and list keys still trusted through a record from an old version. Text in a pushed alias is quoted, so it cannot pass for a part of the warning ([#74](https://github.com/amanullah01/envcrew/issues/74)).
 

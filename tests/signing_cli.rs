@@ -999,6 +999,38 @@ fn tc_16_02_tracked_plaintext_is_never_signed() {
     f.unlock("cfg", &[]).assert().success();
 }
 
+/// The directory name comes from `.envcrew.toml`, so a push can choose it.
+#[test]
+fn tc_16_02_tracked_file_advice_is_safe_to_paste() {
+    let f = Fixture::new();
+    let repo = f.repo.path();
+    git_ok(repo, &["init", "-q"]);
+    envcrew::git::ensure_gitignore_patterns(repo).expect("gitignore");
+    for (dir, command) in [
+        ("app", "`git rm --cached app/.env.prod`"),
+        ("a;$(id)", "`git rm --cached <PATH>`"),
+    ] {
+        let mut cfg = EnvcrewConfig::load_from_dir(repo).expect("load");
+        let profile = cfg.env.get_mut("prod").expect("prod");
+        profile.file = Path::new(dir).join(".env.prod");
+        cfg.save_to_dir(repo).expect("save");
+        f.cmd(&["trust", "-e", "prod", "-y"]).assert().success();
+        fs::create_dir(f.file(dir)).expect("mkdir");
+        fs::write(f.file(dir).join(".env.prod"), "TOKEN=x\n").expect("write");
+        git_ok(repo, &["add", "-f", dir]);
+
+        f.cmd(&["lock", "-e", "prod"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(command));
+        f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+            .arg(&f.aman.path)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(command));
+    }
+}
+
 /// The real attack: the file arrives through `git pull`.
 #[test]
 fn tc_16_02_pulled_plaintext_is_never_signed() {

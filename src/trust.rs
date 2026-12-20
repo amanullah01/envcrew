@@ -1014,12 +1014,26 @@ pub fn revoke_trusted_recipient_with_fingerprint(
     env_opt: Option<&str>,
     config_dir: Option<&Path>,
 ) -> Result<bool, TrustError> {
+    revoke_alias(repo_root, alias, config_fingerprint, env_opt, config_dir)
+        .map(|(changed, _)| changed)
+}
+
+/// [`revoke_trusted_recipient_with_fingerprint`] that also returns the records of
+/// `repo_root` as they are now, so that callers do not have to read the store again
+/// after everything is saved, when an error could hide what is left to do.
+pub(crate) fn revoke_alias(
+    repo_root: &Path,
+    alias: &str,
+    config_fingerprint: Option<&str>,
+    env_opt: Option<&str>,
+    config_dir: Option<&Path>,
+) -> Result<(bool, BTreeMap<String, EnvTrustRecord>), TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
     let Some(mut store) = load_existing_trust_store(config_dir)? else {
-        return Ok(false);
+        return Ok((false, BTreeMap::new()));
     };
     let Some(envs) = store.repos.get_mut(&repo_key) else {
-        return Ok(false);
+        return Ok((false, BTreeMap::new()));
     };
 
     let config_fp = config_fingerprint
@@ -1056,7 +1070,7 @@ pub fn revoke_trusted_recipient_with_fingerprint(
     if changed {
         save_trust_store(&store, config_dir)?;
     }
-    Ok(changed)
+    Ok((changed, store.repos.remove(&repo_key).unwrap_or_default()))
 }
 
 /// Return all `(alias, fingerprint)` pairs in `recipients` (preserving input
@@ -2102,6 +2116,36 @@ mod tests {
                 fingerprint: FP_BOB.to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn revoke_alias_returns_the_records_that_were_saved() {
+        let cfg_dir = TempDir::new().expect("temp config dir");
+        let repo = TempDir::new().expect("temp repo");
+        let config_dir = Some(cfg_dir.path());
+        let revoke = || revoke_alias(repo.path(), "bob", None, None, config_dir).expect("revoke");
+        assert_eq!(revoke(), (false, BTreeMap::new()));
+
+        for env in ["dev", "prod"] {
+            record_trusted_env(
+                repo.path(),
+                env,
+                &[pair("alice", FP_ALICE), pair("bob", FP_BOB)],
+                (Path::new(".env"), Path::new(".env.enc")),
+                config_dir,
+            )
+            .expect("record");
+        }
+        for expected_change in [true, false] {
+            let (changed, records) = revoke();
+            assert_eq!(changed, expected_change);
+            assert_eq!(records.len(), 2);
+            assert!(records.values().all(|r| !r.recipients.contains_key("bob")));
+            assert_eq!(
+                records,
+                load_local_records(repo.path(), config_dir).expect("load")
+            );
+        }
     }
 
     #[test]

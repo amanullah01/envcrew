@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
-use crate::config::{EnvProfile, EnvcrewConfig};
+use crate::config::{self, EnvProfile, EnvcrewConfig};
 use crate::{crypto, git, trust};
 
 /// Execute `envcrew init` in the current working directory.
@@ -261,6 +261,10 @@ pub(super) fn validate_explicit_alias(alias: &str) -> Result<()> {
     let trimmed = alias.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         bail!("recipient alias `--name` cannot be empty or contain whitespace");
+    }
+    // `.envcrew.toml` would not load with such an alias, so refuse it before saving.
+    if trimmed.chars().any(config::is_alias_unsafe) {
+        return Err(config::ConfigError::InvalidAlias(trimmed.to_string()).into());
     }
     Ok(())
 }
