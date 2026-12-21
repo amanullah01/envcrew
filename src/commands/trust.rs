@@ -313,7 +313,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         return Ok(());
     }
 
-    let config = EnvcrewConfig::load_from_dir(repo_root)?;
+    let (config, config_text) = EnvcrewConfig::load_from_dir_with_text(repo_root)?;
     let profile = config.profile(env)?;
 
     if status {
@@ -579,6 +579,12 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    let _config_lock = super::lock_unchanged_config(
+        repo_root,
+        config_dir,
+        &config_text,
+        &format!("trust --env={env}"),
+    )?;
     trust::record_trusted_env(
         repo_root,
         env,
@@ -664,6 +670,56 @@ mod tests {
             .expect("upsert");
         cfg.save_to_dir(repo.path()).expect("save");
         (repo, cfg_dir, pub_key, fp)
+    }
+
+    /// Issue #110: `remove bob` finishes while `trust` asks to trust bob.
+    #[test]
+    fn trust_refuses_answers_about_a_config_that_changed_meanwhile() {
+        let (dir, cfg_dir, _, _) = setup_repo_with_alice();
+        let (repo, cfg) = (dir.path(), cfg_dir.path());
+        let mut config = EnvcrewConfig::load_from_dir(repo).expect("load");
+        let bob = age::x25519::Identity::generate().to_public().to_string();
+        config
+            .upsert_recipient("dev", "bob", &bob)
+            .expect("add bob");
+        config.save_to_dir(repo).expect("save");
+
+        let mut prompt = crate::commands::ActAtPrompt::new("y\n", || {
+            crate::commands::remove::run_in_with_config_and_io(
+                repo,
+                Some(cfg),
+                "bob",
+                "dev",
+                true,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .expect("remove bob while the prompt is open");
+        });
+        let err = run_in_with_io(
+            repo,
+            Some(cfg),
+            "dev",
+            false,
+            None,
+            false,
+            &mut prompt,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("answers about the old recipients must not be used");
+        assert!(
+            err.to_string()
+                .contains("changed while `envcrew trust --env=dev`"),
+            "{err:#}"
+        );
+        let local = trust::load_local_records(repo, Some(cfg)).expect("trust");
+        assert!(
+            !local
+                .get("dev")
+                .is_some_and(|record| record.recipients.contains_key("bob")),
+            "{local:?}"
+        );
     }
 
     #[test]

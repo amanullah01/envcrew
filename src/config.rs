@@ -293,6 +293,12 @@ impl EnvcrewConfig {
 
     /// Load `.envcrew.toml` from `repo_root`.
     pub fn load_from_dir(repo_root: &Path) -> Result<Self, ConfigError> {
+        Ok(Self::load_from_dir_with_text(repo_root)?.0)
+    }
+
+    /// Like [`Self::load_from_dir`], also returning the text that was parsed, so
+    /// a command can check later that the file did not change.
+    pub fn load_from_dir_with_text(repo_root: &Path) -> Result<(Self, String), ConfigError> {
         let path = Self::path_in(repo_root);
         reject_symlink(&path)?;
         let text = match fs::read_to_string(&path) {
@@ -303,7 +309,7 @@ impl EnvcrewConfig {
             }
             Err(err) => return Err(ConfigError::Io(err)),
         };
-        Self::from_toml_str(&text)
+        Ok((Self::from_toml_str(&text)?, text))
     }
 
     /// Save `.envcrew.toml` into `repo_root` with LF line endings.

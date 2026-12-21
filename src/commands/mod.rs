@@ -37,6 +37,38 @@ fn lock_and_reload_config(
     Ok((lock, config))
 }
 
+/// For `lock` and `trust`, which only read `.envcrew.toml`: call after the last
+/// question and before the first write. Locks the file against `init`, `add`
+/// and `remove`, then checks that it still has the content `answered` that the
+/// user's answers were about, so a recipient removed meanwhile is not trusted or
+/// encrypted for again (issue #110). Keep the lock until the trust store is saved.
+///
+/// Without a writable config folder these commands worked before, so they go on
+/// without the lock; the content check still runs.
+fn lock_unchanged_config(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    answered: &str,
+    command: &str,
+) -> Result<Option<trust_store::ConfigLock>> {
+    let lock = match trust_store::ConfigLock::acquire(repo_root, config_dir) {
+        Ok(lock) => Some(lock),
+        Err(trust_store::TrustError::ConfigLockUnavailable { .. }) => None,
+        Err(err) => return Err(err.into()),
+    };
+    let now = match std::fs::read_to_string(EnvcrewConfig::path_in(repo_root)) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err).context("failed to read `.envcrew.toml` again"),
+    };
+    if now.as_deref() != Some(answered) {
+        bail!(
+            "`.envcrew.toml` changed while `envcrew {command}` was running, so your answers may be about recipients that changed; nothing was changed. Run `envcrew {command}` again"
+        );
+    }
+    Ok(lock)
+}
+
 /// Check `file` from `.envcrew.toml` against `--file`, or against the default
 /// path of `env` when the operator gave none.
 ///

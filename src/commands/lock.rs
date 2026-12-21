@@ -219,7 +219,7 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    let config = EnvcrewConfig::load_from_dir(repo_root)?;
+    let (config, config_text) = EnvcrewConfig::load_from_dir_with_text(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
     let recipient_pairs = config.resolve_env_recipient_keys(env)?;
@@ -690,6 +690,16 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         _ => None,
     };
 
+    // Every question was answered about `config`; make sure it is still what is on
+    // disk, and keep `add` and `remove` out until the trust store is saved.
+    let lock_command = if env == "dev" {
+        "lock".to_string()
+    } else {
+        format!("lock --env={env}")
+    };
+    let _config_lock =
+        super::lock_unchanged_config(repo_root, config_dir, &config_text, &lock_command)?;
+
     // Write everything to temporary files first, so that a full disk or an
     // unwritable path fails while the old files still match each other.
     let staged_encrypted = StagedFile::new(&paths.encrypted, armored.as_bytes(), "encrypted")?;
@@ -1091,6 +1101,66 @@ mod tests {
 
         let decrypted = crypto::decrypt_bytes(&enc_bytes, &id).expect("decrypt");
         assert_eq!(decrypted.as_slice(), raw_env);
+    }
+
+    /// Issue #110: `remove bob` finishes while `lock` asks whether to trust bob.
+    #[test]
+    fn lock_refuses_answers_about_a_config_that_changed_meanwhile() {
+        let (dir, cfg_dir, _alice) = setup_age_repo();
+        let (repo, cfg) = (dir.path(), cfg_dir.path());
+        fs::write(repo.join(".env"), "API_KEY=secret\n").expect("write .env");
+        let mut config = EnvcrewConfig::load_from_dir(repo).expect("load");
+        let bob = age::x25519::Identity::generate().to_public().to_string();
+        config
+            .upsert_recipient("dev", "bob", &bob)
+            .expect("add bob");
+        config.save_to_dir(repo).expect("save");
+
+        let mut prompt = crate::commands::ActAtPrompt::new("y\n", || {
+            crate::commands::remove::run_in_with_config_and_io(
+                repo,
+                Some(cfg),
+                "bob",
+                "dev",
+                true,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .expect("remove bob while the prompt is open");
+        });
+        let err = run_in_with_io(
+            repo,
+            Some(cfg),
+            "dev",
+            false,
+            &mut prompt,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("answers about the old recipients must not be used");
+        assert!(
+            err.to_string().contains("changed while `envcrew lock`"),
+            "{err:#}"
+        );
+        assert!(
+            !repo.join(".env.enc").exists(),
+            "nothing was encrypted for bob"
+        );
+        let local = trust::load_local_records(repo, Some(cfg)).expect("trust");
+        assert!(!local["dev"].recipients.contains_key("bob"), "{local:?}");
+
+        // Run again: the config no longer lists bob, so it locks for alice only.
+        run_in_with_io(
+            repo,
+            Some(cfg),
+            "dev",
+            false,
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("lock again");
+        assert!(repo.join(".env.enc").exists());
     }
 
     #[test]
