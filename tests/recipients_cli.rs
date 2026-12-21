@@ -1666,3 +1666,90 @@ fn refused_remove_handles_a_decoy_environment_and_swapped_keys() {
         assert!(!text.contains("--revoke=alice"), "{text}");
     }
 }
+
+/// Issue #104: `add` and `remove` processes that run at once keep every change
+/// to `.envcrew.toml` and to the trust store, and leave no lock file in the repo.
+#[test]
+fn concurrent_add_and_remove_processes_keep_every_change() {
+    let dir = TempDir::new().expect("tempdir");
+    init_empty_config(dir.path());
+    let leaving: Vec<String> = (0..3).map(|i| format!("old{i}")).collect();
+    for alias in &leaving {
+        envcrew_in(dir.path())
+            .args([
+                "add",
+                &generate_ephemeral_age_pub(),
+                "--name",
+                alias,
+                "--yes",
+            ])
+            .assert()
+            .success();
+    }
+    let joining: Vec<String> = (0..5).map(|i| format!("new{i}")).collect();
+
+    let binary = assert_cmd::cargo::cargo_bin("envcrew");
+    let spawn = |args: Vec<String>| {
+        StdCommand::new(&binary)
+            .args(args)
+            .current_dir(dir.path())
+            .env("ENVCREW_CONFIG_DIR", dir.path().join(".test-config"))
+            .env("NO_COLOR", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn envcrew")
+    };
+    let mut children = Vec::new();
+    for alias in &leaving {
+        children.push(spawn(vec!["remove".into(), alias.clone(), "--all".into()]));
+    }
+    for alias in &joining {
+        let key = generate_ephemeral_age_pub();
+        children.push(spawn(vec![
+            "add".into(),
+            key,
+            "--name".into(),
+            alias.clone(),
+            "--yes".into(),
+        ]));
+    }
+    for child in children {
+        let output = child.wait_with_output().expect("wait for envcrew");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+    let mut dev = config.env["dev"].recipients.clone();
+    dev.sort();
+    assert_eq!(dev, joining);
+    assert_eq!(
+        config.recipients.keys().cloned().collect::<Vec<_>>(),
+        joining
+    );
+
+    // The trust store matches: no new/untrusted key and no removed one left.
+    envcrew_in(dir.path())
+        .args(["trust", "--status", "--env", "dev"])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning:").not());
+
+    let mut in_repo: Vec<String> = fs::read_dir(dir.path())
+        .expect("read repo")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    in_repo.sort();
+    assert_eq!(in_repo, [".envcrew.toml", ".test-config"]);
+}

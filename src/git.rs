@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
@@ -584,7 +584,7 @@ fn load_git_info_exclude(git_dir: &Path) -> Result<Option<RuleSet>, GitError> {
 /// `<repo_root>/.gitignore`.
 ///
 /// Preserves existing entries, supports LF and CRLF inputs, writes LF-only
-/// output atomically, refuses symlinked `.gitignore` / `.gitignore.tmp`, and
+/// output atomically, refuses a symlinked `.gitignore`, and
 /// performs zero disk writes when all patterns are already present and in effect.
 /// The last matching rule wins, so patterns that other rules cancel are moved to
 /// the end of the file.
@@ -637,8 +637,7 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         });
     }
 
-    let tmp_path = repo_root.join(".gitignore.tmp");
-    write_atomic(&tmp_path, &gitignore_path, out.as_bytes(), false)?;
+    write_atomic(&gitignore_path, out.as_bytes(), fs_util::Access::Default)?;
 
     Ok(GitignoreUpdate {
         changed: true,
@@ -893,8 +892,11 @@ impl HookPlan {
 
         let content_changed = self.existing.as_deref() != Some(self.content.as_str());
         if content_changed {
-            let tmp_path = hooks_dir.join("pre-commit.tmp");
-            write_atomic(&tmp_path, &hook_path, self.content.as_bytes(), true)?;
+            write_atomic(
+                &hook_path,
+                self.content.as_bytes(),
+                fs_util::Access::Executable,
+            )?;
         } else {
             ensure_executable_mode(&hook_path)?;
         }
@@ -1015,63 +1017,10 @@ fn reject_symlink(path: &Path) -> Result<(), GitError> {
     Ok(())
 }
 
-fn write_atomic(
-    tmp_path: &Path,
-    dest_path: &Path,
-    bytes: &[u8],
-    executable: bool,
-) -> Result<(), GitError> {
-    match fs::symlink_metadata(tmp_path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(GitError::SymlinkNotAllowed(tmp_path.to_path_buf()));
-        }
-        Ok(_) => fs::remove_file(tmp_path)?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(GitError::Io(err)),
-    }
-
-    #[cfg(unix)]
-    let mut file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mode = if executable { 0o755 } else { 0o644 };
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(tmp_path)?
-    };
-    #[cfg(not(unix))]
-    let mut file = {
-        let _ = executable;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(tmp_path)?
-    };
-
-    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(tmp_path);
-        return Err(GitError::Io(err));
-    }
-
-    #[cfg(unix)]
-    if executable {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(err) = file.set_permissions(fs::Permissions::from_mode(0o755)) {
-            drop(file);
-            let _ = fs::remove_file(tmp_path);
-            return Err(GitError::Io(err));
-        }
-    }
-
-    drop(file);
-
-    if let Err(err) = fs::rename(tmp_path, dest_path) {
-        let _ = fs::remove_file(tmp_path);
-        return Err(GitError::Io(err));
-    }
-    Ok(())
+/// Replace `dest_path` through a temporary file with a unique name, so that two
+/// runs at once never write to the same one.
+fn write_atomic(dest_path: &Path, bytes: &[u8], access: fs_util::Access) -> Result<(), GitError> {
+    Ok(fs_util::TempFile::write(dest_path, bytes, access)?.commit()?)
 }
 
 fn ensure_executable_mode(path: &Path) -> Result<(), GitError> {
@@ -1400,6 +1349,46 @@ mod tests {
     }
 
     // TC-05-02
+    #[test]
+    fn writes_leave_the_temporary_files_of_another_run_alone() {
+        let dir = init_fake_git_repo();
+        let hooks = dir.path().join(".git").join("hooks");
+        fs::create_dir_all(&hooks).expect("hooks dir");
+        // Before, every run used these names, so two runs could write to one file.
+        let foreign = [
+            dir.path().join(".gitignore.tmp"),
+            hooks.join("pre-commit.tmp"),
+        ];
+        for path in &foreign {
+            fs::write(path, "another run").expect("write foreign temp file");
+        }
+
+        assert!(
+            ensure_gitignore_patterns(dir.path())
+                .expect("gitignore")
+                .changed
+        );
+        assert!(install_pre_commit_hook(dir.path()).expect("hook").created);
+
+        for path in &foreign {
+            assert_eq!(fs::read_to_string(path).expect("read"), "another run");
+        }
+        let leftovers = |folder: &Path| {
+            fs::read_dir(folder)
+                .expect("read dir")
+                .map(|entry| {
+                    entry
+                        .expect("entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .filter(|name| name.contains(fs_util::TEMP_SUFFIX))
+                .count()
+        };
+        assert_eq!(leftovers(dir.path()) + leftovers(&hooks), 0);
+    }
+
     #[test]
     fn pre_commit_hook_installs_lf_only_and_is_idempotent() {
         let dir = init_fake_git_repo();

@@ -20,6 +20,23 @@ use crate::crypto;
 use crate::git_index;
 use crate::trust::{self as trust_store, normalize_rel_path, EnvTrustRecord};
 
+/// Lock `.envcrew.toml` against the other `init`, `add` and `remove` runs of
+/// this machine, then load it again, so a change is applied to what is on disk
+/// now and not to a copy read before a prompt. Keep the lock until the config
+/// and the trust store are saved. `None` when the file does not exist.
+fn lock_and_reload_config(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+) -> Result<(trust_store::ConfigLock, Option<EnvcrewConfig>)> {
+    let lock = trust_store::ConfigLock::acquire(repo_root, config_dir)?;
+    let config = match EnvcrewConfig::load_from_dir(repo_root) {
+        Ok(config) => Some(config),
+        Err(crate::config::ConfigError::NotFound(_)) => None,
+        Err(err) => return Err(err.into()),
+    };
+    Ok((lock, config))
+}
+
 /// Check `file` from `.envcrew.toml` against `--file`, or against the default
 /// path of `env` when the operator gave none.
 ///
@@ -411,6 +428,50 @@ fn ensure_local_bindings_unchanged(
         }
     }
     Ok(())
+}
+
+/// Test input that runs `action` when the command first reads it, that is while
+/// the command waits at its prompt, as another process could.
+#[cfg(test)]
+pub(crate) struct ActAtPrompt<F: FnMut()> {
+    action: Option<F>,
+    input: std::io::Cursor<Vec<u8>>,
+}
+
+#[cfg(test)]
+impl<F: FnMut()> ActAtPrompt<F> {
+    pub(crate) fn new(answer: &str, action: F) -> Self {
+        Self {
+            action: Some(action),
+            input: std::io::Cursor::new(answer.as_bytes().to_vec()),
+        }
+    }
+
+    fn act(&mut self) {
+        if let Some(mut action) = self.action.take() {
+            action();
+        }
+    }
+}
+
+#[cfg(test)]
+impl<F: FnMut()> std::io::Read for ActAtPrompt<F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.act();
+        std::io::Read::read(&mut self.input, buf)
+    }
+}
+
+#[cfg(test)]
+impl<F: FnMut()> BufRead for ActAtPrompt<F> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.act();
+        self.input.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.input.consume(amount);
+    }
 }
 
 #[cfg(test)]

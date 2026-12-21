@@ -140,22 +140,7 @@ fn run_in_with_io<R: BufRead>(
     check_repo_target_safe(repo_root, &repo_root.join(".gitignore"))?;
     check_default_env_targets_safe(repo_root, &env)?;
 
-    let config_exists = fs::symlink_metadata(&config_path).is_ok();
-    let mut config = if config_exists {
-        let loaded = EnvcrewConfig::load_from_dir(repo_root)
-            .context("failed to load existing `.envcrew.toml`")?;
-        if let Ok(resolved) = loaded.resolve_env_profile(repo_root, &env) {
-            check_repo_target_safe(repo_root, &resolved.file)?;
-            check_repo_target_safe(repo_root, &resolved.encrypted)?;
-            if let Some(ref example) = resolved.example {
-                check_repo_target_safe(repo_root, example)?;
-            }
-        }
-        loaded
-    } else {
-        EnvcrewConfig::reject_legacy_config(repo_root)?;
-        EnvcrewConfig::default()
-    };
+    let config = load_init_config(repo_root, &config_path, &env)?;
 
     // Find out whether the hook can be installed before writing anything.
     let hook_plan = if hook {
@@ -164,19 +149,16 @@ fn run_in_with_io<R: BufRead>(
         None
     };
 
-    if let Some(profile) = config.env.get(&env) {
-        if !profile.recipients.is_empty() {
-            if key.is_some() {
-                eprintln!(
-                    "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envcrew add` to add another key)",
-                    "warning:".yellow().bold()
-                );
-            }
-            let gitignore_status = update_gitignore(repo_root, &profile.file)?;
-            let hook_status = install_hook(hook_plan.as_ref(), home_dir)?;
-            print_already_initialized(&env, &gitignore_status, hook_status.as_ref());
-            return Ok(());
-        }
+    if is_initialized(&config, &env) {
+        let _config_lock = trust::ConfigLock::acquire(repo_root, config_dir)?;
+        return finish_already_initialized(
+            repo_root,
+            &load_init_config(repo_root, &config_path, &env)?,
+            &env,
+            key.is_some(),
+            hook_plan.as_ref(),
+            home_dir,
+        );
     }
 
     // Resolve and strictly validate the initializer's public key (100% offline).
@@ -184,8 +166,23 @@ fn run_in_with_io<R: BufRead>(
     let validated = crypto::parse_recipient(&raw_key).context("invalid initializer public key")?;
     let fingerprint = crypto::compute_fingerprint(&raw_key)
         .context("failed to compute public key fingerprint")?;
-
     let alias = determine_alias(name.as_deref(), &raw_key);
+
+    // The key prompt is over. Lock, then check again against the config as it is
+    // now: another command may have changed or created it in the meantime.
+    let _config_lock = trust::ConfigLock::acquire(repo_root, config_dir)?;
+    let mut config = load_init_config(repo_root, &config_path, &env)?;
+    if is_initialized(&config, &env) {
+        return finish_already_initialized(
+            repo_root,
+            &config,
+            &env,
+            key.is_some(),
+            hook_plan.as_ref(),
+            home_dir,
+        );
+    }
+
     if let Some(existing_key) = config.recipients.get(&alias) {
         if existing_key.trim() != raw_key.trim() {
             bail!(
@@ -233,6 +230,55 @@ fn run_in_with_io<R: BufRead>(
         hook_status.as_ref(),
     );
 
+    Ok(())
+}
+
+/// Load `.envcrew.toml`, or an empty config when there is none, and check that
+/// the paths of `env` stay inside the repository.
+fn load_init_config(repo_root: &Path, config_path: &Path, env: &str) -> Result<EnvcrewConfig> {
+    if fs::symlink_metadata(config_path).is_err() {
+        EnvcrewConfig::reject_legacy_config(repo_root)?;
+        return Ok(EnvcrewConfig::default());
+    }
+    let loaded = EnvcrewConfig::load_from_dir(repo_root)
+        .context("failed to load existing `.envcrew.toml`")?;
+    if let Ok(resolved) = loaded.resolve_env_profile(repo_root, env) {
+        check_repo_target_safe(repo_root, &resolved.file)?;
+        check_repo_target_safe(repo_root, &resolved.encrypted)?;
+        if let Some(ref example) = resolved.example {
+            check_repo_target_safe(repo_root, example)?;
+        }
+    }
+    Ok(loaded)
+}
+
+fn is_initialized(config: &EnvcrewConfig, env: &str) -> bool {
+    config
+        .env
+        .get(env)
+        .is_some_and(|profile| !profile.recipients.is_empty())
+}
+
+/// Keep the recipients of an initialized `env`, and only update `.gitignore` and
+/// the hook. Call while holding [`trust::ConfigLock`].
+fn finish_already_initialized(
+    repo_root: &Path,
+    config: &EnvcrewConfig,
+    env: &str,
+    key_given: bool,
+    hook_plan: Option<&git::HookPlan>,
+    home_dir: Option<&Path>,
+) -> Result<()> {
+    let profile = config.profile(env)?;
+    if key_given {
+        eprintln!(
+            "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envcrew add` to add another key)",
+            "warning:".yellow().bold()
+        );
+    }
+    let gitignore_status = update_gitignore(repo_root, &profile.file)?;
+    let hook_status = install_hook(hook_plan, home_dir)?;
+    print_already_initialized(env, &gitignore_status, hook_status.as_ref());
     Ok(())
 }
 
@@ -577,6 +623,90 @@ mod tests {
         let home = TempDir::new().expect("home");
         fs::create_dir_all(home.path().join(".ssh")).expect(".ssh");
         (repo, home)
+    }
+
+    /// `envcrew init --env <env> --name <alias>` that types `key` at the prompt,
+    /// running `meanwhile` while the prompt is open.
+    fn init_at_prompt(
+        repo: &Path,
+        home: &Path,
+        cfg: &Path,
+        env: &str,
+        alias: &str,
+        key: &str,
+        meanwhile: impl FnMut(),
+    ) {
+        let mut prompt = crate::commands::ActAtPrompt::new(&format!("{key}\n"), meanwhile);
+        run_in_with_io(
+            repo,
+            Some(home),
+            Some(cfg),
+            env.to_string(),
+            false,
+            Some(alias.to_string()),
+            None,
+            false,
+            &mut prompt,
+        )
+        .unwrap_or_else(|err| panic!("init {env}: {err:#}"));
+    }
+
+    fn init_with_key(repo: &Path, home: &Path, cfg: &Path, env: &str, alias: &str, key: &str) {
+        run_in_with_io(
+            repo,
+            Some(home),
+            Some(cfg),
+            env.to_string(),
+            false,
+            Some(alias.to_string()),
+            Some(key.to_string()),
+            true,
+            &mut Cursor::new(b""),
+        )
+        .unwrap_or_else(|err| panic!("init {env}: {err:#}"));
+    }
+
+    #[test]
+    fn init_keeps_a_config_created_while_its_prompt_was_open() {
+        let (repo, home) = setup_repo_and_home();
+        let cfg_dir = TempDir::new().expect("cfg");
+        let (r, h, c) = (repo.path(), home.path(), cfg_dir.path());
+        let ci_key = test_age_recipient();
+
+        // No `.envcrew.toml` yet when `init` asks for its key.
+        init_at_prompt(r, h, c, "dev", "alice", &test_age_recipient(), || {
+            init_with_key(r, h, c, "prod", "ci", &ci_key);
+        });
+
+        let config = EnvcrewConfig::load_from_dir(r).expect("load");
+        assert_eq!(config.profile("prod").expect("prod").recipients, ["ci"]);
+        assert_eq!(config.profile("dev").expect("dev").recipients, ["alice"]);
+        assert_eq!(
+            config.recipients.keys().collect::<Vec<_>>(),
+            ["alice", "ci"]
+        );
+        assert_eq!(
+            fs::read_dir(r).expect("read").count(),
+            3,
+            "only .git, .gitignore and .envcrew.toml"
+        );
+    }
+
+    #[test]
+    fn init_does_not_join_an_environment_initialized_while_its_prompt_was_open() {
+        let (repo, home) = setup_repo_and_home();
+        let cfg_dir = TempDir::new().expect("cfg");
+        let (r, h, c) = (repo.path(), home.path(), cfg_dir.path());
+        let bob_key = test_age_recipient();
+
+        init_at_prompt(r, h, c, "dev", "alice", &test_age_recipient(), || {
+            init_with_key(r, h, c, "dev", "bob", &bob_key);
+        });
+
+        // The same result as running the two one after the other.
+        let config = EnvcrewConfig::load_from_dir(r).expect("load");
+        assert_eq!(config.profile("dev").expect("dev").recipients, ["bob"]);
+        assert_eq!(config.recipients.keys().collect::<Vec<_>>(), ["bob"]);
     }
 
     #[test]

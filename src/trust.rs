@@ -21,12 +21,12 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::fs_util::{Access, TempFile};
+use crate::fs_util::{Access, FileLock, LockError, TempFile};
 
 /// Environment variable overriding the base configuration directory for
 /// `trusted.toml` (`<ENVCREW_CONFIG_DIR>/envcrew/trusted.toml`).
@@ -44,6 +44,10 @@ const TRUST_STORE_FILE_NAME: &str = "trusted.toml";
 /// File next to the trust store that [`StoreLock`] locks. It is never deleted: a
 /// process still waiting for a deleted one would not exclude the next.
 const LOCK_FILE_NAME: &str = "trusted.toml.lock";
+
+/// Prefix of the files next to the trust store that [`ConfigLock`] locks, one
+/// per project. Like [`LOCK_FILE_NAME`], they are never deleted.
+const CONFIG_LOCK_PREFIX: &str = "config-";
 
 /// How long to wait for another process. The lock is held only for milliseconds
 /// and never while waiting for an answer.
@@ -81,6 +85,8 @@ pub enum TrustError {
     },
     #[error("another `envcrew` process is using the trust store (`{}` is locked); try again when it has finished", .0.display())]
     Locked(PathBuf),
+    #[error("another `envcrew` process is changing `{}`; nothing was changed, try again when it has finished", .0.display())]
+    ConfigLocked(PathBuf),
     #[error("I/O error on trust store: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -466,7 +472,7 @@ pub fn load_trust_store(config_dir: Option<&Path>) -> Result<TrustStore, TrustEr
 /// Advisory lock on the trust store, held until dropped. Not reentrant: do not
 /// call a function that changes the store while holding it.
 pub(crate) struct StoreLock {
-    _file: fs::File,
+    _file: FileLock,
 }
 
 impl StoreLock {
@@ -475,35 +481,66 @@ impl StoreLock {
     }
 
     fn acquire_within(config_dir: Option<&Path>, timeout: Duration) -> Result<Self, TrustError> {
-        let base_dir = resolve_config_dir(config_dir)?;
-        let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
-        ensure_app_dir(&base_dir, &app_dir)?;
-        let path = app_dir.join(LOCK_FILE_NAME);
-        reject_if_symlink(&path)?;
-
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        let path = app_dir_file(config_dir, LOCK_FILE_NAME)?;
+        match FileLock::acquire(&path, timeout) {
+            Ok(file) => Ok(Self { _file: file }),
+            Err(LockError::Busy) => Err(TrustError::Locked(path)),
+            Err(LockError::Io(err)) => Err(TrustError::Io(err)),
         }
-        let file = options.open(&path)?;
-
-        let deadline = Instant::now() + timeout;
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(fs::TryLockError::WouldBlock) => return Err(TrustError::Locked(path)),
-                // Some network file systems have no locks. Saving is still atomic.
-                Err(fs::TryLockError::Error(_)) => break,
-            }
-        }
-        Ok(Self { _file: file })
     }
+}
+
+/// Advisory lock on one project's `.envcrew.toml`, held until dropped, so that
+/// `init`, `add` and `remove` running at once do not undo each other's changes.
+///
+/// The lock file is in the config directory next to the trust store, never in
+/// the repository, where it could be committed. Its name comes from the
+/// canonical repository path, so every path to the same folder shares it.
+/// Hold it only while reloading, changing and saving: never while waiting for
+/// an answer or for GitHub. Taking [`StoreLock`] while holding it is allowed;
+/// the reverse order is not.
+pub(crate) struct ConfigLock {
+    _file: FileLock,
+}
+
+impl ConfigLock {
+    pub(crate) fn acquire(repo_root: &Path, config_dir: Option<&Path>) -> Result<Self, TrustError> {
+        Self::acquire_within(repo_root, config_dir, LOCK_TIMEOUT)
+    }
+
+    fn acquire_within(
+        repo_root: &Path,
+        config_dir: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<Self, TrustError> {
+        let path = app_dir_file(config_dir, &config_lock_name(repo_root)?)?;
+        match FileLock::acquire(&path, timeout) {
+            Ok(file) => Ok(Self { _file: file }),
+            Err(LockError::Busy) => Err(TrustError::ConfigLocked(
+                crate::config::EnvcrewConfig::path_in(repo_root),
+            )),
+            Err(LockError::Io(err)) => Err(TrustError::Io(err)),
+        }
+    }
+}
+
+/// `config-<sha256 of the canonical repository key>.lock`.
+fn config_lock_name(repo_root: &Path) -> Result<String, TrustError> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(canonical_repo_key(repo_root)?.as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("{CONFIG_LOCK_PREFIX}{hex}.lock"))
+}
+
+/// Path of `name` in `<config_dir>/envcrew`, creating the folder if needed and
+/// refusing symlinks.
+fn app_dir_file(config_dir: Option<&Path>, name: &str) -> Result<PathBuf, TrustError> {
+    let base_dir = resolve_config_dir(config_dir)?;
+    let app_dir = base_dir.join(ENVCREW_APP_DIR_NAME);
+    ensure_app_dir(&base_dir, &app_dir)?;
+    let path = app_dir.join(name);
+    reject_if_symlink(&path)?;
+    Ok(path)
 }
 
 /// Apply `change` to the store while holding [`StoreLock`], so that concurrent
@@ -2227,6 +2264,66 @@ mod tests {
     }
 
     // TC-11-01
+    #[test]
+    fn config_lock_is_per_project_and_outside_the_repository() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let cfg = Some(cfg_dir.path());
+        let repo = TempDir::new().expect("repo");
+        let other = TempDir::new().expect("other repo");
+
+        let held = ConfigLock::acquire(repo.path(), cfg).expect("first");
+        // Another path to the same folder shares the lock.
+        let Err(err) =
+            ConfigLock::acquire_within(&repo.path().join("."), cfg, Duration::from_millis(30))
+        else {
+            panic!("a held config lock must not be acquired");
+        };
+        assert!(
+            matches!(&err, TrustError::ConfigLocked(path) if path.ends_with(".envcrew.toml")),
+            "{err:?}"
+        );
+        // Neither another project nor the trust store waits for it.
+        ConfigLock::acquire_within(other.path(), cfg, Duration::ZERO).expect("other project");
+        StoreLock::acquire_within(cfg, Duration::ZERO).expect("trust store");
+
+        // Nothing that could be committed is left in the repository.
+        assert_eq!(fs::read_dir(repo.path()).expect("read repo").count(), 0);
+        let lock_files: Vec<String> = fs::read_dir(cfg_dir.path().join(ENVCREW_APP_DIR_NAME))
+            .expect("read app dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.starts_with(CONFIG_LOCK_PREFIX))
+            .collect();
+        assert_eq!(lock_files.len(), 2, "{lock_files:?}");
+
+        drop(held);
+        ConfigLock::acquire_within(repo.path(), cfg, Duration::ZERO).expect("released");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_lock_refuses_a_symlinked_lock_file() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        let app_dir = cfg_dir.path().join(ENVCREW_APP_DIR_NAME);
+        fs::create_dir_all(&app_dir).expect("app dir");
+        let victim = cfg_dir.path().join("victim");
+        fs::write(&victim, "keep").expect("victim");
+        let name = config_lock_name(repo.path()).expect("name");
+        std::os::unix::fs::symlink(&victim, app_dir.join(name)).expect("symlink");
+
+        let Err(err) = ConfigLock::acquire(repo.path(), Some(cfg_dir.path())) else {
+            panic!("a symlinked lock file must be refused");
+        };
+        assert!(matches!(err, TrustError::SymlinkDetected(_)), "{err:?}");
+        assert_eq!(fs::read_to_string(&victim).expect("read"), "keep");
+    }
+
     #[test]
     fn lock_wait_is_limited_and_ends_with_the_holder() {
         let cfg_dir = TempDir::new().expect("cfg");
