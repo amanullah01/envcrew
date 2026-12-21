@@ -36,13 +36,17 @@ pub(crate) fn temp_name(file_name: &OsStr, counter: u64) -> OsString {
     name
 }
 
-/// Who may read a new file on Unix.
+/// Who may read or write a new file on Unix. Except for `Default`, the mode is
+/// given when the file is created, so others never get a moment to open it for
+/// writing; the umask can only remove permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
     /// Permissions follow the umask.
     Default,
     /// `0o600`, set before any content is written (`INV-SEC-05`).
     OwnerOnly,
+    /// `0o644` at most: everyone may read, only the owner may write, for `.gitignore`.
+    OwnerWrites,
     /// `0o755` whatever the umask, for the pre-commit hook (`INV-SEC-05`).
     Executable,
 }
@@ -109,9 +113,9 @@ fn create_unique(
         // `create_new` never follows a symlink.
         options.write(true).create_new(true);
         #[cfg(unix)]
-        if access == Access::OwnerOnly {
+        if let Some(mode) = create_mode(access) {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(mode);
         }
         #[cfg(not(unix))]
         let _ = access;
@@ -130,13 +134,24 @@ fn create_unique(
     ))
 }
 
+/// Mode given to a new file on Unix, before the umask. `None` keeps `0o666`.
+#[cfg(unix)]
+fn create_mode(access: Access) -> Option<u32> {
+    match access {
+        Access::Default => None,
+        Access::OwnerOnly => Some(0o600),
+        Access::OwnerWrites => Some(0o644),
+        Access::Executable => Some(0o755),
+    }
+}
+
 #[cfg(unix)]
 fn restrict(file: &fs::File, access: Access) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
     match access {
         Access::OwnerOnly => file.set_permissions(fs::Permissions::from_mode(0o600)),
         Access::Executable => file.set_permissions(fs::Permissions::from_mode(0o755)),
-        Access::Default => Ok(()),
+        Access::Default | Access::OwnerWrites => Ok(()),
     }
 }
 
@@ -249,6 +264,16 @@ mod tests {
     fn write_aged(path: &Path, age: Duration) {
         let file = fs::File::create(path).expect("create");
         file.set_modified(SystemTime::now() - age).expect("mtime");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_created_with_their_final_mode() {
+        // Only `Default` may give others write access before the umask applies.
+        assert_eq!(create_mode(Access::Default), None);
+        assert_eq!(create_mode(Access::OwnerOnly), Some(0o600));
+        assert_eq!(create_mode(Access::OwnerWrites), Some(0o644));
+        assert_eq!(create_mode(Access::Executable), Some(0o755));
     }
 
     #[test]

@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `envcrew init`, `add` and `remove` that run at the same time in one project no longer undo each other's changes to `.envcrew.toml`. Before, a lost `remove` could leave a removed teammate listed, so the next `lock` encrypted for them again. Each command now applies its change to the file as it is when it saves, under a lock kept in the local config folder, never in the repository. Questions and GitHub lookups do not hold the lock, so a command waiting for an answer blocks no other ([#104](https://github.com/amanullah01/envcrew/issues/104)).
-- `envcrew init` no longer uses fixed temporary names for `.gitignore` and the pre-commit hook, so two runs cannot write to the same temporary file ([#104](https://github.com/amanullah01/envcrew/issues/104)).
+- `envcrew init` no longer uses fixed temporary names for `.gitignore` and the pre-commit hook, so two runs cannot write to the same temporary file. Both files are created with their final permissions (`0o644` and `0o755`), so under a permissive umask no other user can open them for writing first ([#104](https://github.com/amanullah01/envcrew/issues/104)).
+- Without a writable local config folder, `envcrew init`, `add` and `remove` now stop before changing anything, and say which folder to fix. Before, `remove` could succeed there when it had no local trust to revoke ([#104](https://github.com/amanullah01/envcrew/issues/104)).
 
 ## [0.6.0] - 2026-12-20
 

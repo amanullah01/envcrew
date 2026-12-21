@@ -20,8 +20,8 @@ use crate::crypto;
 use crate::git_index;
 use crate::trust::{self as trust_store, normalize_rel_path, EnvTrustRecord};
 
-/// Lock `.envcrew.toml` against the other `init`, `add` and `remove` runs of
-/// this machine, then load it again, so a change is applied to what is on disk
+/// Lock `.envcrew.toml` against the other `init`, `add` and `remove` runs that
+/// use the same config folder, then load it again, so a change is applied to what is on disk
 /// now and not to a copy read before a prompt. Keep the lock until the config
 /// and the trust store are saved. `None` when the file does not exist.
 fn lock_and_reload_config(

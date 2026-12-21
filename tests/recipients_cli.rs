@@ -1753,3 +1753,45 @@ fn concurrent_add_and_remove_processes_keep_every_change() {
     in_repo.sort();
     assert_eq!(in_repo, [".envcrew.toml", ".test-config"]);
 }
+
+/// Without a writable config folder, `remove` cannot take the `.envcrew.toml`
+/// lock. It changes nothing and says how to fix it (issue #104 security review).
+#[cfg(unix)]
+#[test]
+fn remove_without_a_writable_config_folder_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempDir::new().expect("repo");
+    let mut cfg = EnvcrewConfig::default();
+    cfg.upsert_recipient("dev", "alice", &generate_ephemeral_age_pub())
+        .expect("upsert");
+    cfg.save_to_dir(repo.path()).expect("save");
+    let before = fs::read(EnvcrewConfig::path_in(repo.path())).expect("read");
+
+    let locked = TempDir::new().expect("config folder");
+    fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o500)).expect("chmod");
+    let root = fs::write(locked.path().join("probe"), "").is_ok();
+    let output = envcrew_in(repo.path())
+        .env("ENVCREW_CONFIG_DIR", locked.path())
+        .env("NO_COLOR", "1")
+        .args(["remove", "alice"])
+        .output()
+        .expect("remove");
+    fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o700)).expect("chmod back");
+    if root {
+        return; // Permissions do not apply to root.
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot create the lock for `.envcrew.toml`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("nothing was changed"), "{stderr}");
+    assert!(stderr.contains("ENVCREW_CONFIG_DIR"), "{stderr}");
+    assert_eq!(
+        fs::read(EnvcrewConfig::path_in(repo.path())).expect("read"),
+        before
+    );
+}

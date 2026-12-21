@@ -222,3 +222,39 @@ fn tc_05_03_core_hooks_path_is_reported_until_chained() {
             .and(predicate::str::contains(".gitconfig")),
     );
 }
+
+/// Under a permissive umask, `init --hook` still gives nobody else write access
+/// to `.gitignore` or the hook, so another user cannot rewrite them (issue #104
+/// security review).
+#[cfg(unix)]
+#[test]
+fn files_keep_owner_only_write_access_under_a_permissive_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let key = age::x25519::Identity::generate().to_public().to_string();
+    let binary = assert_cmd::cargo::cargo_bin("envcrew");
+    // `exec` keeps `umask 000` for envcrew only, not for this test process.
+    let output = StdCommand::new("sh")
+        .args(["-c", "umask 000 && exec \"$@\"", "sh"])
+        .arg(&binary)
+        .args(["init", "--hook", "--key", &key, "--name", "me", "--yes"])
+        .current_dir(repo.path("main"))
+        .env("NO_COLOR", "1")
+        .env("HOME", repo.home.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", repo.home.path().join(".gitconfig"))
+        .env("ENVCREW_CONFIG_DIR", repo.home.path().join("cfg"))
+        .output()
+        .expect("run envcrew through sh");
+    assert!(output.status.success(), "{output:?}");
+
+    let mode = |relative: &str| {
+        fs::metadata(repo.path(relative))
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode("main/.gitignore"), 0o644);
+    assert_eq!(mode("main/.git/hooks/pre-commit"), 0o755);
+}

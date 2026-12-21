@@ -87,6 +87,12 @@ pub enum TrustError {
     Locked(PathBuf),
     #[error("another `envcrew` process is changing `{}`; nothing was changed, try again when it has finished", .0.display())]
     ConfigLocked(PathBuf),
+    /// The reason is part of the message, so it is not also the `source`.
+    #[error("cannot create the lock for `.envcrew.toml` in `{}`: {reason}; nothing was changed (set `{ENVCREW_CONFIG_DIR_VAR}` to a writable absolute folder)", .folder.display())]
+    ConfigLockUnavailable {
+        folder: PathBuf,
+        reason: std::io::Error,
+    },
     #[error("I/O error on trust store: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -496,6 +502,9 @@ impl StoreLock {
 /// The lock file is in the config directory next to the trust store, never in
 /// the repository, where it could be committed. Its name comes from the
 /// canonical repository path, so every path to the same folder shares it.
+/// Commands with another config directory (another `ENVCREW_CONFIG_DIR`, or
+/// another user in a shared checkout) use another lock file and do not wait for
+/// each other; a lost change is then only possible between reload and save.
 /// Hold it only while reloading, changing and saving: never while waiting for
 /// an answer or for GitHub. Taking [`StoreLock`] while holding it is allowed;
 /// the reverse order is not.
@@ -513,13 +522,24 @@ impl ConfigLock {
         config_dir: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, TrustError> {
-        let path = app_dir_file(config_dir, &config_lock_name(repo_root)?)?;
+        let name = config_lock_name(repo_root)?;
+        // A folder that cannot be written fails closed, with a message that
+        // says so: the command must not save without the lock.
+        let unavailable = |reason| TrustError::ConfigLockUnavailable {
+            folder: resolve_config_dir(config_dir)
+                .map_or_else(|_| PathBuf::new(), |dir| dir.join(ENVCREW_APP_DIR_NAME)),
+            reason,
+        };
+        let path = app_dir_file(config_dir, &name).map_err(|err| match err {
+            TrustError::Io(reason) => unavailable(reason),
+            other => other,
+        })?;
         match FileLock::acquire(&path, timeout) {
             Ok(file) => Ok(Self { _file: file }),
             Err(LockError::Busy) => Err(TrustError::ConfigLocked(
                 crate::config::EnvcrewConfig::path_in(repo_root),
             )),
-            Err(LockError::Io(err)) => Err(TrustError::Io(err)),
+            Err(LockError::Io(reason)) => Err(unavailable(reason)),
         }
     }
 }
@@ -2303,6 +2323,33 @@ mod tests {
 
         drop(held);
         ConfigLock::acquire_within(repo.path(), cfg, Duration::ZERO).expect("released");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_lock_explains_a_folder_that_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        let app_dir = cfg_dir.path().join(ENVCREW_APP_DIR_NAME);
+        fs::create_dir_all(&app_dir).expect("app dir");
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o500)).expect("chmod");
+        let root = fs::write(app_dir.join("probe"), "").is_ok();
+        let result = ConfigLock::acquire(repo.path(), Some(cfg_dir.path()));
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).expect("chmod back");
+        if root {
+            return; // Permissions do not apply to root.
+        }
+        let Err(err) = result else {
+            panic!("a lock file that cannot be created must be an error");
+        };
+        assert!(
+            matches!(&err, TrustError::ConfigLockUnavailable { folder, .. } if *folder == app_dir),
+            "{err:?}"
+        );
+        let message = err.to_string();
+        assert!(message.contains("nothing was changed"), "{message}");
+        assert!(message.contains(ENVCREW_CONFIG_DIR_VAR), "{message}");
     }
 
     #[cfg(unix)]

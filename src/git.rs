@@ -637,7 +637,11 @@ pub fn ensure_gitignore_patterns(repo_root: &Path) -> Result<GitignoreUpdate, Gi
         });
     }
 
-    write_atomic(&gitignore_path, out.as_bytes(), fs_util::Access::Default)?;
+    write_atomic(
+        &gitignore_path,
+        out.as_bytes(),
+        fs_util::Access::OwnerWrites,
+    )?;
 
     Ok(GitignoreUpdate {
         changed: true,
