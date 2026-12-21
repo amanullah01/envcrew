@@ -13,11 +13,18 @@ By taking part in this project you agree to follow the [Code of Conduct](./CODE_
    ```
 
 2. Install `git` and OpenSSH's `ssh-keygen` (used only by the test suite to generate throwaway keys; `envcrew` itself never shells out).
-3. Clone and build:
+3. Fork [`amanullah01/envcrew`](https://github.com/amanullah01/envcrew) on GitHub (the **Fork** button), then clone your fork and add the original repository as `upstream`:
 
    ```bash
-   git clone https://github.com/amanullah01/envcrew.git
+   git clone https://github.com/<your-username>/envcrew.git
    cd envcrew
+   git remote add upstream https://github.com/amanullah01/envcrew.git
+   ```
+
+   Only maintainers can push branches to `amanullah01/envcrew` itself, so contributors push to their fork and open the Pull Request from there.
+4. Build:
+
+   ```bash
    cargo build
    cargo run -- --help
    ```
@@ -43,12 +50,24 @@ No OpenSSL or C toolchain is needed: TLS uses `rustls`.
 
 ## Workflow
 
-1. Branch from an up-to-date `main`:
+1. Sync your fork's `main` with `upstream`, then branch from it:
+
+   ```bash
+   git checkout main
+   git pull upstream main
+   git push origin main
+   git checkout -b fix/<slug>
+   ```
+
+   Branch names:
    - `feat/<slug>` (or `feat/FEAT-XX-<slug>` for tracked features)
    - `fix/<slug>`, `docs/<slug>`, `chore/<slug>`
 2. Commit using [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`, `chore: …`. Mark breaking changes with `!` (for example `feat!: …`) and describe the migration in the commit body.
 3. Keep `README.md` and the relevant `knowledge/` docs in sync with any change to flags, config schema, behavior, or tests.
-4. Open a Pull Request to `main` and fill out every section of [`.github/pull_request_template.md`](./.github/pull_request_template.md).
+4. Push the branch to your fork (`git push -u origin fix/<slug>`), then open a Pull Request from it into `amanullah01/envcrew:main` and fill out every section of [`.github/pull_request_template.md`](./.github/pull_request_template.md). GitHub offers a **Compare & pull request** button right after the push.
+5. If your branch falls behind `main` during review, update it with `git pull upstream main` and push again. Do not force-push over review history unless a maintainer asks.
+
+A maintainer may need to approve the CI run on your first Pull Request before the Linux, macOS, and Windows checks start.
 
 Never commit directly to `main` (status-only bookkeeping is the one documented exception in `AGENTS.md`), and never force-push to `main`.
 
