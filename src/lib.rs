@@ -1,5 +1,12 @@
 //! `envcrew` — commit encrypted `.env` secrets to Git using your team's
 //! GitHub SSH keys. Zero cloud, zero config.
+//!
+//! This crate is the library behind the `envcrew` command-line tool. For
+//! installation, CLI usage, the `.envcrew.toml` reference and the security
+//! model, see the [GitHub repository](https://github.com/amanullah01/envcrew)
+//! and its [README](https://github.com/amanullah01/envcrew#readme).
+//!
+//! Install the CLI with `cargo install envcrew`.
 
 pub mod cli;
 pub mod commands;

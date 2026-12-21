@@ -7,6 +7,7 @@ authors = ["Amanullah Aman <amancse.aiub@gmail.com>"]
 description = "Commit encrypted .env secrets to Git using your team's GitHub SSH keys — zero cloud, zero config."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/amanullah01/envcrew"
+documentation = "https://docs.rs/envcrew"
 readme = "README.md"
 keywords = ["env", "secrets", "age", "encryption", "cli"]
 categories = ["command-line-utilities", "cryptography"]
