@@ -70,7 +70,7 @@ pub enum Commands {
         /// Target environment name
         #[arg(short, long, default_value = "dev")]
         env: String,
-        /// Remove recipient across all environments and global [recipients]
+        /// Remove recipient across all environments and global `[recipients]` in `.envcrew.toml`
         #[arg(long)]
         all: bool,
     },
