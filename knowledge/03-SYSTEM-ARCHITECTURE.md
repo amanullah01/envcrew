@@ -103,7 +103,7 @@ envcrew/
   * `git.rs` -> filesystem helper for hierarchical `.gitignore` verification (matching in `gitignore.rs`, `FEAT-14`) and `.git/hooks/pre-commit` (zero network or crypto dependencies); `git_config.rs` finds `core.hooksPath` without running Git.
   * `fs_util.rs` -> crate-private atomic file replacement through uniquely named temporary files (zero dependencies), used by `config.rs`, `crypto.rs`, `git.rs`, `trust.rs` and `commands/lock.rs`, and the advisory `FileLock` behind both locks of `trust.rs`.
   * `git_index.rs` -> read-only, in-process Git index parser telling `lock` / `unlock` whether a plaintext file is tracked (zero dependencies, network or shell).
-  * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution, absolute paths only; changes serialized with an advisory lock, as are changes to `.envcrew.toml` by `init`, `add` and `remove`, with a per-project lock file next to the store; zero network or crypto dependencies).
+  * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution, absolute paths only; changes serialized with an advisory lock, as are changes to `.envcrew.toml` by `init`, `add` and `remove`, with a per-project lock file next to the store, which `lock` and `trust` also take to check that the file did not change during their prompts; zero network or crypto dependencies).
   * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.
 
 ---
