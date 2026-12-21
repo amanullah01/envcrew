@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What follows the target's file name in a temporary file name, before
 /// `-<pid>-<counter>`. Covered by `.env.*` in `.gitignore`.
@@ -36,13 +36,19 @@ pub(crate) fn temp_name(file_name: &OsStr, counter: u64) -> OsString {
     name
 }
 
-/// Who may read a new file on Unix.
+/// Who may read or write a new file on Unix. Except for `Default`, the mode is
+/// given when the file is created, so others never get a moment to open it for
+/// writing; the umask can only remove permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
     /// Permissions follow the umask.
     Default,
     /// `0o600`, set before any content is written (`INV-SEC-05`).
     OwnerOnly,
+    /// `0o644` at most: everyone may read, only the owner may write, for `.gitignore`.
+    OwnerWrites,
+    /// `0o755` whatever the umask, for the pre-commit hook (`INV-SEC-05`).
+    Executable,
 }
 
 /// New content for `target`, synced to a sibling file with a unique name, so
@@ -107,9 +113,9 @@ fn create_unique(
         // `create_new` never follows a symlink.
         options.write(true).create_new(true);
         #[cfg(unix)]
-        if access == Access::OwnerOnly {
+        if let Some(mode) = create_mode(access) {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(mode);
         }
         #[cfg(not(unix))]
         let _ = access;
@@ -128,18 +134,73 @@ fn create_unique(
     ))
 }
 
+/// Mode given to a new file on Unix, before the umask. `None` keeps `0o666`.
+#[cfg(unix)]
+fn create_mode(access: Access) -> Option<u32> {
+    match access {
+        Access::Default => None,
+        Access::OwnerOnly => Some(0o600),
+        Access::OwnerWrites => Some(0o644),
+        Access::Executable => Some(0o755),
+    }
+}
+
 #[cfg(unix)]
 fn restrict(file: &fs::File, access: Access) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
     match access {
         Access::OwnerOnly => file.set_permissions(fs::Permissions::from_mode(0o600)),
-        Access::Default => Ok(()),
+        Access::Executable => file.set_permissions(fs::Permissions::from_mode(0o755)),
+        Access::Default | Access::OwnerWrites => Ok(()),
     }
 }
 
 #[cfg(not(unix))]
 fn restrict(_file: &fs::File, _access: Access) -> Result<(), Error> {
     Ok(())
+}
+
+/// Why [`FileLock::acquire`] failed.
+#[derive(Debug)]
+pub(crate) enum LockError {
+    /// Another process still held the lock when the wait ended.
+    Busy,
+    Io(Error),
+}
+
+/// Exclusive advisory lock on a file, held until dropped. The file is created
+/// if needed and never deleted: a process still waiting on a deleted file would
+/// not exclude the next one. Not reentrant.
+pub(crate) struct FileLock {
+    _file: fs::File,
+}
+
+impl FileLock {
+    /// Wait up to `timeout` for the lock. Callers check `path` for symlinks first.
+    pub(crate) fn acquire(path: &Path, timeout: Duration) -> Result<Self, LockError> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(path).map_err(LockError::Io)?;
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(LockError::Busy),
+                // Some network file systems have no locks. Saving is still atomic.
+                Err(fs::TryLockError::Error(_)) => break,
+            }
+        }
+        Ok(Self { _file: file })
+    }
 }
 
 /// Delete temporary files for `target` that a crash left behind, since they can
@@ -203,6 +264,16 @@ mod tests {
     fn write_aged(path: &Path, age: Duration) {
         let file = fs::File::create(path).expect("create");
         file.set_modified(SystemTime::now() - age).expect("mtime");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_created_with_their_final_mode() {
+        // Only `Default` may give others write access before the umask applies.
+        assert_eq!(create_mode(Access::Default), None);
+        assert_eq!(create_mode(Access::OwnerOnly), Some(0o600));
+        assert_eq!(create_mode(Access::OwnerWrites), Some(0o644));
+        assert_eq!(create_mode(Access::Executable), Some(0o755));
     }
 
     #[test]

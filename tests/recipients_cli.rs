@@ -1666,3 +1666,132 @@ fn refused_remove_handles_a_decoy_environment_and_swapped_keys() {
         assert!(!text.contains("--revoke=alice"), "{text}");
     }
 }
+
+/// Issue #104: `add` and `remove` processes that run at once keep every change
+/// to `.envcrew.toml` and to the trust store, and leave no lock file in the repo.
+#[test]
+fn concurrent_add_and_remove_processes_keep_every_change() {
+    let dir = TempDir::new().expect("tempdir");
+    init_empty_config(dir.path());
+    let leaving: Vec<String> = (0..3).map(|i| format!("old{i}")).collect();
+    for alias in &leaving {
+        envcrew_in(dir.path())
+            .args([
+                "add",
+                &generate_ephemeral_age_pub(),
+                "--name",
+                alias,
+                "--yes",
+            ])
+            .assert()
+            .success();
+    }
+    let joining: Vec<String> = (0..5).map(|i| format!("new{i}")).collect();
+
+    let binary = assert_cmd::cargo::cargo_bin("envcrew");
+    let spawn = |args: Vec<String>| {
+        StdCommand::new(&binary)
+            .args(args)
+            .current_dir(dir.path())
+            .env("ENVCREW_CONFIG_DIR", dir.path().join(".test-config"))
+            .env("NO_COLOR", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn envcrew")
+    };
+    let mut children = Vec::new();
+    for alias in &leaving {
+        children.push(spawn(vec!["remove".into(), alias.clone(), "--all".into()]));
+    }
+    for alias in &joining {
+        let key = generate_ephemeral_age_pub();
+        children.push(spawn(vec![
+            "add".into(),
+            key,
+            "--name".into(),
+            alias.clone(),
+            "--yes".into(),
+        ]));
+    }
+    for child in children {
+        let output = child.wait_with_output().expect("wait for envcrew");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let config = EnvcrewConfig::load_from_dir(dir.path()).expect("load");
+    let mut dev = config.env["dev"].recipients.clone();
+    dev.sort();
+    assert_eq!(dev, joining);
+    assert_eq!(
+        config.recipients.keys().cloned().collect::<Vec<_>>(),
+        joining
+    );
+
+    // The trust store matches: no new/untrusted key and no removed one left.
+    envcrew_in(dir.path())
+        .args(["trust", "--status", "--env", "dev"])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning:").not());
+
+    let mut in_repo: Vec<String> = fs::read_dir(dir.path())
+        .expect("read repo")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    in_repo.sort();
+    assert_eq!(in_repo, [".envcrew.toml", ".test-config"]);
+}
+
+/// Without a writable config folder, `remove` cannot take the `.envcrew.toml`
+/// lock. It changes nothing and says how to fix it (issue #104 security review).
+#[cfg(unix)]
+#[test]
+fn remove_without_a_writable_config_folder_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = TempDir::new().expect("repo");
+    let mut cfg = EnvcrewConfig::default();
+    cfg.upsert_recipient("dev", "alice", &generate_ephemeral_age_pub())
+        .expect("upsert");
+    cfg.save_to_dir(repo.path()).expect("save");
+    let before = fs::read(EnvcrewConfig::path_in(repo.path())).expect("read");
+
+    let locked = TempDir::new().expect("config folder");
+    fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o500)).expect("chmod");
+    let root = fs::write(locked.path().join("probe"), "").is_ok();
+    let output = envcrew_in(repo.path())
+        .env("ENVCREW_CONFIG_DIR", locked.path())
+        .env("NO_COLOR", "1")
+        .args(["remove", "alice"])
+        .output()
+        .expect("remove");
+    fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o700)).expect("chmod back");
+    if root {
+        return; // Permissions do not apply to root.
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot create the lock for `.envcrew.toml`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("nothing was changed"), "{stderr}");
+    assert!(stderr.contains("ENVCREW_CONFIG_DIR"), "{stderr}");
+    assert_eq!(
+        fs::read(EnvcrewConfig::path_in(repo.path())).expect("read"),
+        before
+    );
+}

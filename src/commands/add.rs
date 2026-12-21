@@ -138,7 +138,9 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     stderr: &mut E,
 ) -> Result<()> {
     // 1. Validate inputs and load `.envcrew.toml` before any network call or prompt.
-    let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
+    // Checked now so that a missing or invalid config fails before any network
+    // call; loaded again under the lock in step 5.
+    EnvcrewConfig::load_from_dir(repo_root)?;
     crate::config::validate_env_name(env)?;
 
     let explicit_name = match name {
@@ -192,7 +194,12 @@ pub fn run_in_with_config_and_io_options<R: BufRead, W: Write, E: Write>(
     // 4. TOFU Confirmation / Selective Multi-Key Pinning.
     let selected = select_candidates(candidates, env, yes, all_keys, reader, stdout)?;
 
-    // 5. Assign aliases and pin verbatim keys in `.envcrew.toml`.
+    // 5. Assign aliases and pin verbatim keys in `.envcrew.toml`, as it is now:
+    // another command may have changed it while the prompt was open.
+    let (_config_lock, fresh) = super::lock_and_reload_config(repo_root, config_dir)?;
+    let Some(mut config) = fresh else {
+        bail!("`.envcrew.toml` was deleted while `envcrew add` was running; nothing was changed");
+    };
     let base_alias = determine_base_alias(explicit_name.as_deref(), &origin, &selected);
     let mut pinned = Vec::with_capacity(selected.len());
     let mut used_in_batch = Vec::with_capacity(selected.len());
@@ -736,6 +743,109 @@ mod tests {
         let cfg = EnvcrewConfig::default();
         cfg.save_to_dir(dir.path()).expect("save default config");
         dir
+    }
+
+    #[allow(deprecated)] // `age::x25519::Identity::generate`, as in `crypto.rs`.
+    fn new_age_key() -> String {
+        age::x25519::Identity::generate().to_public().to_string()
+    }
+
+    fn add_with(repo: &Path, cfg: &Path, key: &str, alias: &str, input: &mut impl BufRead) {
+        run_in_with_config_and_io(
+            repo,
+            Some(cfg),
+            key,
+            "dev",
+            Some(alias),
+            false,
+            input,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|err| panic!("add {alias}: {err:#}"));
+    }
+
+    fn remove_all(repo: &Path, cfg: &Path, alias: &str) {
+        crate::commands::remove::run_in_with_config_and_io(
+            repo,
+            Some(cfg),
+            alias,
+            "dev",
+            true,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|err| panic!("remove {alias}: {err:#}"));
+    }
+
+    /// Recipients of `dev` and of `[recipients]`, sorted.
+    fn dev_and_pinned(repo: &Path) -> (Vec<String>, Vec<String>) {
+        let config = EnvcrewConfig::load_from_dir(repo).expect("load");
+        let mut dev = config.env["dev"].recipients.clone();
+        dev.sort();
+        (dev, config.recipients.keys().cloned().collect())
+    }
+
+    #[test]
+    fn add_keeps_changes_made_while_its_prompt_was_open() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        let (repo, cfg) = (dir.path(), cfg_dir.path());
+        add_with(repo, cfg, &new_age_key(), "bob", &mut Cursor::new(b"y\n"));
+
+        let carol = new_age_key();
+        // While `add alice` waits for its answer, other commands run. If it held
+        // the lock there, they would time out and panic.
+        let mut prompt = crate::commands::ActAtPrompt::new("y\n", || {
+            remove_all(repo, cfg, "bob");
+            add_with(repo, cfg, &carol, "carol", &mut Cursor::new(b"y\n"));
+        });
+        add_with(repo, cfg, &new_age_key(), "alice", &mut prompt);
+
+        let both = vec!["alice".to_string(), "carol".to_string()];
+        assert_eq!(dev_and_pinned(repo), (both.clone(), both));
+        let local = trust::load_local_records(repo, Some(cfg)).expect("trust");
+        let aliases: Vec<&String> = local["dev"].recipients.keys().collect();
+        assert_eq!(
+            aliases,
+            ["alice", "carol"],
+            "trust store matches the config"
+        );
+    }
+
+    #[test]
+    fn concurrent_add_and_remove_keep_every_change() {
+        let dir = init_repo();
+        let cfg_dir = TempDir::new().expect("cfg tempdir");
+        let (repo, cfg) = (dir.path(), cfg_dir.path());
+        let leaving: Vec<String> = (0..4).map(|i| format!("old{i}")).collect();
+        for alias in &leaving {
+            add_with(repo, cfg, &new_age_key(), alias, &mut Cursor::new(b"y\n"));
+        }
+        let joining: Vec<String> = (0..6).map(|i| format!("new{i}")).collect();
+
+        let start = std::sync::Barrier::new(leaving.len() + joining.len());
+        std::thread::scope(|scope| {
+            for alias in &leaving {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    remove_all(repo, cfg, alias);
+                });
+            }
+            for alias in &joining {
+                let (start, key) = (&start, new_age_key());
+                scope.spawn(move || {
+                    start.wait();
+                    add_with(repo, cfg, &key, alias, &mut Cursor::new(b"y\n"));
+                });
+            }
+        });
+
+        assert_eq!(dev_and_pinned(repo), (joining.clone(), joining.clone()));
+        let local = trust::load_local_records(repo, Some(cfg)).expect("trust");
+        let aliases: Vec<&String> = local["dev"].recipients.keys().collect();
+        assert_eq!(aliases, joining.iter().collect::<Vec<_>>());
     }
 
     #[test]

@@ -54,7 +54,15 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
-    let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
+    // A missing or invalid config is reported as such, not as a lock problem.
+    EnvcrewConfig::load_from_dir(repo_root)?;
+    // No prompt and no network call follow, so the lock is held to the end.
+    let (_config_lock, fresh) = super::lock_and_reload_config(repo_root, config_dir)?;
+    let Some(mut config) = fresh else {
+        bail!(
+            "`.envcrew.toml` was deleted while `envcrew remove` was running; nothing was changed"
+        );
+    };
     if let Some(Err(err)) = config
         .recipients
         .get(alias)
