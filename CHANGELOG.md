@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+**Before you upgrade:** nothing in `.envcrew.toml`, encrypted files or signatures changes, so teammates can upgrade at different times. `envcrew init`, `add` and `remove` now need a writable local config folder (the folder of `trusted.toml`, or `ENVCREW_CONFIG_DIR`).
+
 ### Fixed
 
 - `envcrew lock` and `envcrew trust` no longer act on recipients that changed while they waited for an answer. Before, a teammate removed with `envcrew remove` during a `lock` or `trust` prompt was encrypted for and trusted again on this machine. Both commands now stop without changes and ask you to run them again ([#110](https://github.com/amanullah01/envcrew/issues/110)).
@@ -256,7 +260,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/amanullah01/envcrew/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/amanullah01/envcrew/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/amanullah01/envcrew/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/amanullah01/envcrew/compare/v0.5.0...v0.5.1
