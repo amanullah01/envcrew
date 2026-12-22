@@ -208,3 +208,13 @@ All commands that need the config, including `init` and `check`, exit `1` when t
   4. When `--status` is passed: displays `(file, encrypted)`, any `PATH CHANGED` diffs, and every recipient's trust state (`[TRUSTED]`, `[NEW]`, `[KEY CHANGED]`, `[REMOVED]`), exiting `0` if fully trusted with zero unapproved changes and `1` otherwise. Also displays the signature policy and allowed signers when one is set (`FEAT-16`).
      Removed local keys are shown as `[LOCAL KEY REMOVED]` and count as unapproved changes (`FEAT-17`).
   5. Default approval mode: prints `file`, `encrypted`, and all recipients + `SHA256:...` fingerprints; exits `0` immediately if the trust record is already up to date with pinned paths and no legacy fingerprints. Otherwise warns on `New`, `Removed`, and `PathChange`, requires typing `<alias>` verbatim for every `KeyChanged` (even when `--yes` is passed!), prompts `Trust these recipients and paths for environment '<ENV>'? [y/N]: ` for remaining non-`KeyChanged` changes unless `--yes` is passed, and persists `trusted.toml` v2 atomically (`0o600` on Unix). After approval, records `--require-signature` and `--allow-signer` (`FEAT-16`): aliases must be `ssh-ed25519` recipients of `<ENV>`, and neither flag combines with `--status` / `--revoke`. `--allow-unsigned` clears the signature policy.
+
+### 3.8 `envcrew scan` (`FEAT-19`, planned)
+
+* **Synopsis:** `envcrew scan [--env <ENV>]... [--staged] [--ci]`
+* **Functional Behavior (100% Offline, read-only):**
+  1. Scans files tracked in the Git index (`--staged`: staged files only), skipping `.env*` roles, `.envcrew.toml`, binary and large files, symlinks, `.envcrewscanignore` paths and lines marked `envcrew:allow`.
+  2. Reports secrets written directly in those files, by four methods: known values from local plaintext `.env*` files, known names from `.env*.example` assigned a literal, suspicious names (`KEY`, `SECRET`, `TOKEN`, `PASSWORD`, …) assigned a literal, and a short list of known secret formats.
+  3. Prints path, line, variable or format name, method and environment for each finding. Never the value or any part of it (`INV-SEC-08`).
+  4. Warning only: exits `0` with findings. The pre-commit hook runs `envcrew scan --staged` when `envcrew` is on `PATH` and never changes its exit code.
+* **Acceptance Criteria:** see [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) and `TC-19-01..06`.

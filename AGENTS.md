@@ -10,7 +10,7 @@ Follow these rules without exception on every task, branch, commit, Pull Request
 
 All specifications, architecture diagrams, feature specs, and task checkpoints live in [`knowledge/`](./knowledge/):
 
-1. **Always start at [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md):** Check the **Session Resume & Saved Progress State** table to locate the active `Feature ID` (`FEAT-01`..`FEAT-18`), `Task ID` (`TASK-01-01`..`TASK-18-03`), target Git branch, and upstream dependencies.
+1. **Always start at [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md):** Check the **Session Resume & Saved Progress State** table to locate the active `Feature ID` (`FEAT-01`..`FEAT-19`), `Task ID` (`TASK-01-01`..`TASK-19-04`), target Git branch, and upstream dependencies.
 2. **Respect Dependency Order:** Never start a feature or task until all of its `Depends On` Feature IDs and Task IDs are `COMPLETED` (and merged to `main` for cross-feature dependencies).
 3. **Persist Task Progress Continuously:** As you work through a task, update its checklist and `Saved Progress & Session Handoff Log` in `knowledge/tasks/TASK-XX-YY-*.md` **and** update [`knowledge/OVERVIEW.md`](./knowledge/OVERVIEW.md) so any future session can resume cleanly from the exact stopping point.
 4. **Living Documentation Sync (Mandatory on Every Feature Update):** Whenever any feature, CLI flag, config schema, architecture boundary, or task scope is added, modified, or completed, inspect and synchronously update [`README.md`](./README.md) **and** all impacted `knowledge/` files in the same branch before opening/merging the PR:
@@ -27,7 +27,7 @@ All specifications, architecture diagrams, feature specs, and task checkpoints l
    - **One session per feature (`FEAT-XX`):** Select the feature's **Recommended Model Tier** (listed in [`knowledge/OVERVIEW.md §3`](./knowledge/OVERVIEW.md) and each `FEAT-XX` header) *at the start* of a fresh session:
      - **Fast / Efficient** *(e.g., Gemini Flash)*: `FEAT-01`, `FEAT-08`
      - **Balanced Coding** *(e.g., Gemini Pro / Claude Sonnet)*: `FEAT-02`, `FEAT-05`, `FEAT-06`, `FEAT-07`, `FEAT-10`, `FEAT-14`
-     - **High-Reasoning** *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)*: `FEAT-03`, `FEAT-04`, `FEAT-09`, `FEAT-11`, `FEAT-12`, `FEAT-13`, `FEAT-15`, `FEAT-16`, `FEAT-17`, `FEAT-18`
+     - **High-Reasoning** *(e.g., Gemini Pro High / Claude Opus or Sonnet Thinking)*: `FEAT-03`, `FEAT-04`, `FEAT-09`, `FEAT-11`, `FEAT-12`, `FEAT-13`, `FEAT-15`, `FEAT-16`, `FEAT-17`, `FEAT-18`, `FEAT-19`
    - **No mid-session model switching:** Do not toggle models, thinking effort, or Plan Mode mid-feature, as this invalidates Antigravity's prompt cache and spikes latency/token cost. Keep subagents on `Model: "inherit"`.
 
 ---

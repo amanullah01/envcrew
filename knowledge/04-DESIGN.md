@@ -616,3 +616,15 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 * **Untracking without checking:** after `git rm --cached`, the replaced values are still on disk and no longer tracked, so `lock` would sign them. The refusal message therefore points to `envcrew unlock`, which restores the last locked values. Pulling a later commit that removes the file is not a bypass: Git deletes the file, or refuses the pull if it was edited.
 * **Lost edits:** Git cannot restore an ignored file it has overwritten; edits made since the last `lock` are gone.
 * **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.
+
+---
+
+## 11. Hardcoded Secret Scan (`src/scan.rs` — `FEAT-19`, planned)
+
+Full scope, detection methods, skips, output and decisions: [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md). Design constraints:
+
+* `Finding { path: PathBuf, line: usize, name: String, method: Method, env: Option<String> }`. There is no value field, so no output path can print one (`INV-SEC-08`).
+* Values from plaintext `.env*` files live in `Zeroizing` buffers for the scan only; matching uses `aho-corasick`. Names and literal shapes use `regex`. Both are already in `Cargo.lock` through `ignore`.
+* Tracked and staged paths come from `src/git_index.rs` (no `git` process, `INV-SEC-04`). Staged blobs are not read from `.git/objects` in the first version; the working-tree copy is scanned.
+* Read-only: the scan writes no file and makes no network call.
+* Adds no field to `.envcrew.toml`, so the schema `version` stays `1`. The allowlist lives in `.envcrewscanignore` and `envcrew:allow` markers.

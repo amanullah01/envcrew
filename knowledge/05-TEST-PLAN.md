@@ -2,8 +2,8 @@
 
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.2.0`
-> **Total Tracked Test Cases:** `65` (`TC-01-01` – `TC-18-03`)
-> **Test Cases Passed:** `65 / 65` (`100%` — `TC-01-01`..`TC-18-03` `PASSED`)
+> **Total Tracked Test Cases:** `71` (`TC-01-01` – `TC-19-06`)
+> **Test Cases Passed:** `65 / 71` (`TC-01-01`..`TC-18-03` `PASSED`; `TC-19-01`..`TC-19-06` `PENDING`)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -233,3 +233,14 @@
 | `TC-18-01` | CLI (`rename_guard.rs`) | Old config message | Run `init`, `add`, `remove`, `lock`, `unlock`, `check` and `trust` in a folder with only `.envlock.toml`; repeat with both config files | With only the old file: exit `1`, upgrade link shown, old file unchanged, no `.envcrew.toml` created. With both: the old file is ignored | `PASSED` |
 | `TC-18-02` | Static Audit (`rename_guard.rs`) | No leftover old name | Scan every source, test, doc and workflow file for `envlock` in any case | Only files on the explicit allowlist (history, upgrade steps, this feature) contain it | `PASSED` |
 | `TC-18-03` | Multi-OS GitHub CI | Full Wave 1–9 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features` and `cargo build --release` on Linux, macOS and Windows | `TC-01-01`..`TC-18-03` pass on all 3 OS targets | `PASSED` |
+
+### 3.19 `FEAT-19` — Hardcoded Secret Scan (`envcrew scan`) ([FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md))
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-19-01` | Unit (`scan.rs`) | Known value (method 1) | Values from `.env` and `.env.prod` (LF and CRLF) planted in tracked JS, Python, PHP, Go, YAML, JSON, Dockerfile and Markdown files; short (`3000`), common (`localhost`, `true`) and `local_keys` values also planted; a binary file, a file over 1 MiB, a symlink and `.env*` / `.env*.enc` / `.env*.example` files contain values | Each planted secret is reported once with path, line, variable name and environment; short, common and `local_keys` values, skipped files and symlinks produce no finding; no `Finding` or `Debug` output contains a value | `PENDING` |
+| `TC-19-02` | Unit (`scan.rs`) | Known name with a literal (method 2) | Names from `.env.example` assigned literals as `NAME = "…"`, `NAME: …`, `"NAME": "…"`, `'NAME' => '…'`, `export NAME=…`; also empty, short and placeholder literals and environment lookups (`process.env.NAME`, `os.environ["NAME"]`, `getenv("NAME")`); no plaintext file or private key present | Literal assignments are reported as known names; empty, short, placeholder and lookup forms are not | `PENDING` |
+| `TC-19-03` | Unit (`scan.rs`) | Suspicious names & known formats (methods 3a, 3b) | `STRIPE_KEY = "st_key_123"`, `const stripeKey = "…"`, `stripe-key: …` with no `.env*` file; every built-in format (Stripe, AWS, GitHub, Slack, Google, private key block) under an innocent name; false-alarm inputs `TOKEN_URL = "https://…"`, `KEY_PREFIX = "user:"`, `password = ""`, `apiKey = "changeme"` | Suspicious names and formats are reported as `possible`; false-alarm inputs are not; output names the format, never the value | `PENDING` |
+| `TC-19-04` | CLI (`scan_cli.rs`) | `envcrew scan` command | Run `scan`, `scan --env prod`, `scan --staged`, `scan --ci` in a repository with planted secrets; add `envcrew:allow` on one line and a `.envcrewscanignore` pattern; run outside a Git repository and without `.envcrew.toml`; use a file name with control characters | Exit `0` with findings (warning only); `--staged` limits to staged files; `--env` limits values and names; allowlisted lines and paths are skipped; methods 3a/3b work without `.envcrew.toml`; hostile names are escaped; no planted value appears in `stdout` or `stderr`; no network access | `PENDING` |
+| `TC-19-05` | CLI (`init_cli.rs`, `cli_integration.rs`) | Pre-commit hook scan | Commit a staged file with a planted secret with `envcrew` on `PATH`, then without it; commit plaintext `.env` (existing block); upgrade a hook written by `0.6.x` | With `envcrew`: warning printed, commit succeeds; without: one skip line, commit succeeds; existing plaintext block still exits `1`; old hook upgraded idempotently, LF only, `0o755` on Unix | `PENDING` |
+| `TC-19-06` | Multi-OS GitHub CI | Full Wave 1–10 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features` and `cargo build --release` on Linux, macOS and Windows | `TC-01-01`..`TC-19-06` pass on all 3 OS targets | `PENDING` |
