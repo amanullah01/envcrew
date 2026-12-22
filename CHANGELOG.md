@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `envcrew remove` now lists the variables to change in each environment the removed teammate could read, for example `` `prod` (from `.env.prod`): DB_PASSWORD, API_KEY ``. It prints names only, never values, and reads them from the local plaintext file or the configured example file. `local_keys` are left out, since they are never shared. When neither file can be read, it says so, and the removal still completes. The list shows current names; older versions in Git history may contain others ([#107](https://github.com/amanullah01/envcrew/issues/107)).
+
 ## [0.6.1] - 2026-12-21
 
 **Before you upgrade:** nothing in `.envcrew.toml`, encrypted files or signatures changes, so teammates can upgrade at different times. `envcrew init`, `add` and `remove` now need a writable local config folder (the folder of `trusted.toml`, or `ENVCREW_CONFIG_DIR`).

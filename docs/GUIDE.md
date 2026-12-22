@@ -435,7 +435,7 @@ envcrew remove sarah --all
 ```
 
 Then immediately do **both** of the following:
-1. **Rotate all sensitive credentials** Sarah previously had access to (API keys, DB passwords, tokens) in `.env` / `.env.prod`.
+1. **Rotate all sensitive credentials** Sarah previously had access to (API keys, DB passwords, tokens) in `.env` / `.env.prod`. `envcrew remove` lists the variable names of each environment she could read, without their values. It reads them from your local `.env` file, or the example file set in `.envcrew.toml`, and leaves out `local_keys`. Older versions in Git history may contain variables that are gone now; check `git log -p` on the example file if you are unsure.
 2. **Re-encrypt and push.** Run every `envcrew lock` command that `envcrew remove` prints; with `--all` there can be one per environment. For `dev`:
    ```bash
    envcrew lock

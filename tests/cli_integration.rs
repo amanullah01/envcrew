@@ -352,8 +352,9 @@ fn tc_09_02_access_revocation_lifecycle() {
         .stdout(predicate::str::contains("3 recipients"));
     let historical_enc = fs::read(root.join(".env.enc")).expect("read historical .env.enc");
 
-    // Revoke Bob: mandatory rotation warning on stderr.
-    team.envcrew(root)
+    // Revoke Bob: mandatory rotation warning on stderr, naming what to change.
+    let removed = team
+        .envcrew(root)
         .args(["remove", "bob"])
         .assert()
         .success()
@@ -361,8 +362,15 @@ fn tc_09_02_access_revocation_lifecycle() {
         .stderr(
             predicate::str::contains("SECURITY WARNING")
                 .and(predicate::str::contains("envcrew lock"))
-                .and(predicate::str::contains("Rotate")),
+                .and(predicate::str::contains("Rotate"))
+                .and(predicate::str::contains(
+                    "`dev` (from `.env`): DATABASE_URL, STRIPE_KEY, JWT_SECRET, EMPTY_VAR",
+                )),
         );
+    assert_no_plaintext(
+        "remove output",
+        &String::from_utf8_lossy(&removed.get_output().stderr),
+    );
     let cfg_text = fs::read_to_string(EnvcrewConfig::path_in(root)).expect("read config");
     assert!(
         !cfg_text.contains(&team.bob_pub),

@@ -132,8 +132,10 @@ All commands that need the config, including `init` and `check`, exit `1` when t
      * Run `envcrew lock` immediately to re-encrypt without `<ALIAS>`. With `--all`, one exact command is printed per affected environment. Affected environments come from `.envcrew.toml` and the local `trusted.toml`, including its `legacy_fingerprints`; those missing from `.envcrew.toml` are reported in a warning.
      * Rights that remain, each with the command that ends them: a key of `<ALIAS>` that can still sign or is still in `legacy_fingerprints`, allowed signers and `legacy_fingerprints` that match no local recipient, and the same key under another alias in the environments in scope, whether `.envcrew.toml` or only the local trust store names it. If local trust binds that key only to other aliases, or binds one of the two aliases to a different key, the warning says so and suggests no command, because `.envcrew.toml` may have been changed to get a teammate removed.
      * Rotate all sensitive credentials `<ALIAS>` previously accessed, because historical `.env.enc` commits remain in Git history.
+     * For each affected environment, the variable names to change, read without a private key from the plaintext `file`, else the configured `example`, never through a symlink or outside the repository. `local_keys` are left out. Names only, never values (`INV-SEC-08`). If neither file can be read, or one is not a valid `.env` file, says so; the removal is not undone. Ends with a note that Git history may contain other names (issue #107).
 * **Acceptance Criteria:**
   * `<ALIAS>` is removed cleanly and the two-step rotation/re-lock warning is always displayed on `stdout`/`stderr`.
+  * The warning lists the variable names to change per affected environment, and never a value.
 
 ---
 
