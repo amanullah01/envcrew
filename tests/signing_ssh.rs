@@ -151,6 +151,55 @@ fn tc_16_01_interoperates_with_openssh_ssh_keygen() {
 }
 
 #[test]
+fn tc_16_01_newer_signature_format_asks_to_upgrade() {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, fp) = keygen(dir.path(), "newer", "ed25519", "");
+    let message = dir.path().join("msg");
+    fs::write(&message, CIPHERTEXT).expect("write message");
+    let openssh_sign = |namespace: &str| {
+        let _ = fs::remove_file(dir.path().join("msg.sig"));
+        let status = Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-n", namespace, "-f"])
+            .arg(&path)
+            .arg(&message)
+            .status()
+            .expect("ssh-keygen -Y sign");
+        assert!(status.success());
+        fs::read(dir.path().join("msg.sig")).expect("read sig")
+    };
+
+    // A valid signature from a trusted signer, in a format this build lacks.
+    let newer = openssh_sign("envcrew-v2:0123456789abcdef:prod");
+    let err = verify_detached(&newer, CIPHERTEXT, "prod", &set(&[&fp])).expect_err("newer");
+    assert!(
+        matches!(
+            err,
+            SigningError::NewerFormat {
+                found: 2,
+                supported: 1
+            }
+        ),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(text.contains("newer envcrew"), "{text}");
+    assert!(text.contains(envcrew::UPGRADE_GUIDE_URL), "{text}");
+    assert!(!text.contains("replay"), "{text}");
+
+    // Unknown namespaces still read as a replay.
+    for namespace in ["other-v2:prod", "envcrew-v1:staging"] {
+        let sig = openssh_sign(namespace);
+        assert!(
+            matches!(
+                verify_detached(&sig, CIPHERTEXT, "prod", &set(&[&fp])),
+                Err(SigningError::NamespaceMismatch { .. })
+            ),
+            "{namespace}"
+        );
+    }
+}
+
+#[test]
 fn tc_16_01_rejects_non_ed25519_signing_keys_and_resolves_key_paths() {
     let dir = TempDir::new().expect("tempdir");
     let (rsa, rsa_fp) = keygen(dir.path(), "rsa", "rsa", "");
