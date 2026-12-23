@@ -77,6 +77,7 @@ envcrew/
 │   ├── gitignore.rs             # .gitignore matching exactly as Git does (FEAT-14)
 │   ├── git_index.rs             # Read-only Git index check: is the plaintext file tracked? (FEAT-16)
 │   ├── trust.rs                 # Out-of-repo alias-bound TOFU trust store v2 (`trusted.toml`, 0600) (FEAT-11, FEAT-15)
+│   ├── scan.rs                  # (planned, FEAT-19) Read-only hardcoded secret scan; findings never hold values
 │   └── diff.rs                  # Key-set drift calculation & colored terminal diff renderer
 └── tests/
     ├── cli_smoke.rs             # clap surface smoke tests (FEAT-01)

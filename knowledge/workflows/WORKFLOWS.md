@@ -337,6 +337,12 @@ flowchart TD
     end
 
     F17 --> F18
+
+    subgraph Wave10["Wave 10 — Hardcoded Secret Scan (planned)"]
+        F19["FEAT-19: envcrew scan & pre-commit hook warning (TASK-19-01..04)"]
+    end
+
+    F18 --> F19
 ```
 
 ---

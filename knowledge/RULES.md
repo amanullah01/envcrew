@@ -11,7 +11,7 @@
 
 1. **Protected `main` Principle:** **Never** implement, commit, or push feature code directly on the `main` branch. `main` only receives stable baselines and reviewed Pull Requests (PRs).
    * **Status-Only Exception (maintainer-approved):** Pure progress/status bookkeeping may be committed and pushed **directly to `main`** with no branch or PR (e.g., `docs(status): ...`). This covers only: status values and checkboxes in `knowledge/OVERVIEW.md`, `knowledge/features/*`, `knowledge/tasks/*`; `TC-XX-*` status cells in `knowledge/05-TEST-PLAN.md`; the roadmap status table in `README.md`; PR links; and `Saved Progress & Session Handoff Log` entries. Anything else (source code, specs, design, workflows, rules, CI, scope or wording changes) still requires a branch and PR.
-2. **One Branch Per Feature:** Every feature (`FEAT-01` through `FEAT-18`) must be developed on its own dedicated branch created from an up-to-date `main`:
+2. **One Branch Per Feature:** Every feature (`FEAT-01` through `FEAT-19`) must be developed on its own dedicated branch created from an up-to-date `main`:
    * **Branch Naming Format:** `feat/<FEATURE-ID>-<kebab-slug>`
    * Examples:
      * `feat/FEAT-01-project-scaffold-cli`
@@ -48,7 +48,7 @@
 
 ## Rule 2 — Mandatory Feature-End Testing, Self-Healing Fix Loop & Completion Gate
 
-1. **Undone Until 100% Pass:** No feature (`FEAT-01`..`FEAT-18`) or feature-end gate task (`TASK-XX-NN`) may **ever** be marked `COMPLETED` while any check is failing or unexecuted. Until 100% of checks pass, the feature **must stay undone** (`IN_PROGRESS` or `TESTING`).
+1. **Undone Until 100% Pass:** No feature (`FEAT-01`..`FEAT-19`) or feature-end gate task (`TASK-XX-NN`) may **ever** be marked `COMPLETED` while any check is failing or unexecuted. Until 100% of checks pass, the feature **must stay undone** (`IN_PROGRESS` or `TESTING`).
 2. **Required Test Suite ([05-TEST-PLAN.md](./05-TEST-PLAN.md)):**
    * **Assigned Feature Test Cases (`TC-XX-*`):** Every numbered test case for `FEAT-XX` in [05-TEST-PLAN.md](./05-TEST-PLAN.md) must be implemented and `PASSED`.
    * **Formatting Check:** `cargo fmt --all -- --check` must exit `0`.
@@ -83,7 +83,7 @@ We must never lose context between sessions. Progress must be persisted continuo
 ## Rule 4 — Strict ID Traceability & Dependency Enforcement
 
 1. **Canonical ID Formats:**
-   * Features: `FEAT-01` .. `FEAT-18`
+   * Features: `FEAT-01` .. `FEAT-19`
    * Tasks: `TASK-<FEAT_NUM>-<SEQ_NUM>` (e.g., `TASK-04-02` belongs to `FEAT-04`)
 2. **Cross-Reference Requirement:**
    * Every feature file (`knowledge/features/FEAT-XX-*.md`) must declare its `Feature ID`, `Git Branch`, `Upstream Feature Dependencies`, `Downstream Dependent Features`, `Child Task IDs`, and `Related Spec Sections`.
@@ -161,7 +161,7 @@ Every line of code in `envcrew` must uphold these eight invariants without excep
 
 To optimize reasoning quality, latency, and quota when developing `envcrew` in Antigravity:
 
-1. **One Fresh Session Per Feature (`FEAT-XX`):** Start a fresh conversation at each feature boundary (`FEAT-01` .. `FEAT-18`), resuming cleanly from [OVERVIEW.md](./OVERVIEW.md).
+1. **One Fresh Session Per Feature (`FEAT-XX`):** Start a fresh conversation at each feature boundary (`FEAT-01` .. `FEAT-19`), resuming cleanly from [OVERVIEW.md](./OVERVIEW.md).
 2. **Never Switch Models Mid-Session / Mid-Feature:** Toggling models, thinking effort levels, or Plan Mode inside an active conversation invalidates the prompt cache and triggers steep latency and token-cost penalties. Pick the feature's recommended tier **before** sending the first prompt of that feature, and keep all tasks within that feature on the same model (with subagents set to `inherit`).
 3. **Feature Model-Tier Mapping (Version-Agnostic Tiers):**
 
@@ -169,4 +169,4 @@ To optimize reasoning quality, latency, and quota when developing `envcrew` in A
 | :--- | :--- | :--- | :--- |
 | **Fast / Efficient** | *Gemini Flash* | `FEAT-01`, `FEAT-08` | Well-defined `Cargo.toml` / `clap` scaffolding and straightforward key-set diffing. |
 | **Balanced Coding** | *Gemini Pro*, *Claude Sonnet* | `FEAT-02`, `FEAT-05`, `FEAT-06`, `FEAT-07`, `FEAT-10`, `FEAT-14` | Multi-file Rust domain logic, TOML/path/gitignore validation, `rustls` HTTP client, and CLI orchestration. |
-| **High-Reasoning** | *Gemini Pro (High)*, *Claude Opus / Sonnet Thinking* | `FEAT-03`, `FEAT-04`, `FEAT-09`, `FEAT-11`..`FEAT-13`, `FEAT-15`..`FEAT-18` | Multiline/CRLF/`local_keys` `.env` lexer, audited `age` & `SSHSIG` crypto, alias-bound TOFU trust & lockout gates, and `INV-SEC-01..08` security audits. |
+| **High-Reasoning** | *Gemini Pro (High)*, *Claude Opus / Sonnet Thinking* | `FEAT-03`, `FEAT-04`, `FEAT-09`, `FEAT-11`..`FEAT-13`, `FEAT-15`..`FEAT-19` | Multiline/CRLF/`local_keys` `.env` lexer, audited `age` & `SSHSIG` crypto, alias-bound TOFU trust & lockout gates, and `INV-SEC-01..08` security audits. |
