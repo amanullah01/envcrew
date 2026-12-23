@@ -122,6 +122,8 @@ pub enum ConfigError {
         "unsupported `.envcrew.toml` version {found} (this envcrew supports version {expected})"
     )]
     UnsupportedVersion { found: u32, expected: u32 },
+    #[error("`.envcrew.toml` version {found} needs a newer envcrew (this envcrew supports version {supported}) — upgrade envcrew: {}", crate::UPGRADE_GUIDE_URL)]
+    NewerVersion { found: u32, supported: u32 },
     #[error("environment {0:?} is not defined in `.envcrew.toml`")]
     EnvironmentNotFound(String),
     #[error("environment {env:?} references unknown recipient alias {alias:?}")]
@@ -246,7 +248,7 @@ impl Default for EnvcrewConfig {
 }
 
 /// Only the schema version, parsed first so a future-version file reports
-/// `UnsupportedVersion` instead of a confusing field error.
+/// `NewerVersion` or `UnsupportedVersion` instead of a confusing field error.
 #[derive(Deserialize)]
 struct VersionProbe {
     version: u32,
@@ -271,6 +273,12 @@ impl EnvcrewConfig {
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
         let text = normalize_lf(text);
         let probe: VersionProbe = toml::from_str(&text).map_err(|e| parse_error(&text, &e))?;
+        if probe.version > CURRENT_SCHEMA_VERSION {
+            return Err(ConfigError::NewerVersion {
+                found: probe.version,
+                supported: CURRENT_SCHEMA_VERSION,
+            });
+        }
         if probe.version != CURRENT_SCHEMA_VERSION {
             return Err(ConfigError::UnsupportedVersion {
                 found: probe.version,
@@ -945,13 +953,26 @@ recipients = ["aman", "prod-ci"]
 
     #[test]
     fn unsupported_version_is_rejected() {
-        for v in [2, 99] {
+        for v in [2, 99, u32::MAX] {
             let text = format!("version = {v}\n");
-            assert!(matches!(
-                EnvcrewConfig::from_toml_str(&text),
-                Err(ConfigError::UnsupportedVersion { found, expected: 1 }) if found == v
-            ));
+            let err = EnvcrewConfig::from_toml_str(&text).expect_err("newer version");
+            assert!(
+                matches!(err, ConfigError::NewerVersion { found, supported: 1 } if found == v),
+                "{err:?}"
+            );
+            let message = err.to_string();
+            assert!(message.contains("needs a newer envcrew"), "{message}");
+            assert!(message.contains(crate::UPGRADE_GUIDE_URL), "{message}");
         }
+        let err = EnvcrewConfig::from_toml_str("version = 0\n").expect_err("version 0");
+        assert!(matches!(
+            err,
+            ConfigError::UnsupportedVersion {
+                found: 0,
+                expected: 1
+            }
+        ));
+        assert!(!err.to_string().contains("newer"));
     }
 
     #[test]
@@ -1558,7 +1579,7 @@ recipients = []
         // A newer schema may add settings, so its version is reported first.
         assert!(matches!(
             EnvcrewConfig::from_toml_str("version = 2\nnew_setting = true\n"),
-            Err(ConfigError::UnsupportedVersion { found: 2, .. })
+            Err(ConfigError::NewerVersion { found: 2, .. })
         ));
     }
 

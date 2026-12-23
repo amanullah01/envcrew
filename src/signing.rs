@@ -31,6 +31,10 @@ pub const ENVCREW_ALLOWED_SIGNERS_VAR: &str = "ENVCREW_ALLOWED_SIGNERS";
 
 /// Versioned `SSHSIG` namespace prefix; the environment name is appended.
 const NAMESPACE_PREFIX: &str = "envcrew-v1:";
+/// Start of every `envcrew` namespace; the signature format version follows.
+const NAMESPACE_FAMILY: &str = "envcrew-v";
+/// Signature format version this build makes and verifies.
+const SIGNATURE_FORMAT_VERSION: u32 = 1;
 
 /// Typed errors for signing-key loading, signing, and verification.
 #[derive(Debug, Error)]
@@ -61,6 +65,8 @@ pub enum SigningError {
     UnsupportedSignature,
     #[error("signature was made for namespace {found:?}, not {expected:?} (possible replay from another environment)")]
     NamespaceMismatch { expected: String, found: String },
+    #[error("signature uses format v{found}, made by a newer envcrew (this envcrew supports v{supported}) — upgrade envcrew: {}", crate::UPGRADE_GUIDE_URL)]
+    NewerFormat { found: u32, supported: u32 },
     #[error("signature does not match the ciphertext (file was modified or replaced)")]
     InvalidSignature,
     #[error("ciphertext was signed by {0}, which is not an allowed signer")]
@@ -76,6 +82,19 @@ pub enum SigningError {
 /// `SSHSIG` namespace binding a signature to one environment.
 pub fn signature_namespace(env_name: &str) -> String {
     format!("{NAMESPACE_PREFIX}{env_name}")
+}
+
+/// Format version of an `envcrew-v<N>:` namespace, if it is newer than this
+/// build supports. Anything else is left to the namespace comparison.
+fn newer_format_version(namespace: &str) -> Option<u32> {
+    let (digits, _) = namespace.strip_prefix(NAMESPACE_FAMILY)?.split_once(':')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse::<u32>()
+        .ok()
+        .filter(|version| *version > SIGNATURE_FORMAT_VERSION)
 }
 
 /// Sidecar path `<encrypted>.sig` (e.g. `.env.prod.enc.sig`).
@@ -282,6 +301,14 @@ pub fn verify_detached(
     let signature = SshSig::from_pem(text.replace("\r\n", "\n").trim())
         .map_err(|_| SigningError::MalformedSignature)?;
 
+    // A newer format may change more than the namespace, so check it first.
+    if let Some(found) = newer_format_version(signature.namespace()) {
+        return Err(SigningError::NewerFormat {
+            found,
+            supported: SIGNATURE_FORMAT_VERSION,
+        });
+    }
+
     if signature.public_key().algorithm() != Algorithm::Ed25519
         || signature.algorithm() != Algorithm::Ed25519
         || signature.hash_alg() != HashAlg::Sha512
@@ -314,6 +341,35 @@ pub fn verify_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tc_16_01_detects_newer_signature_formats_only() {
+        assert_eq!(signature_namespace("prod"), "envcrew-v1:prod");
+        assert!(NAMESPACE_PREFIX.starts_with(NAMESPACE_FAMILY));
+        assert_eq!(newer_format_version("envcrew-v2:repo-id:prod"), Some(2));
+        assert_eq!(newer_format_version("envcrew-v10:prod"), Some(10));
+        for other in [
+            "envcrew-v1:prod",
+            "envcrew-v0:prod",
+            "envcrew-v01:prod",
+            "envcrew-v:prod",
+            "envcrew-v2",
+            "envcrew-v+2:prod",
+            "envcrew-v2x:prod",
+            "envcrew-v99999999999:prod",
+            "other-v2:prod",
+            "",
+        ] {
+            assert_eq!(newer_format_version(other), None, "{other:?}");
+        }
+        let message = SigningError::NewerFormat {
+            found: 2,
+            supported: 1,
+        }
+        .to_string();
+        assert!(message.contains("newer envcrew"), "{message}");
+        assert!(message.contains(crate::UPGRADE_GUIDE_URL), "{message}");
+    }
 
     #[test]
     fn tc_16_01_fingerprint_and_canonical_helpers() {

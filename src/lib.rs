@@ -25,6 +25,10 @@ pub mod trust;
 
 use anyhow::Result;
 
+/// Upgrade steps, named in errors about files made by a newer `envcrew`.
+pub const UPGRADE_GUIDE_URL: &str =
+    "https://github.com/amanullah01/envcrew/blob/main/docs/GUIDE.md#12-upgrading-to-a-new-version";
+
 use crate::cli::{Cli, Commands};
 
 /// Dispatch a parsed CLI invocation to its command handler.

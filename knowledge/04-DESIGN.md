@@ -213,7 +213,7 @@ pub struct EnvProfile {
 
 ### 2.2a `EnvcrewConfig` API (as implemented)
 
-* `from_toml_str` / `to_toml_string` (CRLF→LF, trailing newline) and `load_from_dir` / `save_to_dir(repo_root)` (temp file + `sync_all` + rename; refuses a symlinked `.envcrew.toml`); version is probed first so a future `version` yields `UnsupportedVersion`.
+* `from_toml_str` / `to_toml_string` (CRLF→LF, trailing newline) and `load_from_dir` / `save_to_dir(repo_root)` (temp file + `sync_all` + rename; refuses a symlinked `.envcrew.toml`); version is probed first so a higher `version` yields `NewerVersion` and a lower one `UnsupportedVersion` (issue #114).
 * `resolve_env_profile(repo_root, env) -> ResolvedEnvPaths { file, encrypted, example }`.
 * `upsert_recipient(env, alias, key)` (creates the env from `EnvProfile::for_env`, dedupes aliases), `resolve_env_recipient_keys(env) -> Result<Vec<(alias, key)>, ConfigError>`, `remove_recipient(alias, env, remove_all)` (prunes `[recipients]` entries no env references).
 
@@ -221,7 +221,8 @@ pub struct EnvProfile {
 
 * `NotFound(PathBuf)` — instructs user to run `envcrew init`.
 * `LegacyConfig` *(Wave 9: `FEAT-18`)* — `.envcrew.toml` is missing but a pre-rename `.envlock.toml` exists. Links to the upgrade steps in `docs/GUIDE.md`. The old file is never read, and `init` refuses to create a second config next to it.
-* `UnsupportedVersion { found: u32, expected: u32 }`
+* `UnsupportedVersion { found: u32, expected: u32 }` — `version` lower than this build supports.
+* `NewerVersion { found: u32, supported: u32 }` — `version` higher than this build supports. Says to upgrade and links `crate::UPGRADE_GUIDE_URL` (`docs/GUIDE.md` section 12). The probe ignores other fields, so a newer schema with new settings reports this, not a parse error (issue #114).
 * `EnvironmentNotFound(String)`
 * `UnknownRecipientAlias { env: String, alias: String }`
 * `NoRecipientsConfigured(String)`
@@ -596,6 +597,8 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 ### 10.2 Implementation Decisions
 
 * **`ssh-key` `0.7`**, not `0.6`: `0.6` adds `crypto-bigint 0.5` to `Cargo.lock` (`RUSTSEC-2026-0387`), which fails the `cargo audit` gate. This raises the MSRV to `1.89`.
+* **Format versions (issue #114):** before the algorithm and namespace checks, a namespace `envcrew-v<N>:...` with a decimal `N` above `SIGNATURE_FORMAT_VERSION` (`1`) is refused as `SigningError::NewerFormat`, which says to upgrade and links `crate::UPGRADE_GUIDE_URL`. Any other mismatch stays `NamespaceMismatch` (replay). Both stop before decryption. A higher `version` in `trusted.toml` is `TrustError::NewerVersion` in the same way.
+* **Rule for the next format change:** a release that adds a field to `.envcrew.toml`, such as the repository ID of #91, raises its `version` to `2`. `deny_unknown_fields` would otherwise make versions up to `0.6.1` report a parse error; with the new `version` they stop at the version check, and `0.6.2` and later say to upgrade. A new signature format uses the namespace `envcrew-v2:...` or higher.
 * **Accepted signatures:** `ssh-ed25519` with `sha512` only. Output is identical to `ssh-keygen -Y sign -n envcrew-v1:<env>` (tested).
 * **Signing order in `lock`:** the key is loaded after all trust gates and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
 * **Unsigned re-lock** deletes an outdated `<encrypted>.sig` and warns, since the pair would no longer verify.
