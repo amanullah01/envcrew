@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-23
+
+**Before you upgrade:** nothing in `.envcrew.toml`, encrypted files or signatures changes, so teammates can upgrade at different times. Upgrade everyone to this version before a later release changes the format: versions up to `0.6.1` cannot tell a newer file from a bad one.
+
 ### Fixed
 
 - A file made by a newer `envcrew` now says to upgrade, with a link to the upgrade steps. Before, a signature in a newer format failed as a `possible replay from another environment`, and a newer `.envcrew.toml` or `trusted.toml` failed with `unsupported ... version`. This lets a later release change the signature or config format without old versions reporting an attack. The file is still refused, and nothing is decrypted or changed ([#114](https://github.com/amanullah01/envcrew/issues/114)).
@@ -264,7 +268,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/amanullah01/envcrew/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/amanullah01/envcrew/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/amanullah01/envcrew/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/amanullah01/envcrew/compare/v0.5.1...v0.5.2

@@ -1,7 +1,7 @@
 # `envcrew` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.6.1 Concurrency fixes (Wave 9 Completed)`
+> **Project Version:** `v0.6.2 Upgrade message (Wave 9 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,7 +10,7 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.6.1` release prepared (fixes #104 and #110); no feature in progress |
+| **Current Phase** | `v0.6.2` release prepared (fixes #114); `FEAT-19` planned, no feature in progress |
 | **Features Completed** | `18 / 19` — *`FEAT-01`..`FEAT-18` merged; `FEAT-19` planned* |
 | **Tasks Completed** | `62 / 66` — *`TASK-01-01`..`TASK-18-03` completed; `TASK-19-01`..`TASK-19-04` not started* |
 | **Test Cases Passed** | `65 / 71` — `TC-01-01`..`TC-18-03` `PASSED`, `TC-19-01`..`TC-19-06` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
@@ -18,8 +18,8 @@
 | **Recommended Model Tier (Next Feature)** | `High-Reasoning` |
 | **Current / Next Task to Resume** | [TASK-19-01](./tasks/TASK-19-01-scan-engine.md) |
 | **Required Feature Branch** | `feat/FEAT-19-hardcoded-secret-scan` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), and `v0.6.1` (concurrency fixes) on `main`. |
-| **Last Updated** | `2026-12-22` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), and `v0.6.2` (upgrade message) on `main`. |
+| **Last Updated** | `2026-12-23` |
 
 ---
 
