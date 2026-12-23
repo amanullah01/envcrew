@@ -328,6 +328,40 @@ fn tc_09_01_drift_detected_in_ci_without_leaking_values() {
 }
 
 #[test]
+fn tc_09_01_newer_config_version_asks_to_upgrade_and_changes_nothing() {
+    let team = Team::generate();
+    let repo = bootstrap_locked_repo(&team);
+    let root = repo.path();
+    let config_path = EnvcrewConfig::path_in(root);
+    let config = fs::read_to_string(&config_path).expect("read config");
+    assert!(config.starts_with("version = 1\n"), "{config}");
+    // A future schema with a setting this build does not know.
+    fs::write(
+        &config_path,
+        config.replacen("version = 1\n", "version = 2\nrepo_id = \"0123\"\n", 1),
+    )
+    .expect("write newer config");
+
+    let before: Vec<(&str, Vec<u8>)> = [".env", ".env.enc"]
+        .into_iter()
+        .map(|name| (name, fs::read(root.join(name)).expect("read before")))
+        .collect();
+    for args in [&["unlock", "--force"][..], &["lock"], &["check", "--ci"]] {
+        team.envcrew(root).args(args).assert().code(1).stderr(
+            predicate::str::contains("version 2 needs a newer envcrew")
+                .and(predicate::str::contains(envcrew::UPGRADE_GUIDE_URL)),
+        );
+    }
+    for (name, bytes) in before {
+        assert_eq!(
+            fs::read(root.join(name)).expect("read after"),
+            bytes,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn tc_09_02_access_revocation_lifecycle() {
     let team = Team::generate();
     let repo = bootstrap_locked_repo(&team);

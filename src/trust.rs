@@ -71,6 +71,8 @@ pub enum TrustError {
         "unsupported `trusted.toml` version {found} (this envcrew supports version {expected})"
     )]
     UnsupportedVersion { found: u32, expected: u32 },
+    #[error("`trusted.toml` version {found} needs a newer envcrew (this envcrew supports version {supported}) — upgrade envcrew: {}", crate::UPGRADE_GUIDE_URL)]
+    NewerVersion { found: u32, supported: u32 },
     #[error(
         "failed to parse `trusted.toml` at line {line}, column {column} (invalid TOML or unexpected value)"
     )]
@@ -267,7 +269,8 @@ struct LegacyTrustStoreV1 {
 }
 
 /// Minimal probe parsed first so future schema versions report
-/// [`TrustError::UnsupportedVersion`] instead of a generic field error.
+/// [`TrustError::NewerVersion`] or [`TrustError::UnsupportedVersion`] instead
+/// of a generic field error.
 #[derive(Deserialize)]
 struct VersionProbe {
     #[serde(default = "default_version")]
@@ -327,6 +330,10 @@ impl TrustStore {
             CURRENT_TRUST_STORE_VERSION => {
                 toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))
             }
+            found if found > CURRENT_TRUST_STORE_VERSION => Err(TrustError::NewerVersion {
+                found,
+                supported: CURRENT_TRUST_STORE_VERSION,
+            }),
             found => Err(TrustError::UnsupportedVersion {
                 found,
                 expected: CURRENT_TRUST_STORE_VERSION,
@@ -1647,11 +1654,12 @@ mod tests {
         let future = TrustStore::from_toml_str("version = 99\n").expect_err("reject v99");
         assert!(matches!(
             future,
-            TrustError::UnsupportedVersion {
+            TrustError::NewerVersion {
                 found: 99,
-                expected: 2
+                supported: 2
             }
         ));
+        assert!(future.to_string().contains(crate::UPGRADE_GUIDE_URL));
 
         let v0 = TrustStore::from_toml_str("version = 0\n").expect_err("reject v0");
         assert!(matches!(

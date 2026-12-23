@@ -1552,6 +1552,26 @@ fn tc_16_03_forged_prod_ciphertext_is_refused_before_touching_env_prod() {
     fs::copy(file(".env.staging.enc"), file(".env.prod.enc")).expect("replay enc");
     fs::copy(file(".env.staging.enc.sig"), file(".env.prod.enc.sig")).expect("replay sig");
     assert_refused("d: staging replay", "possible replay");
+
+    // (e) The genuine prod ciphertext, signed by `aman` in a newer format.
+    let message = keys.path().join("prod.enc");
+    fs::copy(file(".env.prod.enc"), &message).expect("copy enc");
+    let status = StdCommand::new("ssh-keygen")
+        .args([
+            "-q",
+            "-Y",
+            "sign",
+            "-n",
+            "envcrew-v2:0123456789abcdef:prod",
+            "-f",
+        ])
+        .arg(&aman_key)
+        .arg(&message)
+        .status()
+        .expect("ssh-keygen -Y sign");
+    assert!(status.success());
+    fs::copy(keys.path().join("prod.enc.sig"), file(".env.prod.enc.sig")).expect("newer sig");
+    assert_refused("e: newer signature format", "made by a newer envcrew");
 }
 
 /// `FEAT-17` attack reproductions: a hostile or careless push cannot replace or
