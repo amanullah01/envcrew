@@ -520,6 +520,7 @@ To report a vulnerability, see [`SECURITY.md`](./SECURITY.md).
 | **8** | `FEAT-16` | Pure-Rust OpenSSH `SSHSIG` (`envcrew-v1:<env>`) detached ciphertext signing & `unlock` sender verification | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | `FEAT-17` | Per-developer `.env` exclusion (`local_keys`), full `age` armor / empty `.example` hook & strict comment modes | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
 | **9** | `FEAT-18` | Project renamed to `envcrew` (command, config, variables, signature label, hook & release files) | `COMPLETED` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
+| **10** | `FEAT-19` | `envcrew scan`: warn about secrets written directly in code (known values, known names, suspicious names, known formats), also from the pre-commit hook | `NOT_STARTED` | [#117](https://github.com/amanullah01/envcrew/issues/117) |
 
 Before opening any Pull Request, ensure all checks pass cleanly:
 

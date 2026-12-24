@@ -110,3 +110,4 @@ Small engineering teams and startups face an acute operational gap in managing l
 | `FEAT-16` | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `BG-01`, `BG-06` | [FEAT-16-sshsig-ciphertext-signing.md](./features/FEAT-16-sshsig-ciphertext-signing.md) |
 | `FEAT-17` | Per-Developer `.env` Exclusion (`local_keys`), Deep Hook & Comment Modes | `BG-03`, `BG-04`, `BG-07` | [FEAT-17-local-keys-hook-comment-hardening.md](./features/FEAT-17-local-keys-hook-comment-hardening.md) |
 | `FEAT-18` | Project Rename from `envlock` to `envcrew` | `BG-01` | [FEAT-18-rename-envcrew.md](./features/FEAT-18-rename-envcrew.md) |
+| `FEAT-19` | Hardcoded Secret Scan (`envcrew scan`, planned) | `BG-04`, `BG-06` | [FEAT-19-hardcoded-secret-scan.md](./features/FEAT-19-hardcoded-secret-scan.md) |

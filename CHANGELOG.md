@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `envcrew remove` now lists the variables to change in each environment the removed teammate could read, for example `` `prod` (from `.env.prod`): DB_PASSWORD, API_KEY ``. It prints names only, never values, and reads them from the local plaintext file or the configured example file. `local_keys` are left out, since they are never shared. When neither file can be read, it says so, and the removal still completes. The list shows current names; older versions in Git history may contain others ([#107](https://github.com/amanullah01/envcrew/issues/107)).
 
+## [0.6.2] - 2026-12-23
+
+**Before you upgrade:** nothing in `.envcrew.toml`, encrypted files or signatures changes, so teammates can upgrade at different times. Upgrade everyone to this version before a later release changes the format: versions up to `0.6.1` cannot tell a newer file from a bad one.
+
+### Fixed
+
+- A file made by a newer `envcrew` now says to upgrade, with a link to the upgrade steps. Before, a signature in a newer format failed as a `possible replay from another environment`, and a newer `.envcrew.toml` or `trusted.toml` failed with `unsupported ... version`. This lets a later release change the signature or config format without old versions reporting an attack. The file is still refused, and nothing is decrypted or changed ([#114](https://github.com/amanullah01/envcrew/issues/114)).
+
 ## [0.6.1] - 2026-12-21
 
 **Before you upgrade:** nothing in `.envcrew.toml`, encrypted files or signatures changes, so teammates can upgrade at different times. `envcrew init`, `add` and `remove` now need a writable local config folder (the folder of `trusted.toml`, or `ENVCREW_CONFIG_DIR`).
@@ -264,7 +272,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/amanullah01/envcrew/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/amanullah01/envcrew/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/amanullah01/envcrew/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/amanullah01/envcrew/compare/v0.5.1...v0.5.2
