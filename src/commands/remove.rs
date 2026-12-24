@@ -203,8 +203,79 @@ pub fn run_in_with_config_and_io<W: Write, E: Write>(
         "2.".red().bold(),
         alias = alias
     )?;
+    write_names_to_change(repo_root, &config, &affected, stderr)?;
 
     Ok(())
+}
+
+/// Lists, for each environment in `envs`, the variable names whose values the
+/// removed recipient could read. Names only, never values (`INV-SEC-08`). A
+/// missing or unreadable file is reported, never an error: the removal is done.
+fn write_names_to_change<E: Write>(
+    repo_root: &Path,
+    config: &EnvcrewConfig,
+    envs: &[String],
+    stderr: &mut E,
+) -> Result<()> {
+    for env in envs {
+        let Some(profile) = config.env.get(env) else {
+            continue;
+        };
+        let sources: Vec<&Path> = std::iter::once(profile.file.as_path())
+            .chain(profile.example.as_deref())
+            .collect();
+        match sources
+            .iter()
+            .find_map(|source| shared_names(repo_root, source, &profile.local_keys))
+        {
+            Some((source, names)) if names.is_empty() => writeln!(
+                stderr,
+                "     `{env}`: {} has no variables",
+                super::shown_path(source)
+            )?,
+            Some((source, names)) => writeln!(
+                stderr,
+                "     `{env}` (from {}): {}",
+                super::shown_path(source),
+                names.join(", ").yellow().bold()
+            )?,
+            None => writeln!(
+                stderr,
+                "     `{env}`: cannot list its variables, because {} cannot be read here; check them yourself",
+                sources
+                    .iter()
+                    .map(|source| super::shown_path(source))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            )?,
+        }
+    }
+    writeln!(
+        stderr,
+        "     These are the current names. Older versions in Git history may contain others."
+    )?;
+    Ok(())
+}
+
+/// Shared variable names in `source`, or `None` if it is missing, outside the
+/// repository, a symlink, or not a valid `.env` file. `local_keys` are left out,
+/// because they are never encrypted for others.
+fn shared_names<'p>(
+    repo_root: &Path,
+    source: &'p Path,
+    local_keys: &[String],
+) -> Option<(&'p Path, Vec<String>)> {
+    let path = repo_root.join(source);
+    crypto::ensure_path_within_repo(repo_root, &path).ok()?;
+    // The plaintext file holds secret values, so its buffer is wiped on drop.
+    let bytes = zeroize::Zeroizing::new(std::fs::read(&path).ok()?);
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let names = crate::env_parser::extract_keys(text)
+        .ok()?
+        .into_iter()
+        .filter(|name| !local_keys.contains(name))
+        .collect();
+    Some((source, names))
 }
 
 /// Environments whose encrypted file must be rewritten. Call before removal.
@@ -425,7 +496,23 @@ mod tests {
     #![allow(deprecated)] // `age::x25519::Identity::generate`
 
     use super::*;
+    use std::fs;
     use tempfile::TempDir;
+
+    /// Output without ANSI color codes.
+    fn plain(bytes: Vec<u8>) -> String {
+        let text = String::from_utf8(bytes).expect("utf8");
+        let mut out = String::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '\u{1b}' {
+                chars.by_ref().find(|c| c.is_ascii_alphabetic());
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
 
     #[test]
     fn remove_updates_config_and_emits_mandatory_warnings() {
@@ -467,6 +554,134 @@ mod tests {
         assert!(!after_all.env["prod"]
             .recipients
             .contains(&"bob".to_string()));
+    }
+
+    #[test]
+    fn remove_lists_the_names_to_change_without_values() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg_dir = TempDir::new().expect("cfg_dir");
+        let root = dir.path();
+        let mut cfg = EnvcrewConfig::default();
+        for env in ["dev", "staging", "prod", "qa"] {
+            cfg.upsert_recipient(env, "alice", "age1alice")
+                .expect("upsert");
+            cfg.upsert_recipient(env, "bob", "age1bob").expect("upsert");
+        }
+        cfg.env.get_mut("dev").expect("dev").local_keys = vec!["MY_DB_PASSWORD".into()];
+        cfg.env.get_mut("staging").expect("staging").example = Some(".env.staging.example".into());
+        cfg.save_to_dir(root).expect("save");
+
+        // dev: plaintext with a `local_keys` entry; staging: example only;
+        // qa: plaintext that is not UTF-8; prod: nothing to read.
+        fs::write(
+            root.join(".env"),
+            "# comment\r\nDB_URL=postgres://hunter2@db\r\nexport API_KEY=sk_live_hunter2\r\nMY_DB_PASSWORD=hunter2-local\r\n",
+        )
+        .expect("write .env");
+        fs::write(root.join(".env.staging.example"), "STAGING_TOKEN=\n").expect("write example");
+        fs::write(root.join(".env.qa"), b"QA=\xff\xfe\n").expect("write .env.qa");
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        run_in_with_config_and_io(
+            root,
+            Some(cfg_dir.path()),
+            "bob",
+            "dev",
+            true,
+            &mut out,
+            &mut err,
+        )
+        .expect("an unreadable file does not stop the removal");
+        let stderr = plain(err);
+
+        assert!(
+            stderr.contains("`dev` (from `.env`): DB_URL, API_KEY"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("`staging` (from `.env.staging.example`): STAGING_TOKEN"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(
+                "`prod`: cannot list its variables, because `.env.prod` cannot be read here"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            stderr
+                .contains("`qa`: cannot list its variables, because `.env.qa` cannot be read here"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Older versions in Git history may contain others"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("MY_DB_PASSWORD"),
+            "local_keys are never shared: {stderr}"
+        );
+        assert!(!stderr.contains("hunter2"), "INV-SEC-08: {stderr}");
+        let after = EnvcrewConfig::load_from_dir(root).expect("load");
+        assert!(!after.recipients.contains_key("bob"));
+
+        // A single environment lists only that one; an empty file says so.
+        fs::write(root.join(".env.prod"), "# no variables yet\n").expect("write .env.prod");
+        let mut cfg = after;
+        cfg.upsert_recipient("prod", "carol", "age1carol")
+            .expect("upsert");
+        cfg.save_to_dir(root).expect("save");
+        let mut err = Vec::new();
+        run_in_with_config_and_io(
+            root,
+            Some(cfg_dir.path()),
+            "carol",
+            "prod",
+            false,
+            &mut Vec::new(),
+            &mut err,
+        )
+        .expect("remove carol");
+        let stderr = plain(err);
+        assert!(
+            stderr.contains("`prod`: `.env.prod` has no variables"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("`dev`"), "{stderr}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_does_not_read_names_through_a_symlink() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg_dir = TempDir::new().expect("cfg_dir");
+        let outside = TempDir::new().expect("outside");
+        let root = dir.path();
+        let mut cfg = EnvcrewConfig::default();
+        cfg.upsert_recipient("dev", "alice", "age1alice")
+            .expect("upsert");
+        cfg.upsert_recipient("dev", "bob", "age1bob")
+            .expect("upsert");
+        cfg.save_to_dir(root).expect("save");
+        fs::write(outside.path().join("other"), "OUTSIDE_NAME=x\n").expect("write outside");
+        std::os::unix::fs::symlink(outside.path().join("other"), root.join(".env"))
+            .expect("symlink");
+
+        let mut err = Vec::new();
+        run_in_with_config_and_io(
+            root,
+            Some(cfg_dir.path()),
+            "bob",
+            "dev",
+            false,
+            &mut Vec::new(),
+            &mut err,
+        )
+        .expect("remove bob");
+        let stderr = plain(err);
+        assert!(!stderr.contains("OUTSIDE_NAME"), "{stderr}");
+        assert!(stderr.contains("`dev`: cannot list its variables, because `.env` or `.env.example` cannot be read here"), "{stderr}");
     }
 
     #[test]

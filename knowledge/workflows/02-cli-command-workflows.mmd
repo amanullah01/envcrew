@@ -38,7 +38,7 @@ flowchart TD
     Dispatch -->|"remove <alias>"| RemoveAlias["Remove Alias from [env.<env>] (or all envs if --all)"]
     RemoveAlias --> RevokeTrust["Revoke Alias from Out-of-Repo trusted.toml"]
     RevokeTrust --> SaveRemove["Save Deterministic .envcrew.toml"]
-    SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning"]
+    SaveRemove --> WarnRotate["Exit 0: Print Mandatory Red/Yellow Re-Lock & Credential Rotation Warning, with variable names to change (no values)"]
 
     %% TRUST FLOW (Wave 7–8)
     Dispatch -->|"trust [--status|--revoke <alias>] [-y]"| LoadTrust["Load .envcrew.toml & trusted.toml v2 (100% Offline)"]
