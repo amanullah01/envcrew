@@ -1562,7 +1562,7 @@ fn tc_16_03_forged_prod_ciphertext_is_refused_before_touching_env_prod() {
             "-Y",
             "sign",
             "-n",
-            "envcrew-v2:0123456789abcdef:prod",
+            "envcrew-v3:0123456789abcdef0123456789:prod:1",
             "-f",
         ])
         .arg(&aman_key)

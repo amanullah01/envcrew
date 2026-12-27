@@ -169,14 +169,14 @@ fn tc_16_01_newer_signature_format_asks_to_upgrade() {
     };
 
     // A valid signature from a trusted signer, in a format this build lacks.
-    let newer = openssh_sign("envcrew-v2:0123456789abcdef:prod");
+    let newer = openssh_sign("envcrew-v3:0123456789abcdef0123456789:prod:1");
     let err = verify_detached(&newer, CIPHERTEXT, "prod", &set(&[&fp])).expect_err("newer");
     assert!(
         matches!(
             err,
             SigningError::NewerFormat {
-                found: 2,
-                supported: 1
+                found: 3,
+                supported: 2
             }
         ),
         "{err:?}"
@@ -238,5 +238,219 @@ fn tc_16_01_rejects_non_ed25519_signing_keys_and_resolves_key_paths() {
     assert_eq!(
         resolve_signing_key_path(None, Some(rsa.as_os_str()), Some(dir.path())).expect("env"),
         rsa
+    );
+}
+
+#[test]
+fn tc_91_106_v2_sign_verify_interop_and_validation() {
+    use envcrew::config::{generate_repo_id, validate_repo_id, REPO_ID_LEN};
+    use envcrew::signing::{
+        ciphertext_sha256_hex, parse_min_version_env, parse_repo_id_env, read_v2_signature_version,
+        signature_namespace_v2, verify_detached_with_repo, MAX_SIGNATURE_VERSION,
+    };
+
+    let dir = TempDir::new().expect("tempdir");
+    let (aman, aman_fp) = keygen(dir.path(), "aman", "ed25519", "");
+    let allowed = set(&[&aman_fp]);
+    let repo_a = generate_repo_id();
+    let repo_b = generate_repo_id();
+    assert_eq!(repo_a.len(), REPO_ID_LEN);
+    assert_ne!(repo_a, repo_b);
+    assert!(validate_repo_id(&repo_a).is_ok());
+
+    let signer = CiphertextSigner::load(&aman, &allowed, no_prompt).expect("load");
+    let sig_v2 = signer
+        .sign_v2(&repo_a, "prod", 7, CIPHERTEXT)
+        .expect("sign_v2");
+    assert!(!sig_v2.contains('\r'));
+
+    // Interoperates with `ssh-keygen -Y sign -n envcrew-v2:<repo_id>:<env>:<n>`.
+    let message = dir.path().join("msg_v2");
+    fs::write(&message, CIPHERTEXT).expect("write msg");
+    let ns = signature_namespace_v2(&repo_a, "prod", 7);
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-Y", "sign", "-n", &ns, "-f"])
+        .arg(&aman)
+        .arg(&message)
+        .status()
+        .expect("ssh-keygen -Y sign");
+    assert!(status.success());
+    let theirs = fs::read(dir.path().join("msg_v2.sig")).expect("read sig");
+    assert_eq!(
+        SshSig::from_pem(&sig_v2).expect("ours"),
+        SshSig::from_pem(&theirs).expect("theirs")
+    );
+
+    let verified = verify_detached_with_repo(
+        sig_v2.as_bytes(),
+        CIPHERTEXT,
+        "prod",
+        &allowed,
+        Some(&repo_a),
+        Some(&repo_a),
+    )
+    .expect("verify v2");
+    assert_eq!(verified.format_version, 2);
+    assert_eq!(verified.repo_id.as_deref(), Some(repo_a.as_str()));
+    assert_eq!(verified.version, Some(7));
+    assert_eq!(verified.signer_fingerprint, aman_fp);
+    assert_eq!(
+        read_v2_signature_version(sig_v2.as_bytes(), &repo_a, "prod").expect("read version"),
+        Some(7)
+    );
+    assert_eq!(
+        read_v2_signature_version(sig_v2.as_bytes(), &repo_b, "prod").expect("other repo"),
+        None
+    );
+
+    // Cross-repo and cross-env replay refused.
+    assert!(matches!(
+        verify_detached_with_repo(
+            sig_v2.as_bytes(),
+            CIPHERTEXT,
+            "prod",
+            &allowed,
+            Some(&repo_b),
+            Some(&repo_b),
+        ),
+        Err(SigningError::RepoIdMismatch { .. })
+    ));
+    assert!(matches!(
+        verify_detached_with_repo(
+            sig_v2.as_bytes(),
+            CIPHERTEXT,
+            "staging",
+            &allowed,
+            Some(&repo_a),
+            Some(&repo_a),
+        ),
+        Err(SigningError::NamespaceMismatch { .. })
+    ));
+
+    // Legacy v1 accepted when no trusted repo_id, refused once repo_id is trusted.
+    let sig_v1 = signer.sign("prod", CIPHERTEXT).expect("sign v1");
+    let v1_verified =
+        verify_detached_with_repo(sig_v1.as_bytes(), CIPHERTEXT, "prod", &allowed, None, None)
+            .expect("v1 allowed before trust");
+    assert_eq!(v1_verified.format_version, 1);
+    assert_eq!(v1_verified.version, None);
+    assert!(matches!(
+        verify_detached_with_repo(
+            sig_v1.as_bytes(),
+            CIPHERTEXT,
+            "prod",
+            &allowed,
+            Some(&repo_a),
+            Some(&repo_a),
+        ),
+        Err(SigningError::LegacySignatureRefused { .. })
+    ));
+
+    // u64::MAX version refused in signing, verification, and read_v2_signature_version.
+    assert!(matches!(
+        signer.sign_v2(&repo_a, "prod", u64::MAX, CIPHERTEXT),
+        Err(SigningError::VersionOverflow)
+    ));
+    let _ = fs::remove_file(dir.path().join("msg_v2.sig"));
+    let max_ns = format!("envcrew-v2:{repo_a}:prod:{}", u64::MAX);
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-Y", "sign", "-n", &max_ns, "-f"])
+        .arg(&aman)
+        .arg(&message)
+        .status()
+        .expect("ssh-keygen -Y sign max");
+    assert!(status.success());
+    let max_sig = fs::read(dir.path().join("msg_v2.sig")).expect("read max sig");
+    assert!(matches!(
+        verify_detached_with_repo(
+            &max_sig,
+            CIPHERTEXT,
+            "prod",
+            &allowed,
+            Some(&repo_a),
+            Some(&repo_a),
+        ),
+        Err(SigningError::VersionOverflow)
+    ));
+    assert!(matches!(
+        read_v2_signature_version(&max_sig, &repo_a, "prod"),
+        Err(SigningError::VersionOverflow)
+    ));
+
+    // Malformed v2 namespace (bad repo_id / missing parts / leading-zero version) -> NamespaceMismatch.
+    for bad_ns in [
+        format!("envcrew-v2:{}:prod:1", &repo_a[..25]),
+        format!("envcrew-v2:{repo_a}:prod:0"),
+        format!("envcrew-v2:{repo_a}:prod:01"),
+        format!("envcrew-v2:{repo_a}:prod"),
+        format!("envcrew-v2:{repo_a}:prod:1:extra"),
+    ] {
+        let _ = fs::remove_file(dir.path().join("msg_v2.sig"));
+        let status = Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-n", &bad_ns, "-f"])
+            .arg(&aman)
+            .arg(&message)
+            .status()
+            .expect("ssh-keygen");
+        assert!(status.success());
+        let bad_sig = fs::read(dir.path().join("msg_v2.sig")).expect("read bad sig");
+        assert!(
+            matches!(
+                verify_detached_with_repo(
+                    &bad_sig,
+                    CIPHERTEXT,
+                    "prod",
+                    &allowed,
+                    Some(&repo_a),
+                    Some(&repo_a),
+                ),
+                Err(SigningError::NamespaceMismatch { .. })
+            ),
+            "bad_ns={bad_ns}"
+        );
+    }
+
+    // ENVCREW_REPO_ID & ENVCREW_MIN_VERSION strict validation.
+    assert_eq!(
+        parse_repo_id_env(Some(OsStr::new(&repo_a))).expect("valid"),
+        Some(repo_a.clone())
+    );
+    for bad_id in [
+        "",
+        "short",
+        &"a".repeat(25),
+        &"a".repeat(27),
+        &format!("{}a", &repo_a[..25]).replace('a', ":"),
+        &format!("{}-", &repo_a[..25]),
+        &format!("{}_", &repo_a[..25]),
+        &format!("{} ", &repo_a[..25]),
+        &format!("{}\x07", &repo_a[..25]),
+    ] {
+        assert!(
+            parse_repo_id_env(Some(OsStr::new(bad_id))).is_err(),
+            "bad_id={bad_id:?}"
+        );
+        assert!(validate_repo_id(bad_id).is_err(), "bad_id={bad_id:?}");
+    }
+    assert_eq!(
+        parse_min_version_env(Some(OsStr::new("42"))).expect("valid"),
+        Some(42)
+    );
+    assert_eq!(
+        parse_min_version_env(Some(OsStr::new(&MAX_SIGNATURE_VERSION.to_string()))).expect("max"),
+        Some(MAX_SIGNATURE_VERSION)
+    );
+    for bad_min in ["", "0", "01", "abc", "-1", &u64::MAX.to_string()] {
+        assert!(
+            parse_min_version_env(Some(OsStr::new(bad_min))).is_err(),
+            "bad_min={bad_min:?}"
+        );
+    }
+
+    // Canonical ciphertext SHA-256 normalizes CRLF -> LF.
+    let crlf_ct = String::from_utf8_lossy(CIPHERTEXT).replace('\n', "\r\n");
+    assert_eq!(
+        ciphertext_sha256_hex(CIPHERTEXT),
+        ciphertext_sha256_hex(crlf_ct.as_bytes())
     );
 }

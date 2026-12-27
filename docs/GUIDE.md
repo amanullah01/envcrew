@@ -151,7 +151,7 @@ envcrew init --hook
 ```
 
 What this does (100% offline):
-- Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`), creates `.envcrew.toml`, and seeds your key's `SHA256:...` fingerprint into your local out-of-repo trust store (`<CONFIG_DIR>/envcrew/trusted.toml`, `0600` on Unix). *(If you don't have a default SSH key, `envcrew` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
+- Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`), creates `.envcrew.toml` with a freshly generated 26-character random `repo_id`, and seeds your key's `SHA256:...` fingerprint and `repo_id` into your local out-of-repo trust store (`<CONFIG_DIR>/envcrew/trusted.toml`, `0600` on Unix). *(If you don't have a default SSH key, `envcrew` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
 - Updates `.gitignore` so plaintext `.env` and `.env.*` files are never accidentally committed (while allowing `.env.enc` and `.env.example`). In `.gitignore` the last matching rule wins, so if other rules cancel these patterns, `init` moves them to the end. Put a deliberate exception such as `!.env.test` after them; `init` keeps it there and warns about it.
 - Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file (covering non-ASCII paths, case-insensitive `.ENV`, `git mv` renames, and checking that staged `.env*.enc` files are complete `age` armor and that staged `.env*.example` files contain no values), and runs `envcrew scan --staged` as a non-blocking warning when `envcrew` is on `PATH` (printing a single skip notice otherwise). Re-running `envcrew init --hook` idempotently upgrades older hooks. It also works in a subfolder of the repository and in a `git worktree`, which shares the hook of its main repository.
 
@@ -419,12 +419,12 @@ Anyone who can push to the repository knows `prod`'s public keys and could encry
    git add .env.prod.enc .env.prod.enc.sig
    ```
    Add `sign = true` under `[env.prod]` to sign every time without the flag.
-3. On the server, pin who may sign. This is stored outside the repository:
+3. On the server, pin who may sign (which also records the repository's `repo_id` outside the repository):
    ```bash
    envcrew trust --env prod --require-signature --allow-signer aman
    envcrew trust --env prod --status
    ```
-   For stateless CI, set `ENVCREW_ALLOWED_SIGNERS` (comma-separated `SHA256:...` values from `ssh-keygen -lf key.pub`) or pass `--verify-signer <SHA256:...>`. If `file` in `.envcrew.toml` is not the default `.env.prod`, also pass `--file <PATH>`.
+   For stateless CI, set `ENVCREW_ALLOWED_SIGNERS` (comma-separated `SHA256:...` values from `ssh-keygen -lf key.pub`), `ENVCREW_REPO_ID` (the `repo_id` in `.envcrew.toml`), and `ENVCREW_MIN_VERSION` (for example `1`, bumping as new signed versions roll out), or pass `--verify-signer <SHA256:...>`. If `file` in `.envcrew.toml` is not the default `.env.prod`, also pass `--file <PATH>`.
 
 Your own machine also remembers: after you sign or verify an environment once, it requires signatures for it. Then:
 
@@ -432,10 +432,20 @@ Your own machine also remembers: after you sign or verify an environment once, i
 - **A signer rotates their key:** approving the new key stops the old one from signing. Allow the new one with `--allow-signer <alias>`.
 - **Your team stops signing on purpose:** `envcrew trust --env prod --allow-unsigned`.
 
-A signature does not say which repository or version a file belongs to. Someone with push access could restore an older signed `prod` file, or copy one from another repository where the same person signs `prod`. To limit this:
+When `.envcrew.toml` has a `repo_id`, signatures use the `envcrew-v2:<repo-id>:<env>:<n>` format:
 
-- Protect the branch you deploy from, and review every change to `.env*.enc` and `.env*.enc.sig`.
-- If you sign `prod` in several repositories, use a separate signing key for each one. Add it as a recipient, allow only that key on the server, and sign with `envcrew lock --env prod --sign -i <key>`.
+- **Cross-repository replay is blocked:** `.envcrew.toml`'s `repo_id` must match your local `trusted.toml` (or `ENVCREW_REPO_ID` in CI). Legacy `envcrew-v1:<env>` signatures are refused once a `repo_id` is saved/set.
+- **Forks and template copies:** a fork or template copy starts with the original repository's `repo_id`. Run `envcrew init --new-repo-id` to generate a fresh ID (changing only `repo_id`), confirm it on every machine with `envcrew trust`, set the new `ENVCREW_REPO_ID` in CI, and re-sign encrypted files with `envcrew lock --env <ENV> --sign`.
+- **Rollback and branch-collision protection:** `trusted.toml` remembers the highest verified `<n>` and ciphertext SHA-256 per environment, refusing older versions and same-version differing ciphertexts before decryption. `lock --sign` automatically signs with `max(local_verified, current_sig) + 1`.
+- **Recovering older values from Git history:** to revert values permanently, unlock/copy them and re-lock (`envcrew lock --env prod --sign`), which assigns a higher `<n>`. To inspect or recover an older signed commit once without lowering your machine's remembered version, run interactively (without `--force` or CI):
+  ```bash
+  envcrew unlock --env prod --allow-older
+  ```
+- **Resetting a mistakenly high version:** if a broken or untrusted signer created a very high version (note `u64::MAX` is always refused), verify the legitimate current signed file and reset your local remembered version interactively:
+  ```bash
+  envcrew trust --reset-version --env prod
+  ```
+  In stateless CI, update `ENVCREW_MIN_VERSION` to the new floor.
 
 ---
 
@@ -495,11 +505,14 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
    envcrew lock --env prod
    ```
 3. Store the contents of `ci-key.txt` (`AGE-SECRET-KEY-1...`) as an encrypted CI secret (e.g., GitHub Actions secret `ENVCREW_AGE_KEY`), then delete the local `ci-key.txt`.
-4. Decrypt in your workflow:
+4. Decrypt in your workflow (for signed environments, also set `ENVCREW_ALLOWED_SIGNERS`, `ENVCREW_REPO_ID`, and `ENVCREW_MIN_VERSION` from CI variables so stateless runners reject cross-repo replays and rollbacks):
    ```yaml
    - name: Decrypt prod secrets
      env:
        ENVCREW_IDENTITY: ${{ runner.temp }}/envcrew-key.txt
+       ENVCREW_ALLOWED_SIGNERS: ${{ vars.ENVCREW_ALLOWED_SIGNERS }}
+       ENVCREW_REPO_ID: ${{ vars.ENVCREW_REPO_ID }}
+       ENVCREW_MIN_VERSION: ${{ vars.ENVCREW_MIN_VERSION }}
      run: |
        printf '%s\n' "${{ secrets.ENVCREW_AGE_KEY }}" > "$ENVCREW_IDENTITY"
        envcrew unlock --env prod --force
@@ -553,6 +566,11 @@ For CI/CD pipelines (GitHub Actions, GitLab CI, etc.), use a dedicated native `a
 | `these keys are still trusted recipients of ..., but your local trust store has no alias for them` | Your trust store still has records from an old version, which name no alias. One could belong to the person you removed. | Compare the listed fingerprints with the keys you know, and revoke any that should not be trusted with the same command. |
 | `a signature is required but ... is missing` or `not an allowed signer` | Your local policy (or `ENVCREW_ALLOWED_SIGNERS`) requires a signature this file does not have. It may be an unsigned lock, or a forged file. | Check `git log -p -- .env*.enc*`. If the change is legitimate, have an allowed signer run `envcrew lock --env <env> --sign`, or allow the signer with `envcrew trust --env <env> --allow-signer <ALIAS_OR_FP>`. |
 | `signature does not match the ciphertext` | `.env*.enc` and `.env*.enc.sig` come from different locks, usually because only one was committed. | Re-lock with `--sign` and commit both files together. |
+| `refusing legacy v1 signature` or `signature repository ID ... does not match` | Your machine (`trusted.toml`) or CI (`ENVCREW_REPO_ID`) expects a different `repo_id` or `envcrew-v2` signature, or `.envcrew.toml`'s `repo_id` was changed without re-signing. | Check `git log -p .envcrew.toml`. For an intended `repo_id` change (such as `envcrew init --new-repo-id`), confirm with `envcrew trust --env <env>`, update `ENVCREW_REPO_ID` in CI, and re-sign with `envcrew lock --env <env> --sign`. |
+| `REPO ID CHANGED` or `REPO ID REMOVED` in `envcrew trust` | `.envcrew.toml`'s `repo_id` changed or was removed relative to `trusted.toml` (`--yes` never approves this). | Inspect `git log -p .envcrew.toml`. If intentional, run `envcrew trust --env <env>` interactively and type the required ID verbatim. |
+| `signature version ... is older than remembered version` or `... < ENVCREW_MIN_VERSION` | An older `.env*.enc` + `.sig` pair was checked out or replayed (possible rollback). | Check `git log -p -- .env*.enc*`. To restore old values permanently, lock them again (`envcrew lock --sign`). To recover old values once interactively, run `envcrew unlock --env <env> --allow-older` (without `--force` or CI). If the stored version is mistakenly high, run `envcrew trust --reset-version --env <env>` (and update `ENVCREW_MIN_VERSION` in CI). |
+| `signature version ... matches the remembered version, but the ciphertext differs` | Two branches signed the same version `<n>` with different contents (branch-collision equivocation). `--allow-older` does not bypass this. | Check `git log` for the conflicting signed commit. Merge/reconcile the plaintext values and run `envcrew lock --env <env> --sign` so the new file gets a higher version. |
+| `--allow-older cannot be used in CI` / `requires an interactive terminal` / `cannot combine --allow-older with --force` | `--allow-older` is strictly interactive and never lowers the stored minimum version. | Run `envcrew unlock --allow-older` from an interactive local terminal without `--force`, or re-lock the desired values so `<n>` advances. |
 | `cannot sign ... requires an ssh-ed25519 private key` | Signing found an `ssh-rsa` or `age` key. | Pass `-i <path to an ssh-ed25519 key>`; it must be a recipient of the environment. |
 | `... uses ..., not the expected ...` | `.envcrew.toml` names a plaintext file other than the default path, and this machine has no pinned path to compare with. | Check `git log -p .envcrew.toml`. If the path is right, pass `--file <PATH>`. |
 | `... requires signatures, but that directory is now a link to this one` | The project folder was replaced by a symlink since you set the signature policy. This can be an attempt to bypass it. | Check `git log` for the rename. If it is intended, set the policy again in the new folder with `envcrew trust --require-signature --allow-signer <SHA256:...>`, using a fingerprint you got from the signer. |
@@ -632,6 +650,30 @@ Leave `.envcrew.toml`, `.env*.enc`, `.env*.enc.sig` and `.env*.example` in the r
 ## 12. Upgrading to a New Version
 
 Run the [install commands](../README.md#installation) again. The new version replaces the old one. The [changelog](../CHANGELOG.md) lists all changes.
+
+### Upgrading to `envcrew-v2`
+
+Repositories created before `repo_id` and `envcrew-v2:<repo-id>:<env>:<n>` signatures remain opt-in and backward-compatible: existing `envcrew-v1:<env>` signatures continue to verify with a warning until a `repo_id` is saved in `trusted.toml` or set in `ENVCREW_REPO_ID`.
+
+To upgrade an existing repository from `envcrew-v1` to repository-bound and rollback-protected `envcrew-v2` signatures:
+
+1. **Upgrade `envcrew` everywhere first.** Every teammate and CI/deployment runner must run this version (or `v0.6.2` just to get the upgrade message; older versions treat `envcrew-v2` signatures as a replay error). Also run `envcrew init --hook` if you have not yet upgraded your pre-commit hook for `.enc.sig`.
+2. **Generate a `repo_id` in `.envcrew.toml`:**
+   ```bash
+   envcrew init --new-repo-id
+   ```
+   This updates only `repo_id` in `.envcrew.toml`, leaving recipients, environments, and hooks untouched. (Use the same command after forking or copying a template repository.)
+3. **Confirm the new `repo_id` locally and re-sign:**
+   ```bash
+   envcrew trust --env prod
+   envcrew lock --env prod --sign
+   git add .envcrew.toml .env.prod.enc .env.prod.enc.sig
+   git commit -m "chore: upgrade prod secrets to envcrew-v2 signatures"
+   git push
+   ```
+4. **Update teammates and CI:**
+   - Teammates run `git pull` and `envcrew trust --env prod` to pin the new `repo_id` locally (if replacing an older `repo_id`, type the new ID verbatim when prompted).
+   - In CI/CD, set `ENVCREW_REPO_ID` to the new `repo_id` from `.envcrew.toml` and set `ENVCREW_MIN_VERSION=1` (bumping it as new minimum versions are rolled out).
 
 ### Upgrading to `0.6.0`
 

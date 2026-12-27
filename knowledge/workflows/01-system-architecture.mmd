@@ -11,14 +11,14 @@ flowchart TD
     CLI --> CmdTrust["Command: envcrew trust (Wave 7)"]
 
     subgraph Domain["Core Rust Domain Modules (In-Process, Zero Shelling Out)"]
-        Config["src/config.rs (.envcrew.toml Schema, Strict Roles & local_keys)"]
+        Config["src/config.rs (.envcrew.toml Schema, repo_id, Strict Roles & local_keys)"]
         EnvParser["src/env_parser.rs (Lossless LF/CRLF Parser, Stripper & local_keys Merge)"]
         Crypto["src/crypto.rs (age v1 Armor, SSH/age Key Validation & 0600 Writer)"]
-        Signing["src/signing.rs (OpenSSH SSHSIG envcrew-v1:<env> Signing, Wave 8)"]
+        Signing["src/signing.rs (OpenSSH SSHSIG envcrew-v2:<repo-id>:<env>:<n> & v1)"]
         GitHub["src/github.rs (rustls HTTPS Key Fetcher & Filter)"]
         GitGuard["src/git.rs & git_index.rs (Hierarchical ignore Guard, Tracked-File Check & LF Pre-Commit Hook)"]
         Diff["src/diff.rs (Key Drift Comparison & Colored Output)"]
-        Trust["src/trust.rs (Alias-Bound Trust Store v2 & Signer Policy)"]
+        Trust["src/trust.rs (Trust Store v2: Aliases, repo_ids, last_verified & Signer Policy)"]
     end
 
     CmdInit --> Config

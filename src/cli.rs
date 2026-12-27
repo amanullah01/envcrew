@@ -45,6 +45,9 @@ pub enum Commands {
         /// Skip interactive confirmation prompts
         #[arg(short, long)]
         yes: bool,
+        /// Generate a new random repository ID in `.envcrew.toml` (for forks and template copies)
+        #[arg(long)]
+        new_repo_id: bool,
     },
     /// Add a recipient's public key (@github_user, .pub path, or raw key)
     Add {
@@ -126,6 +129,9 @@ pub enum Commands {
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
         #[arg(short, long)]
         yes: bool,
+        /// Reset the remembered rollback version for `--env` to the current signed file's version (interactive only)
+        #[arg(long)]
+        reset_version: bool,
     },
     /// Decrypt .env.enc into local .env
     Unlock {
@@ -144,6 +150,9 @@ pub enum Commands {
         /// Plaintext path `.envcrew.toml` must use (needed with explicit signers when it is not the default `.env` / `.env.<ENV>`)
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
+        /// Allow unlocking a signed file older than the remembered version (interactive only; never lowers the remembered version)
+        #[arg(long)]
+        allow_older: bool,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -207,9 +216,10 @@ mod tests {
                 name,
                 key,
                 yes,
+                new_repo_id,
             } => {
                 assert_eq!(env, "dev");
-                assert!(!hook && !yes);
+                assert!(!hook && !yes && !new_repo_id);
                 assert!(name.is_none() && key.is_none());
             }
             other => panic!("unexpected {other:?}"),
@@ -223,12 +233,17 @@ mod tests {
                 name,
                 key,
                 yes,
+                new_repo_id,
             } => {
                 assert_eq!(env, "prod");
-                assert!(hook && yes);
+                assert!(hook && yes && !new_repo_id);
                 assert_eq!(name.as_deref(), Some("me"));
                 assert_eq!(key.as_deref(), Some("@me"));
             }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["envcrew", "init", "--new-repo-id"]) {
+            Commands::Init { new_repo_id, .. } => assert!(new_repo_id),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -387,12 +402,13 @@ mod tests {
                 allow_signers,
                 allow_unsigned,
                 yes,
+                reset_version,
             } => {
                 assert_eq!(env, "dev");
                 assert!(!status);
                 assert!(revoke.is_none());
                 assert!(!require_signature && allow_signers.is_empty() && !allow_unsigned);
-                assert!(!yes);
+                assert!(!yes && !reset_version);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -410,6 +426,7 @@ mod tests {
             "aman",
             "--allow-signer",
             "bob",
+            "--reset-version",
         ]) {
             Commands::Trust {
                 env,
@@ -419,13 +436,14 @@ mod tests {
                 allow_signers,
                 allow_unsigned,
                 yes,
+                reset_version,
             } => {
                 assert_eq!(env, "prod");
                 assert!(status);
                 assert_eq!(revoke.as_deref(), Some("alice"));
                 assert!(require_signature && !allow_unsigned);
                 assert_eq!(allow_signers, vec!["aman", "bob"]);
-                assert!(yes);
+                assert!(yes && reset_version);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -441,6 +459,7 @@ mod tests {
             "--force",
             "--verify-signer",
             "SHA256:a",
+            "--allow-older",
         ]) {
             Commands::Unlock {
                 env,
@@ -448,12 +467,14 @@ mod tests {
                 force,
                 verify_signers,
                 file,
+                allow_older,
             } => {
                 assert_eq!(env, "dev");
                 assert_eq!(identity, Some(PathBuf::from("/tmp/key")));
                 assert!(force);
                 assert_eq!(verify_signers, vec!["SHA256:a"]);
                 assert!(file.is_none());
+                assert!(allow_older);
             }
             other => panic!("unexpected {other:?}"),
         }

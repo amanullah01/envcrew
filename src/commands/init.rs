@@ -23,8 +23,100 @@ pub fn run(
     key: Option<String>,
     yes: bool,
 ) -> Result<()> {
+    run_with_new_repo_id(env, hook, name, key, yes, false)
+}
+
+/// Execute `envcrew init` (or `envcrew init --new-repo-id`) in the current
+/// working directory.
+pub fn run_with_new_repo_id(
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+    new_repo_id: bool,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in(&cwd, env, hook, name, key, yes)
+    let home_dir = dirs::home_dir();
+    run_in_with_options(
+        &cwd,
+        home_dir.as_deref(),
+        None,
+        env,
+        hook,
+        name,
+        key,
+        yes,
+        new_repo_id,
+    )
+}
+
+/// Execute `envcrew init` against an explicit repository root, optional home
+/// directory, and optional config directory, supporting `--new-repo-id`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_options(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    env: String,
+    hook: bool,
+    name: Option<String>,
+    key: Option<String>,
+    yes: bool,
+    new_repo_id: bool,
+) -> Result<()> {
+    if new_repo_id {
+        if hook || key.is_some() || name.is_some() {
+            bail!("cannot combine `--new-repo-id` with `--hook`, `--key`, or `--name`");
+        }
+        return run_new_repo_id_in(repo_root, config_dir);
+    }
+    run_in_with_home_and_config(repo_root, home_dir, config_dir, env, hook, name, key, yes)
+}
+
+/// Execute `envcrew init --new-repo-id` against an explicit repository root.
+pub fn run_new_repo_id_in(repo_root: &Path, config_dir: Option<&Path>) -> Result<()> {
+    let mut stdout = anstream::stdout();
+    run_new_repo_id_in_with_io(repo_root, config_dir, &mut stdout)
+}
+
+/// Deterministic, testable implementation of `envcrew init --new-repo-id`.
+pub fn run_new_repo_id_in_with_io<W: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    stdout: &mut W,
+) -> Result<()> {
+    let config_path = EnvcrewConfig::path_in(repo_root);
+    check_repo_target_safe(repo_root, &config_path)?;
+    // Fail fast if `.envcrew.toml` is missing or invalid before taking ConfigLock.
+    let _ = EnvcrewConfig::load_from_dir(repo_root)?;
+    let _config_lock = trust::ConfigLock::acquire(repo_root, config_dir)?;
+    let mut config = EnvcrewConfig::load_from_dir(repo_root)?;
+    let new_id = config::generate_repo_id();
+    config.repo_id = Some(new_id.clone());
+    config
+        .save_to_dir(repo_root)
+        .context("failed to write `.envcrew.toml`")?;
+
+    writeln!(
+        stdout,
+        "{} generated new `repo_id` in `.envcrew.toml`: {new_id}",
+        "ok:".green().bold()
+    )?;
+    writeln!(stdout, "  next steps:")?;
+    writeln!(
+        stdout,
+        "    1. sign encrypted files again: `envcrew lock --sign` (or `envcrew lock --env <ENV> --sign`)"
+    )?;
+    writeln!(
+        stdout,
+        "    2. confirm the new ID on every machine: `envcrew trust` (or `envcrew trust --env <ENV>`)"
+    )?;
+    writeln!(
+        stdout,
+        "    3. update CI with the new value: `ENVCREW_REPO_ID={new_id}`"
+    )?;
+    Ok(())
 }
 
 /// Execute `envcrew init` against an explicit repository root using the
@@ -171,6 +263,7 @@ fn run_in_with_io<R: BufRead>(
     // The key prompt is over. Lock, then check again against the config as it is
     // now: another command may have changed or created it in the meantime.
     let _config_lock = trust::ConfigLock::acquire(repo_root, config_dir)?;
+    let config_existed = fs::symlink_metadata(&config_path).is_ok();
     let mut config = load_init_config(repo_root, &config_path, &env)?;
     if is_initialized(&config, &env) {
         return finish_already_initialized(
@@ -193,6 +286,14 @@ fn run_in_with_io<R: BufRead>(
 
     let binding = [(alias.clone(), fingerprint.clone())];
     super::ensure_local_bindings_unchanged(repo_root, &env, &binding, config_dir)?;
+
+    let generated_repo_id = if !config_existed {
+        let id = config::generate_repo_id();
+        config.repo_id = Some(id.clone());
+        Some(id)
+    } else {
+        None
+    };
 
     config
         .upsert_recipient(&env, &alias, raw_key.trim())
@@ -217,12 +318,17 @@ fn run_in_with_io<R: BufRead>(
         config_dir,
     )
     .with_context(|| super::unrecorded_message(&env))?;
+    if let Some(ref repo_id) = generated_repo_id {
+        trust::record_trusted_repo_id(repo_root, repo_id, config_dir)
+            .with_context(|| super::unrecorded_message(&env))?;
+    }
 
     let gitignore_status = update_gitignore(repo_root, &profile.file)?;
     let hook_status = install_hook(hook_plan.as_ref(), home_dir)?;
 
     print_initialized_summary(
         &env,
+        config.repo_id.as_deref(),
         &alias,
         validated.kind_label(),
         &fingerprint,
@@ -547,6 +653,7 @@ fn print_already_initialized(
 
 fn print_initialized_summary(
     env: &str,
+    repo_id: Option<&str>,
     alias: &str,
     key_kind: &str,
     fingerprint: &str,
@@ -557,6 +664,9 @@ fn print_initialized_summary(
         "{} initialized `envcrew` for environment `{env}`",
         "ok:".green().bold()
     );
+    if let Some(id) = repo_id {
+        println!("  repo_id:   {id}");
+    }
     println!("  recipient: {alias} ({key_kind}, {fingerprint})");
     print_guardrail_status(gitignore, hook);
     if env == "dev" {
@@ -947,5 +1057,94 @@ mod tests {
         .expect_err("must reject symlinked .env");
         assert!(err.to_string().contains("unsafe repository target"));
         assert!(!EnvcrewConfig::path_in(repo.path()).exists());
+    }
+
+    #[test]
+    fn init_generates_and_preserves_repo_id_and_new_repo_id_rotates_only_id() {
+        let (repo, home) = setup_repo_and_home();
+        let cfg_dir = TempDir::new().expect("cfg");
+        let key = test_age_recipient();
+
+        run_in_with_home_and_config(
+            repo.path(),
+            Some(home.path()),
+            Some(cfg_dir.path()),
+            "prod".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some(key.clone()),
+            true,
+        )
+        .expect("fresh init");
+
+        let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        let first_id = cfg.repo_id.clone().expect("repo_id generated");
+        config::validate_repo_id(&first_id).expect("valid repo_id");
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("trusted"),
+            Some(first_id.clone())
+        );
+
+        // `init --new-repo-id` ignores default `--env dev` even when only `[env.prod]` exists.
+        let mut out = Vec::new();
+        run_new_repo_id_in_with_io(repo.path(), Some(cfg_dir.path()), &mut out)
+            .expect("--new-repo-id succeeds without dev env");
+        let out_str = String::from_utf8(out).expect("utf8");
+        let rotated = EnvcrewConfig::load_from_dir(repo.path()).expect("reload");
+        let second_id = rotated.repo_id.clone().expect("rotated repo_id");
+        assert_ne!(second_id, first_id);
+        assert_eq!(rotated.recipients, cfg.recipients);
+        assert_eq!(rotated.env, cfg.env);
+        assert!(out_str.contains(&second_id));
+        assert!(out_str.contains("envcrew lock --sign"));
+        assert!(out_str.contains("envcrew trust"));
+        assert!(out_str.contains(&format!("ENVCREW_REPO_ID={second_id}")));
+        // Does NOT auto-trust the rotated repo_id.
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("trusted"),
+            Some(first_id)
+        );
+    }
+
+    #[test]
+    fn init_on_existing_config_preserves_none_repo_id_and_rejects_new_repo_id_conflicts() {
+        let (repo, home) = setup_repo_and_home();
+        let cfg_dir = TempDir::new().expect("cfg");
+        let key = test_age_recipient();
+        let mut cfg = EnvcrewConfig::default();
+        cfg.upsert_recipient("prod", "alice", &key).expect("upsert");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        run_in_with_home_and_config(
+            repo.path(),
+            Some(home.path()),
+            Some(cfg_dir.path()),
+            "dev".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some(key),
+            true,
+        )
+        .expect("init on existing config");
+        let after = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+        assert_eq!(after.repo_id, None);
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("trusted"),
+            None
+        );
+
+        let err = run_in_with_options(
+            repo.path(),
+            Some(home.path()),
+            Some(cfg_dir.path()),
+            "dev".to_string(),
+            true,
+            None,
+            None,
+            false,
+            true,
+        )
+        .expect_err("--new-repo-id + --hook must fail");
+        assert!(err.to_string().contains("cannot combine"));
     }
 }

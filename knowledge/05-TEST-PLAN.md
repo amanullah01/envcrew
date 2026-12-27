@@ -1,9 +1,9 @@
-# Master Test Plan & Automated Verification Matrix — `envcrew` (v0.1 – v0.4)
+# Master Test Plan & Automated Verification Matrix — `envcrew` (v0.1 – v0.7)
 
 > **Document ID:** `DOC-TEST-05`
-> **Version:** `1.2.0`
-> **Total Tracked Test Cases:** `71` (`TC-01-01` – `TC-19-06`)
-> **Test Cases Passed:** `71 / 71` (`TC-01-01`..`TC-19-06` `PASSED`; `TC-19-06` local Linux gate passed, multi-OS CI runs on PR)
+> **Version:** `1.3.0`
+> **Total Tracked Test Cases:** `81` (`TC-01-01` – `TC-19-06` [71] + `#91` / `#106` regression cases `TC-91-01` – `TC-91-05` & `TC-106-01` – `TC-106-05` [10])
+> **Test Cases Passed:** `81 / 81` (`TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, and `TC-106-01`..`TC-106-05` `PASSED`; local Gate 1 & Gate 2 passed, multi-OS CI runs on PR)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -30,14 +30,14 @@
 
 | Invariant ID | Security Guarantee | Verified By Test Case IDs |
 | :--- | :--- | :--- |
-| `INV-SEC-01` | Zero custom crypto (`age` crate with `ssh` & `armor` + RustCrypto `ssh-key` `SSHSIG` exclusively) | `TC-04-02`, `TC-04-03`, `TC-09-04`, `TC-16-01` |
+| `INV-SEC-01` | Zero custom crypto (`age` crate with `ssh` & `armor` + RustCrypto `ssh-key` `SSHSIG` exclusively) | `TC-04-02`, `TC-04-03`, `TC-09-04`, `TC-16-01`, `TC-91-01`, `TC-106-01` |
 | `INV-SEC-02` | Strict recipient allowlist (`age1`, `ssh-ed25519`, `ssh-rsa`; reject `age1plugin`, `ecdsa-*`, `sk-*`; warn on `ssh-rsa`) | `TC-04-01`, `TC-06-01`, `TC-06-03`, `TC-09-04`, `TC-15-03` |
-| `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03` |
+| `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03`, `TC-91-01..05`, `TC-106-01..05` |
 | `INV-SEC-04` | No shelling out (`std::process::Command` prohibited in `src/`) | `TC-09-04`, `TC-14-02`, `TC-16-01` + GitHub CI `rust-lint-and-security` |
-| `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` & `trusted.toml` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05`, `TC-13-02`, `TC-15-01` |
-| `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03` + GitHub CI `repo-guardrails` |
+| `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` & `trusted.toml` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05`, `TC-13-02`, `TC-15-01`, `TC-91-01`, `TC-106-01` |
+| `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03`, `TC-91-02`, `TC-106-01` + GitHub CI `repo-guardrails` |
 | `INV-SEC-07` | Zero telemetry or background network requests | `TC-09-04` |
-| `INV-SEC-08` | Zero plaintext secret values leaked in errors, diffs, `Debug` output, `local_keys` merges, or `.env.example` | `TC-03-03`, `TC-03-04`, `TC-08-02`, `TC-09-04`, `TC-12-01..02`, `TC-17-01..02` |
+| `INV-SEC-08` | Zero plaintext secret values leaked in errors, diffs, `Debug` output, `local_keys` merges, or `.env.example` | `TC-03-03`, `TC-03-04`, `TC-08-02`, `TC-09-04`, `TC-12-01..02`, `TC-17-01..02`, `TC-91-04` |
 
 ---
 
@@ -244,3 +244,20 @@
 | `TC-19-04` | CLI (`scan_cli.rs`) | `envcrew scan` command | Run `scan`, `scan --env prod`, `scan --staged`, `scan --ci` in a repository with planted secrets (plus untracked & `skip-worktree` files under `--staged`, and a corrupt `.git/index`); add `envcrew:allow` on one line and a `.envcrewscanignore` pattern; run outside a Git repository (plain vs `--staged`) and without `.envcrew.toml`; use a file name with control characters | Exit `0` with findings (warning only); `--staged` limits to index-staged paths (excluding untracked and `skip-worktree` entries) and exits `1` (`NotAGitRepository`) outside Git or on corrupt `.git/index`; `--env` limits values and names; allowlisted lines and paths are skipped; methods 3a/3b work without `.envcrew.toml`; hostile names are escaped; no planted value appears in `stdout` or `stderr`; no network access | `PASSED` |
 | `TC-19-05` | CLI (`init_cli.rs`, `cli_integration.rs`, `hook_cli.rs`) | Pre-commit hook scan | Commit a staged file with a planted secret with `envcrew` on `PATH`, then without it; commit plaintext `.env` (existing block); upgrade a hook written by `0.6.x` | With `envcrew`: warning printed, commit succeeds; without: one skip line, commit succeeds; existing plaintext block still exits `1`; old hook upgraded idempotently, LF only, `0o755` on Unix | `PASSED` |
 | `TC-19-06` | Multi-OS GitHub CI | Full Wave 1–10 regression matrix | Run `fmt`, `clippy -D warnings`, `cargo audit`, `cargo test --all-targets --all-features --locked` and `cargo build --release --locked` on Linux, macOS and Windows | `TC-01-01`..`TC-19-06` pass (Linux local gate passed; multi-OS CI verified on PR) | `PASSED` |
+
+---
+
+### 3.20 Issues #91 & #106 — `envcrew-v2` Repository-Bound Signatures & Rollback Protection
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-91-01` | Unit & E2E (`signing.rs`, `unlock`, `lock`) | Cross-repository replay refusal (`#91`) | Sign `.env.prod.enc` + `.sig` in Repo A with `envcrew-v2:<repoA>:prod:1`, then copy both files into Repo B (same signer & `prod` env) and run `unlock` under local `trusted.toml` and stateless `ENVCREW_REPO_ID` | `unlock` fails before decryption with `RepoIdMismatch`; plaintext `.env.prod` remains untouched; `staging` -> `prod` replay remains refused | `PASSED` |
+| `TC-91-02` | E2E (`unlock`, `lock --sign`) | `.envcrew.toml` `repo_id` tampering & `lock --sign` mismatch (`#91`) | Edit `repo_id` in Repo B's `.envcrew.toml` to Repo A's `repo_id` and run `unlock` (with `trusted.toml` and `ENVCREW_REPO_ID`) and `lock --sign` | Both `unlock` and `lock --sign` refuse before decryption or signing, leaving `.env.prod` and `.env.prod.enc` unchanged | `PASSED` |
+| `TC-91-03` | E2E (`unlock`) | Legacy `envcrew-v1` transition & untrusted `repo_id` warning (`#91`) | Unlock `envcrew-v1:prod` without a trusted `repo_id`, then save `repo_id` in `trusted.toml` (or set `ENVCREW_REPO_ID`) and unlock `envcrew-v1:prod` again | Without trusted `repo_id`: verifies with warning and `unlock` never writes `repo_id` to `trusted.toml`. With trusted `repo_id`: refuses `v1` signature (`LegacySignatureRefused`) before decryption | `PASSED` |
+| `TC-91-04` | Unit & CLI (`config.rs`, `trust.rs`, `signing.rs`) | Strict 26-char `repo_id` format & `NewerFormat` (`v3+`) validation (`#91`) | Supply `repo_id` with `:`, `-`, whitespace, control chars, or length `25` / `27` in `.envcrew.toml`, `trusted.toml`, `ENVCREW_REPO_ID`, and `envcrew-v2:` signatures; test `envcrew-v3:...` signature | Invalid `repo_id` rejected everywhere with escaped output (`INV-SEC-08`); `envcrew-v3:...` returns `NewerFormat { found: 3, supported: 2 }` with upgrade link | `PASSED` |
+| `TC-91-05` | CLI (`init --new-repo-id`, `trust`, multi-project) | Fork/template `repo_id` rotation & multi-project isolation (`#91`) | Run `init --new-repo-id`, run `trust` (`--yes` vs verbatim typed ID on `REPO ID CHANGED`/`REMOVED`), verify pre-rotation `.sig` is refused, and test two `.envcrew.toml` projects in one Git repo | `init --new-repo-id` changes only `repo_id` and prints re-sign/`trust`/`ENVCREW_REPO_ID` steps; `trust` refuses `--yes` on `Changed`/`Removed` and clears `last_verified`; multi-project dirs remain isolated | `PASSED` |
+| `TC-106-01` | E2E (`lock --sign`, `unlock`) | Rollback & tampered `<n>` refusal (`#106`) | Verify `n = 2` on `unlock`, then copy `n = 1` pair and run `unlock`; tamper `<n>` in `.sig` without re-signing | Rollback (`n = 1`) and tampered `<n>` are both refused before decryption; plaintext `.env.prod` remains untouched | `PASSED` |
+| `TC-106-02` | E2E (`lock --sign`, `unlock`) | First unlock & monotonic `max(local, sig) + 1` (`#106`) | Unlock `n = k` on fresh machine, pull `n = k + 1` signed by teammate, then run `lock --sign` | Fresh machine accepts `n = k` and records `last_verified`; after pulling `k + 1`, `lock --sign` writes `n = k + 2` | `PASSED` |
+| `TC-106-03` | E2E (`unlock`) | Branch-collision equivocation (`n == stored` with different hash) (`#106`) | Sign two distinct ciphertexts for the same `(repo_id, env, n)`; unlock first, then attempt unlock (with and without `--allow-older`) on second; also re-unlock identical ciphertext | Same version with different `ciphertext_sha256` is refused before decryption even with `--allow-older`; identical ciphertext succeeds | `PASSED` |
+| `TC-106-04` | CLI (`unlock --allow-older`, `ENVCREW_MIN_VERSION`) | Interactive `--allow-older` & CI `ENVCREW_MIN_VERSION` enforcement (`#106`) | Run `unlock --allow-older` with `--force`, with `CI=true`, with non-TTY stdin, and interactively; run `unlock` with `ENVCREW_MIN_VERSION` unset, invalid (`0`, `""`, `abc`, `u64::MAX`), `< min_v` / `v1`, and `>= min_v` | `--allow-older` fails on `--force`/CI/non-TTY and succeeds interactively without lowering `last_verified.version`; `ENVCREW_MIN_VERSION` fails closed on invalid/`v1`/`< min_v` and warns when unset | `PASSED` |
+| `TC-106-05` | CLI & Unit (`trust --reset-version`, `u64::MAX`) | Interactive version reset & `u64::MAX` overflow refusal (`#106`) | Run `trust --reset-version --env prod` with `--yes`, declined `[y/N]`, and confirmed `y`; test `u64::MAX` in `lock --sign`, `.sig`, and `trusted.toml` | `--reset-version` refuses `--yes`/decline and resets `last_verified` only after verifying current `.sig` and interactive confirmation; `u64::MAX` is refused everywhere | `PASSED` |

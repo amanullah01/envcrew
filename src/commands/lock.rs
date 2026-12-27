@@ -3,6 +3,7 @@
 //! and lossless `.env.example` synchronization (`FEAT-07` / `TASK-07-01`).
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -219,6 +220,37 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
+    let env_repo_id = std::env::var_os(signing::ENVCREW_REPO_ID_VAR);
+    run_in_with_io_and_all_options(
+        repo_root,
+        config_dir,
+        env_repo_id.as_deref(),
+        env,
+        yes,
+        trust_fingerprints,
+        example_options,
+        signing_options,
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with_io_and_all_options<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env_repo_id_os: Option<&OsStr>,
+    env: &str,
+    yes: bool,
+    trust_fingerprints: &[String],
+    example_options: ExampleOptions,
+    signing_options: SigningOptions<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    let env_repo_id = signing::parse_repo_id_env(env_repo_id_os)?;
     let (config, config_text) = EnvcrewConfig::load_from_dir_with_text(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
@@ -280,6 +312,47 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
     } else {
         super::warn_if_tracked(&paths.file, &profile.file, stderr)?;
+    }
+
+    let local_repo_id = if should_sign {
+        trust::load_trusted_repo_id(repo_root, config_dir)
+            .context("failed to read trusted `repo_id` from local trust store")?
+    } else {
+        None
+    };
+    let trusted_repo_id = env_repo_id.as_deref().or(local_repo_id.as_deref());
+    let use_local_version_state =
+        env_repo_id.is_none() || local_repo_id.as_deref() == env_repo_id.as_deref();
+    let mut needs_repo_id_approval = false;
+    if should_sign {
+        match (trusted_repo_id, config.repo_id.as_deref()) {
+            (Some(trusted), None) => {
+                bail!(
+                    "refusing to sign `{env}`: `.envcrew.toml` has no `repo_id`, but trusted ID is `{trusted}`"
+                );
+            }
+            (Some(trusted), Some(cfg_id)) if cfg_id != trusted => {
+                bail!(
+                    "refusing to sign `{env}`: `.envcrew.toml` `repo_id` `{cfg_id}` differs from trusted `{trusted}`; run `envcrew trust --env={env}` if this change is intended"
+                );
+            }
+            (None, Some(cfg_id)) => {
+                if yes {
+                    bail!(
+                        "aborted — untrusted `repo_id` `{cfg_id}` in `.envcrew.toml`; `--yes` never auto-trusts a new `repo_id` (run `envcrew trust --env={env}` first)"
+                    );
+                }
+                needs_repo_id_approval = true;
+            }
+            (None, None) => {
+                writeln!(
+                    stderr,
+                    "{} `.envcrew.toml` has no `repo_id`; signing with legacy `envcrew-v1:{env}` without repository binding or rollback protection (run `envcrew init --new-repo-id` to upgrade to `envcrew-v2`)",
+                    "warning:".yellow().bold()
+                )?;
+            }
+            (Some(_), Some(_)) => {}
+        }
     }
 
     let plaintext = match fs::read(&paths.file) {
@@ -397,9 +470,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         )?;
     }
 
-    let report = trust::audit_env_trust(
+    let report = trust::audit_env_trust_with_repo_id(
         repo_root,
         env,
+        config.repo_id.as_deref(),
         &alias_fingerprints,
         (&profile.file, &profile.encrypted),
         config_dir,
@@ -636,9 +710,88 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    let newly_approved_repo_id = if needs_repo_id_approval {
+        if let Some(cfg_id) = config.repo_id.as_deref() {
+            write!(
+                stdout,
+                "Trust repo_id `{cfg_id}` for this repository? [y/N]: "
+            )?;
+            stdout.flush()?;
+
+            let mut answer = String::new();
+            let bytes_read = reader
+                .read_line(&mut answer)
+                .context("failed to read confirmation from stdin")?;
+            let approved = bytes_read > 0
+                && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+            if !approved {
+                bail!("aborted — `repo_id` `{cfg_id}` in `.envcrew.toml` was not approved");
+            }
+            Some(cfg_id)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     if signing_options.expected_file.is_some() || (should_sign && report.pinned_file.is_none()) {
         super::ensure_expected_file("lock", env, &profile.file, signing_options.expected_file)?;
     }
+
+    let next_v_to_sign = if should_sign {
+        if let Some(cfg_id) = config.repo_id.as_deref() {
+            let local_v = if use_local_version_state {
+                report.last_verified_version
+            } else {
+                None
+            };
+            let sig_v = match fs::symlink_metadata(&signature_path) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        bail!(
+                            "refusing to read signature through symlink `{}`",
+                            signature_path.display()
+                        );
+                    }
+                    let sig_bytes = fs::read(&signature_path).with_context(|| {
+                        format!(
+                            "failed to read existing signature `{}`",
+                            signature_path.display()
+                        )
+                    })?;
+                    signing::read_v2_signature_version(&sig_bytes, cfg_id, env).with_context(
+                        || {
+                            format!(
+                                "cannot inspect existing signature `{}` before signing",
+                                signature_path.display()
+                            )
+                        },
+                    )?
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!(
+                            "failed to inspect existing signature `{}`",
+                            signature_path.display()
+                        )
+                    });
+                }
+            };
+            let base = local_v.unwrap_or(0).max(sig_v.unwrap_or(0));
+            if base >= signing::MAX_SIGNATURE_VERSION {
+                bail!(
+                    "refusing to sign `{env}`: signature version would reach `u64::MAX`; run `envcrew trust --reset-version --env={env}` if the local record is invalid"
+                );
+            }
+            Some(base + 1)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     // Only a signed lock ever touches a private key. Load it after every trust
     // gate and before any write, so failures leave the repository unchanged.
@@ -676,7 +829,10 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
     let signature_required = report.require_signature || !report.allowed_signers.is_empty();
     let signature = signer
         .as_ref()
-        .map(|signer| signer.sign(env, armored.as_bytes()))
+        .map(|signer| match (config.repo_id.as_deref(), next_v_to_sign) {
+            (Some(cfg_id), Some(next_v)) => signer.sign_v2(cfg_id, env, next_v, armored.as_bytes()),
+            _ => signer.sign(env, armored.as_bytes()),
+        })
         .transpose()?;
 
     let example = match (&paths.example, &example_text) {
@@ -773,6 +929,17 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
         trust::tighten_signer_policy(repo_root, env, true, &signers, config_dir)
             .context("failed to record signer policy in local trust store")?;
     }
+    if let Some(cfg_id) = newly_approved_repo_id {
+        trust::record_trusted_repo_id(repo_root, cfg_id, config_dir)
+            .context("failed to record approved `repo_id` in local trust store")?;
+    }
+    if let (Some(_), Some(next_v)) = (&signer, next_v_to_sign) {
+        if use_local_version_state {
+            let ct_sha256 = signing::ciphertext_sha256_hex(armored.as_bytes());
+            trust::record_verified_version(repo_root, env, next_v, &ct_sha256, config_dir)
+                .context("failed to record signed version in local trust store")?;
+        }
+    }
 
     writeln!(
         stdout,
@@ -785,12 +952,21 @@ pub fn run_in_with_io_and_signing_options<R: BufRead, W: Write, E: Write>(
             .iter()
             .find(|(_, fp)| fp == fingerprint)
             .map_or("unknown", |(alias, _)| alias.as_str());
-        writeln!(
-            stdout,
-            "Signed `{env}` -> `{}` by {} ({fingerprint})",
-            signature_path.display(),
-            super::listed_alias(alias)
-        )?;
+        if let Some(next_v) = next_v_to_sign {
+            writeln!(
+                stdout,
+                "Signed `{env}` -> `{}` (v2, #{next_v}) by {} ({fingerprint})",
+                signature_path.display(),
+                super::listed_alias(alias)
+            )?;
+        } else {
+            writeln!(
+                stdout,
+                "Signed `{env}` -> `{}` by {} ({fingerprint})",
+                signature_path.display(),
+                super::listed_alias(alias)
+            )?;
+        }
         let policy = trust::load_signer_policy(repo_root, env, config_dir)
             .context("failed to read local trust store")?;
         if !policy.allowed_signers.contains(fingerprint) {
@@ -1500,5 +1676,146 @@ mod tests {
         // --yes acknowledges Removed.
         run_in_with_options(dir.path(), Some(cfg_dir.path()), "dev", true)
             .expect("--yes acknowledges Removed");
+    }
+
+    #[test]
+    fn lock_sign_v2_monotonic_and_repo_id_mismatch_refused() {
+        let dir = TempDir::new().expect("repo");
+        let cfg_dir = TempDir::new().expect("cfg");
+        let key_dir = TempDir::new().expect("keys");
+
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[22u8; 32]);
+        let priv_key = ssh_key::PrivateKey::from(kp);
+        let pub_key = priv_key.public_key().to_openssh().expect("pub");
+        let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
+        let priv_path = key_dir.path().join("id_ed25519");
+        fs::write(
+            &priv_path,
+            priv_key
+                .to_openssh(ssh_key::LineEnding::LF)
+                .expect("pem")
+                .as_str(),
+        )
+        .expect("write priv");
+
+        let repo_id = crate::config::generate_repo_id();
+        let other_id = crate::config::generate_repo_id();
+        let mut cfg = EnvcrewConfig {
+            repo_id: Some(repo_id.clone()),
+            ..EnvcrewConfig::default()
+        };
+        cfg.upsert_recipient("dev", "alice", &pub_key)
+            .expect("upsert");
+        cfg.save_to_dir(dir.path()).expect("save");
+        fs::write(dir.path().join(".env"), "API=one\n").expect("write .env");
+
+        trust::record_trusted_env(
+            dir.path(),
+            "dev",
+            &[("alice".to_string(), fp)],
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("seed env");
+
+        // `--yes` refuses untrusted repo_id when signing.
+        let err_untrusted = run_in_with_io_and_all_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            None,
+            "dev",
+            true,
+            &[],
+            ExampleOptions::default(),
+            SigningOptions {
+                sign: true,
+                identity: Some(&priv_path),
+                expected_file: None,
+            },
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("--yes must refuse untrusted repo_id");
+        assert!(err_untrusted.to_string().contains("untrusted `repo_id`"));
+
+        // Interactive approval trusts repo_id and signs v2 #1.
+        let mut out = Vec::new();
+        run_in_with_io_and_all_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            None,
+            "dev",
+            false,
+            &[],
+            ExampleOptions::default(),
+            SigningOptions {
+                sign: true,
+                identity: Some(&priv_path),
+                expected_file: None,
+            },
+            &mut Cursor::new(b"y\n"),
+            &mut out,
+            &mut Vec::new(),
+        )
+        .expect("interactive approval + lock --sign succeeds");
+        let out_str = String::from_utf8(out).expect("utf8");
+        assert!(out_str.contains("(v2, #1)"), "{out_str}");
+        assert_eq!(
+            trust::load_trusted_repo_id(dir.path(), Some(cfg_dir.path())).expect("load"),
+            Some(repo_id.clone())
+        );
+        assert_eq!(
+            trust::load_verified_version(dir.path(), "dev", Some(cfg_dir.path()))
+                .expect("load")
+                .expect("lv")
+                .version,
+            1
+        );
+
+        // Next lock signs v2 #2.
+        let mut out = Vec::new();
+        run_in_with_io_and_all_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            None,
+            "dev",
+            true,
+            &[],
+            ExampleOptions::default(),
+            SigningOptions {
+                sign: true,
+                identity: Some(&priv_path),
+                expected_file: None,
+            },
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut Vec::new(),
+        )
+        .expect("second lock --sign succeeds");
+        assert!(String::from_utf8(out).expect("utf8").contains("(v2, #2)"));
+
+        // Tampering repo_id in `.envcrew.toml` refuses lock --sign.
+        cfg.repo_id = Some(other_id.clone());
+        cfg.save_to_dir(dir.path()).expect("save tampered");
+        let err_mismatch = run_in_with_io_and_all_options(
+            dir.path(),
+            Some(cfg_dir.path()),
+            None,
+            "dev",
+            false,
+            &[],
+            ExampleOptions::default(),
+            SigningOptions {
+                sign: true,
+                identity: Some(&priv_path),
+                expected_file: None,
+            },
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("mismatched repo_id must refuse lock --sign");
+        assert!(err_mismatch.to_string().contains("differs from trusted"));
     }
 }

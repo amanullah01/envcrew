@@ -676,6 +676,7 @@ dependencies = [
  "dirs",
  "owo-colors",
  "predicates",
+ "rand",
  "regex",
  "reqwest",
  "rpassword",

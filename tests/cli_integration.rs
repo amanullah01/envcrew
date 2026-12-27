@@ -338,7 +338,11 @@ fn tc_09_01_newer_config_version_asks_to_upgrade_and_changes_nothing() {
     // A future schema with a setting this build does not know.
     fs::write(
         &config_path,
-        config.replacen("version = 1\n", "version = 2\nrepo_id = \"0123\"\n", 1),
+        config.replacen(
+            "version = 1\n",
+            "version = 2\nfuture_setting = \"0123\"\n",
+            1,
+        ),
     )
     .expect("write newer config");
 
