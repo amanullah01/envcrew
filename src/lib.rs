@@ -20,6 +20,7 @@ pub mod git_config;
 pub mod git_index;
 pub mod github;
 pub mod gitignore;
+pub mod scan;
 pub mod signing;
 pub mod trust;
 
@@ -105,6 +106,7 @@ pub fn run(cli: Cli) -> Result<()> {
             file.as_deref(),
         ),
         Commands::Check { env, ci } => commands::check::run(env, ci),
+        Commands::Scan { env, staged, ci } => commands::scan::run(env, staged, ci),
     }
 }
 

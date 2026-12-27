@@ -698,6 +698,189 @@ pub fn extract_keys(input: &str) -> Result<Vec<String>, EnvParseError> {
     Ok(parse_env(input)?.keys())
 }
 
+/// Extract `(key, Zeroizing<value>)` pairs from a `.env` document for Method 1 scanning.
+///
+/// Accepts UTF-8 BOM, LF, CRLF, and lone CR; handles `export ` prefixes, single-quoted
+/// (`'...'`), double-quoted (`"..."` with `\"`, `\\`, `\n`, `\r`, `\t` unescaping),
+/// single-line backtick-quoted (`` `...` ``), and unquoted values (stripping trailing
+/// horizontal-whitespace + `# comment` and trimming horizontal whitespace).
+/// Rejects malformed syntax via `EnvParseError` (which never stores values, `INV-SEC-08`).
+pub(crate) fn extract_key_values(
+    input: &str,
+) -> Result<Vec<(String, Zeroizing<String>)>, EnvParseError> {
+    let normalized = normalize_input(input);
+    let bytes = normalized.as_bytes();
+
+    let mut entries = Vec::new();
+    let mut pos = 0usize;
+    let mut line = 1usize;
+
+    while pos < bytes.len() {
+        let start_line = line;
+        let line_end = find_line_end(bytes, pos);
+        let line_str = &normalized[pos..line_end];
+
+        if line_str.trim().is_empty() {
+            pos = advance_past_line(bytes, line_end, &mut line);
+            continue;
+        }
+
+        let ws_end = count_horizontal_ws(line_str.as_bytes());
+        let rest = &line_str[ws_end..];
+
+        if rest.starts_with('#') {
+            if parse_commented_assignment(rest).is_some() {
+                let item_end = commented_value_end(&normalized, line_end, rest);
+                line += normalized[line_end..item_end].matches('\n').count();
+                pos = advance_past_line(bytes, item_end, &mut line);
+            } else {
+                pos = advance_past_line(bytes, line_end, &mut line);
+            }
+            continue;
+        }
+
+        let (_, export_len) = strip_export_prefix(rest);
+        let after_export = &rest[export_len..];
+        let Some(eq_rel) = after_export.find('=') else {
+            return Err(EnvParseError::MissingEquals { line: start_line });
+        };
+
+        let raw_key = after_export[..eq_rel].trim_end_matches([' ', '\t']);
+        if raw_key.is_empty() {
+            return Err(EnvParseError::EmptyKey { line: start_line });
+        }
+        if !is_valid_key(raw_key) {
+            return Err(EnvParseError::InvalidKey { line: start_line });
+        }
+
+        let val_start = pos + ws_end + export_len + eq_rel + 1;
+        let leading_val_ws = count_horizontal_ws(&bytes[val_start..line_end]);
+        let first_val_pos = val_start + leading_val_ws;
+
+        let (value, item_end) = match bytes.get(first_val_pos).copied() {
+            Some(b'"') => {
+                let (val, close_after) = extract_double_quoted_value(
+                    &normalized,
+                    first_val_pos + 1,
+                    start_line,
+                    &mut line,
+                )?;
+                let close_line_end = find_line_end(bytes, close_after);
+                parse_trailing_after_quote(&normalized[close_after..close_line_end], line)?;
+                (val, close_line_end)
+            }
+            Some(b'\'') => {
+                let close_after =
+                    scan_single_quoted(bytes, first_val_pos + 1, start_line, &mut line)?;
+                let close_line_end = find_line_end(bytes, close_after);
+                parse_trailing_after_quote(&normalized[close_after..close_line_end], line)?;
+                let val =
+                    Zeroizing::new(normalized[first_val_pos + 1..close_after - 1].to_string());
+                (val, close_line_end)
+            }
+            Some(b'`') => {
+                let after_open = &normalized[first_val_pos + 1..line_end];
+                let close = find_closing_quote(after_open, '`')
+                    .ok_or(EnvParseError::UnclosedBacktick { line: start_line })?;
+                let val = Zeroizing::new(after_open[..close].to_string());
+                (val, line_end)
+            }
+            _ => {
+                let raw_val = &normalized[val_start..line_end];
+                let before_comment = match find_unquoted_inline_comment(raw_val) {
+                    Some(end) => &raw_val[..end],
+                    None => raw_val,
+                };
+                let val = Zeroizing::new(before_comment.trim_matches([' ', '\t']).to_string());
+                (val, line_end)
+            }
+        };
+
+        entries.push((raw_key.to_string(), value));
+        pos = advance_past_line(bytes, item_end, &mut line);
+    }
+
+    Ok(entries)
+}
+
+fn extract_double_quoted_value(
+    normalized: &str,
+    content_start: usize,
+    start_line: usize,
+    line: &mut usize,
+) -> Result<(Zeroizing<String>, usize), EnvParseError> {
+    let bytes = normalized.as_bytes();
+    let mut out = Zeroizing::new(String::new());
+    let mut pos = content_start;
+
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'\\' => {
+                pos += 1;
+                let Some(&escaped) = bytes.get(pos) else {
+                    return Err(EnvParseError::UnclosedQuote {
+                        line: start_line,
+                        quote: '"',
+                    });
+                };
+                match escaped {
+                    b'"' => {
+                        out.push('"');
+                        pos += 1;
+                    }
+                    b'\\' => {
+                        out.push('\\');
+                        pos += 1;
+                    }
+                    b'n' => {
+                        out.push('\n');
+                        pos += 1;
+                    }
+                    b'r' => {
+                        out.push('\r');
+                        pos += 1;
+                    }
+                    b't' => {
+                        out.push('\t');
+                        pos += 1;
+                    }
+                    b'\n' => {
+                        *line += 1;
+                        out.push('\n');
+                        pos += 1;
+                    }
+                    _ => {
+                        out.push('\\');
+                        let Some(ch) = normalized[pos..].chars().next() else {
+                            break;
+                        };
+                        out.push(ch);
+                        pos += ch.len_utf8();
+                    }
+                }
+            }
+            b'"' => return Ok((out, pos + 1)),
+            b'\n' => {
+                *line += 1;
+                out.push('\n');
+                pos += 1;
+            }
+            _ => {
+                let Some(ch) = normalized[pos..].chars().next() else {
+                    break;
+                };
+                out.push(ch);
+                pos += ch.len_utf8();
+            }
+        }
+    }
+
+    Err(EnvParseError::UnclosedQuote {
+        line: start_line,
+        quote: '"',
+    })
+}
+
 /// Generates a value-stripped, LF-normalized `.env.example` document from `.env` content
 /// with inline comments omitted by default.
 pub fn generate_example(input: &str) -> Result<String, EnvParseError> {
@@ -840,7 +1023,7 @@ fn parse_trailing_after_quote(tail: &str, line: usize) -> Result<Option<String>,
     }
 }
 
-fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
+fn find_unquoted_inline_comment(raw_val: &str) -> Option<usize> {
     let bytes = raw_val.as_bytes();
     let mut ws_run_start: Option<usize> = None;
 
@@ -851,7 +1034,7 @@ fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
             }
         } else if b == b'#' {
             if let Some(start) = ws_run_start {
-                return Some(raw_val[start..].to_string());
+                return Some(start);
             }
         } else {
             ws_run_start = None;
@@ -859,6 +1042,10 @@ fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
     }
 
     None
+}
+
+fn extract_unquoted_inline_comment(raw_val: &str) -> Option<String> {
+    find_unquoted_inline_comment(raw_val).map(|start| raw_val[start..].to_string())
 }
 
 const SUSPICIOUS_COMMENT_PREFIXES: &[&str] = &[
@@ -1834,5 +2021,42 @@ A=1
             vec![3, 4]
         );
         assert_eq!(parsed.scan_suspicious_comment_lines(), vec![4]);
+    }
+
+    #[test]
+    fn extract_key_values_handles_quotes_escapes_bom_crlf_cr_and_errors() {
+        let input = "\u{FEFF}# comment\r\n\
+            export API_KEY = \"sk_live_\\\"abc\\\"\\\\n\\n\\r\\t\" # inline\r\n\
+            SINGLE='raw\\n\\tline1\r\nline2'\r\
+            BACKTICK=`bt # not comment` # note\n\
+            UNQUOTED =  value#hash   # real comment\n\
+            EMPTY=\n";
+
+        let pairs = extract_key_values(input).expect("extract");
+        let as_strings: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            as_strings,
+            vec![
+                ("API_KEY", "sk_live_\"abc\"\\n\n\r\t"),
+                ("SINGLE", "raw\\n\\tline1\nline2"),
+                ("BACKTICK", "bt # not comment"),
+                ("UNQUOTED", "value#hash"),
+                ("EMPTY", ""),
+            ]
+        );
+
+        let err = extract_key_values("SECRET=\"unclosed_val_xyz\n").expect_err("unclosed");
+        assert_eq!(
+            err,
+            EnvParseError::UnclosedQuote {
+                line: 1,
+                quote: '"'
+            }
+        );
+        assert!(!err.to_string().contains("unclosed_val_xyz"));
+        assert!(!format!("{err:?}").contains("unclosed_val_xyz"));
     }
 }
