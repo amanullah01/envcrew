@@ -1986,7 +1986,7 @@ fn tc_105_allow_unsigned_suppresses_warning_per_machine() {
         .success()
         .stderr(no_unsigned_warn());
 
-    // A separate machine / XDG_CONFIG_HOME without `allow_unsigned` still warns on unlock.
+    // A separate machine / ENVCREW_CONFIG_DIR without `allow_unsigned` still warns on unlock.
     let other_xdg = f.home.path().join("other-xdg");
     let mut cmd = Command::cargo_bin("envcrew").expect("binary");
     cmd.current_dir(f.repo.path())
@@ -1995,8 +1995,7 @@ fn tc_105_allow_unsigned_suppresses_warning_per_machine() {
         .env("USERPROFILE", f.home.path())
         .env_remove(crypto::ENVCREW_IDENTITY_VAR)
         .env_remove(ENVCREW_ALLOWED_SIGNERS_VAR)
-        .env_remove(trust::ENVCREW_CONFIG_DIR_VAR)
-        .env("XDG_CONFIG_HOME", &other_xdg)
+        .env(trust::ENVCREW_CONFIG_DIR_VAR, &other_xdg)
         .args(["unlock", "-e", "prod", "--force", "-i"])
         .arg(&f.aman.path)
         .assert()
