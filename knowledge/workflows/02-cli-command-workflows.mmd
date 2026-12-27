@@ -7,7 +7,7 @@ flowchart TD
     InitNewId -->|"No"| InitCheck{"Does .envcrew.toml exist?"}
     InitCheck -->|"No / New Env"| DetectKey["Detect ~/.ssh/id_ed25519.pub or id_rsa.pub (or prompt)"]
     InitCheck -->|"Already Initialized"| InitIdem["Report Existing Config (Preserve repo_id) & Check Guardrails"]
-    DetectKey --> ValidateInitKey["Validate Public Key, Generate repo_id (if new) & Pin in .envcrew.toml"]
+    DetectKey --> ValidateInitKey["Validate Public Key, Generate repo_id (if new), Offer sign = true on Prod ssh-ed25519 (if !--yes) & Pin in .envcrew.toml"]
     ValidateInitKey --> SeedInitTrust["Record Fingerprint & repo_id in Out-of-Repo trusted.toml"]
     SeedInitTrust --> UpdateIgnore["Ensure .env ignore patterns in .gitignore"]
     InitIdem --> UpdateIgnore
@@ -65,7 +65,7 @@ flowchart TD
     ConfirmTrust -->|"Approved"| EncryptAge["Encrypt Shared .env -> ASCII-Armored LF .env.enc (+ Optional SSHSIG envcrew-v2:<repo-id>:<env>:<n> .enc.sig)"]
     EncryptAge --> SyncExample["Write LF .env.example (Empty Values; Strip Prose if --strip-comments / strict_example)"]
     SyncExample --> SaveTrust["Record Approved Alias -> Fingerprint, Pinned Paths & last_verified in trusted.toml v2"]
-    SaveTrust --> LockDone["Exit 0: Locked & Synced"]
+    SaveTrust --> LockDone["Exit 0: Locked & Synced (Warn on stderr if Unsigned Prod & !allow_unsigned)"]
 
     %% UNLOCK FLOW
     Dispatch -->|"unlock [--verify-signer] [--allow-older]"| VerifyUnlockPre["Validate --allow-older, ENVCREW_REPO_ID, ENVCREW_MIN_VERSION, Check .gitignore, Tracked Warning, repo_id & Pinned Paths"]
@@ -76,7 +76,8 @@ flowchart TD
     ConfirmOlder -->|"Confirmed"| FindIdentity
     ConfirmOlder -->|"Declined"| RefuseSig
     CheckSig -->|"Yes (Pin Policy & Update last_verified on Success)"| FindIdentity
-    SigNeeded -->|"No"| FindIdentity["Resolve Identity: --identity -> ENVCREW_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
+    SigNeeded -->|"No"| WarnUnsignedProd["Warn on stderr if Prod & !allow_unsigned"]
+    WarnUnsignedProd --> FindIdentity["Resolve Identity: --identity -> ENVCREW_IDENTITY -> id_ed25519 -> id_rsa -> key.txt"]
     FindIdentity --> PromptPass{"Encrypted SSH Key?"}
     PromptPass -->|"Yes"| RPassword["Prompt Passphrase Securely (rpassword, no echo)"]
     PromptPass -->|"No"| DecryptMem["Decrypt .env.enc in Memory via age"]

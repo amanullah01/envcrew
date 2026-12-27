@@ -249,6 +249,8 @@ pub struct TrustAuditReport {
     pub pinned_encrypted: Option<PathBuf>,
     pub allowed_signers: BTreeSet<String>,
     pub require_signature: bool,
+    /// Whether the operator explicitly chose to accept unsigned files here (`FEAT-16`, `#105`).
+    pub allow_unsigned: bool,
     /// `local_keys` remembered on this machine.
     pub pinned_local_keys: BTreeSet<String>,
     /// Whether `strict_example` is remembered on this machine.
@@ -819,6 +821,7 @@ pub fn audit_env_trust_with_repo_id(
             pinned_encrypted: None,
             allowed_signers: BTreeSet::new(),
             require_signature: false,
+            allow_unsigned: false,
             pinned_local_keys: BTreeSet::new(),
             pinned_strict_example: false,
             repo_id_status,
@@ -877,6 +880,7 @@ pub fn audit_env_trust_with_repo_id(
         pinned_encrypted: record.pinned_encrypted.as_deref().map(normalize_rel_path),
         allowed_signers: record.allowed_signers.clone(),
         require_signature: record.require_signature,
+        allow_unsigned: record.allow_unsigned,
         pinned_local_keys: record.local_keys.clone(),
         pinned_strict_example: record.strict_example,
         repo_id_status,
@@ -2928,5 +2932,40 @@ mod tests {
             redirected_repo_policy(&real_dir, "prod", cfg).expect("cleared"),
             None
         );
+    }
+
+    #[test]
+    fn tc_105_audit_report_tracks_allow_unsigned_and_resets_on_tighten() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        let cfg = Some(cfg_dir.path());
+        let paths = (Path::new(".env.prod"), Path::new(".env.prod.enc"));
+        let recipients = vec![("alice".to_string(), "SHA256:alice".to_string())];
+
+        let initial =
+            audit_env_trust_with_repo_id(repo.path(), "prod", None, &recipients, paths, cfg)
+                .expect("initial audit");
+        assert!(!initial.allow_unsigned);
+
+        clear_signer_policy(repo.path(), "prod", cfg).expect("allow unsigned");
+        let allowed =
+            audit_env_trust_with_repo_id(repo.path(), "prod", None, &recipients, paths, cfg)
+                .expect("allowed audit");
+        assert!(allowed.allow_unsigned);
+
+        // `record_trusted_env` preserves `allow_unsigned`.
+        record_trusted_env(repo.path(), "prod", &recipients, paths, cfg).expect("record trusted");
+        let preserved =
+            audit_env_trust_with_repo_id(repo.path(), "prod", None, &recipients, paths, cfg)
+                .expect("preserved audit");
+        assert!(preserved.allow_unsigned);
+
+        // `tighten_signer_policy` resets `allow_unsigned` to false.
+        let signers = BTreeSet::from(["SHA256:alice".to_string()]);
+        tighten_signer_policy(repo.path(), "prod", true, &signers, cfg).expect("tighten");
+        let tightened =
+            audit_env_trust_with_repo_id(repo.path(), "prod", None, &recipients, paths, cfg)
+                .expect("tightened audit");
+        assert!(!tightened.allow_unsigned);
     }
 }

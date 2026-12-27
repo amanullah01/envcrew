@@ -250,6 +250,11 @@ impl EnvProfile {
             }
         }
     }
+
+    /// Whether this profile targets a production environment (by name or file role).
+    pub fn is_production(&self, env_name: &str) -> bool {
+        is_production_profile(env_name, self)
+    }
 }
 
 impl Default for EnvcrewConfig {
@@ -715,12 +720,38 @@ fn validate_profile_roles(env_name: &str, profile: &EnvProfile) -> Result<(), Co
     Ok(())
 }
 
+/// Lowercased role suffix of a `.env.<role><extension>` filename, if any.
+fn env_path_role(path: &Path, extension: &str) -> Option<String> {
+    let name = file_name_lower(path)?;
+    name.strip_prefix(".env.")
+        .and_then(|rest| rest.strip_suffix(extension))
+        .map(str::to_string)
+}
+
 /// Whether a `-` / `_` separated segment of an environment name is `prod` or
 /// `production` (any case). Names such as `product-demo` are not production.
-fn is_production_env(name: &str) -> bool {
+pub fn is_production_env(name: &str) -> bool {
     name.split(['-', '_']).any(|segment| {
         segment.eq_ignore_ascii_case("prod") || segment.eq_ignore_ascii_case("production")
     })
+}
+
+/// Whether an environment name or any of its configured `.env` filenames
+/// names a production role (`prod` or `production`).
+pub fn is_production_profile(env_name: &str, profile: &EnvProfile) -> bool {
+    is_production_env(env_name)
+        || env_path_role(&profile.file, "")
+            .as_deref()
+            .is_some_and(is_production_env)
+        || env_path_role(&profile.encrypted, ".enc")
+            .as_deref()
+            .is_some_and(is_production_env)
+        || profile
+            .example
+            .as_deref()
+            .and_then(|path| env_path_role(path, ".example"))
+            .as_deref()
+            .is_some_and(is_production_env)
 }
 
 /// Validate `local_keys` names, and refuse them on production environments,
@@ -744,11 +775,10 @@ fn validate_local_keys(env_name: &str, profile: &EnvProfile) -> Result<(), Confi
         ("file", &profile.file, ""),
         ("encrypted", &profile.encrypted, ".enc"),
     ] {
-        let name = file_name_lower(path).unwrap_or_default();
-        let role = name
-            .strip_prefix(".env.")
-            .and_then(|rest| rest.strip_suffix(extension));
-        if role.is_some_and(is_production_env) {
+        if env_path_role(path, extension)
+            .as_deref()
+            .is_some_and(is_production_env)
+        {
             return invalid(format!(
                 "not allowed on production environments (`{field}` is `{}`)",
                 escape_unsafe(&path.to_string_lossy())
@@ -1735,5 +1765,49 @@ recipients = []
             EnvcrewConfig::from_toml_str(&toml_text).expect("parse"),
             cfg
         );
+    }
+
+    #[test]
+    fn tc_105_is_production_profile_checks_env_name_and_filenames() {
+        for prod_name in [
+            "prod",
+            "production",
+            "PROD",
+            "prod-eu",
+            "eu_prod",
+            "api-production",
+        ] {
+            let profile = EnvProfile::for_env(prod_name);
+            assert!(is_production_env(prod_name), "{prod_name}");
+            assert!(is_production_profile(prod_name, &profile), "{prod_name}");
+            assert!(profile.is_production(prod_name), "{prod_name}");
+        }
+
+        for non_prod_name in ["dev", "staging", "product-demo"] {
+            let profile = EnvProfile::for_env(non_prod_name);
+            assert!(!is_production_env(non_prod_name), "{non_prod_name}");
+            assert!(
+                !is_production_profile(non_prod_name, &profile),
+                "{non_prod_name}"
+            );
+            assert!(!profile.is_production(non_prod_name), "{non_prod_name}");
+        }
+
+        let mut custom_file = EnvProfile::for_env("app");
+        custom_file.file = PathBuf::from(".env.prod");
+        assert!(is_production_profile("app", &custom_file));
+        assert!(custom_file.is_production("app"));
+
+        let mut custom_enc = EnvProfile::for_env("app");
+        custom_enc.encrypted = PathBuf::from(".env.production.enc");
+        assert!(is_production_profile("app", &custom_enc));
+
+        let mut custom_example = EnvProfile::for_env("app");
+        custom_example.example = Some(PathBuf::from(".env.prod.example"));
+        assert!(is_production_profile("app", &custom_example));
+
+        let mut default_example = EnvProfile::for_env("dev");
+        default_example.example = Some(PathBuf::from(".env.example"));
+        assert!(!is_production_profile("dev", &default_example));
     }
 }

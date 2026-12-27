@@ -10,15 +10,15 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `#91` & `#106` (`envcrew-v2` repository-bound signatures & rollback protection) implemented and verified locally (`Gate 1` & `Gate 2` passed); ready for PR & multi-OS CI |
-| **Features Completed** | `19 / 19` — *`FEAT-01`..`FEAT-19` completed* (`#91` & `#106` implemented and verified for `v0.7.0`) |
+| **Current Phase** | `#105` (unsigned-production warning in `lock`/`unlock` & `init` signing offer) implemented and verified locally; ready for PR & multi-OS CI |
+| **Features Completed** | `19 / 19` — *`FEAT-01`..`FEAT-19` completed* (`#91` & `#106` merged in PR #123; `#105` verified locally) |
 | **Tasks Completed** | `66 / 66` — *`TASK-01-01`..`TASK-19-04` completed* |
-| **Test Cases Passed** | `81 / 81` — `TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, and `TC-106-01`..`TC-106-05` `PASSED` in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` — `FEAT-01`..`FEAT-19` and `#91` & `#106` (`envcrew-v2`) all verified locally |
+| **Test Cases Passed** | `85 / 85` — `TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, `TC-106-01`..`TC-106-05`, and `TC-105-01`..`TC-105-04` `PASSED` in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | `None` — `FEAT-01`..`FEAT-19`, `#91`/`#106`, and `#105` all verified locally |
 | **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | Open PR & run multi-OS CI for `#91` & `#106` (`envcrew-v2`) |
-| **Required Feature Branch** | `feat/v0.7.0-envcrew-v2-signing` (or active issue branch for `#91` / `#106`) |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), `v0.6.2` (upgrade message), and `FEAT-19` (`PR #122`) on `main`; `#91` & `#106` (`envcrew-v2`) ready for PR & multi-OS CI. |
+| **Current / Next Task to Resume** | Open PR & run multi-OS CI for `#105` (`feat/issue-105-unsigned-prod-warning`) |
+| **Required Feature Branch** | `feat/issue-105-unsigned-prod-warning` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), `v0.6.2` (upgrade message), `FEAT-19` (`PR #122`), and `#91` & `#106` (`PR #123`) on `main`; `#105` ready for PR & multi-OS CI. |
 | **Last Updated** | `2026-12-27` |
 
 ---
@@ -34,7 +34,7 @@
 | **Product Spec (PRD)** | [02-PRD.md](./02-PRD.md) | Personas, user stories (`US-01..07`), CLI UX conventions, and command-by-command acceptance criteria. |
 | **System Architecture** | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | Pure-Rust crate stack, module dependency DAG, threat model, security invariants (`INV-SEC-01..08`), and OS compatibility matrix. |
 | **Engineering Design** | [04-DESIGN.md](./04-DESIGN.md) | Low-level Rust structs/enums, `.envcrew.toml` schema, lossless `.env` parser AST, `age` crypto & identity chain, and diff algorithm. |
-| **Master Test Plan** | [05-TEST-PLAN.md](./05-TEST-PLAN.md) | All 81 traceable test cases (`TC-01-01`..`TC-19-06` + `TC-91-01..05` & `TC-106-01..05`), security invariant coverage matrix, and autonomous self-healing auto-fix rules. |
+| **Master Test Plan** | [05-TEST-PLAN.md](./05-TEST-PLAN.md) | All 85 traceable test cases (`TC-01-01`..`TC-19-06` + `TC-91-01..05`, `TC-106-01..05` & `TC-105-01..04`), security invariant coverage matrix, and autonomous self-healing auto-fix rules. |
 | **Visual Workflows** | [workflows/WORKFLOWS.md](./workflows/WORKFLOWS.md) | Rendered index of all 5 standalone Mermaid workflow code files (`.mmd`). |
 | **Mermaid Code (`WF-01`)** | [workflows/01-system-architecture.mmd](./workflows/01-system-architecture.mmd) | Component, module, filesystem, and network boundary diagram. |
 | **Mermaid Code (`WF-02`)** | [workflows/02-cli-command-workflows.mmd](./workflows/02-cli-command-workflows.mmd) | Execution flowcharts for `init`, `add`, `remove`, `trust`, `lock`, `unlock`, `check`, and `scan`. |
