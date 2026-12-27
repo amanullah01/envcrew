@@ -37,12 +37,15 @@ pub enum Commands {
         /// Optional alias for the initial recipient
         #[arg(long)]
         name: Option<String>,
-        /// Optional public key target (@username, .pub path, or key string)
+        /// Optional local public key (.pub path or public key string)
         #[arg(long)]
         key: Option<String>,
         /// Skip interactive confirmation prompts
         #[arg(short, long)]
         yes: bool,
+        /// Generate a new random repository ID in `.envcrew.toml` (for forks and template copies)
+        #[arg(long)]
+        new_repo_id: bool,
     },
     /// Add a recipient's public key (@github_user, .pub path, or raw key)
     Add {
@@ -119,6 +122,9 @@ pub enum Commands {
         /// Stop requiring signatures for `--env` on this machine (`FEAT-16`)
         #[arg(long)]
         allow_unsigned: bool,
+        /// Reset the remembered rollback version for `--env` to the current signed file's version (interactive only) (`#106`)
+        #[arg(long)]
+        reset_version: bool,
         /// Approve non-`KeyChanged` fresh-clone seeding non-interactively
         #[arg(short, long)]
         yes: bool,
@@ -140,6 +146,9 @@ pub enum Commands {
         /// Plaintext path `.envcrew.toml` must use (`FEAT-16`)
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Allow unlocking a signed file older than the remembered version (interactive only; never lowers the remembered version) (`#106`)
+        #[arg(long)]
+        allow_older: bool,
     },
     /// Detect missing or extra keys between .env and .env.example
     Check {
@@ -180,11 +189,14 @@ use std::path::PathBuf;
 
 pub const CONFIG_FILE_NAME: &str = ".envcrew.toml";
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const REPO_ID_LEN: usize = 26;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct EnvcrewConfig {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
     #[serde(default)]
     pub recipients: BTreeMap<String, String>,
     #[serde(default)]
@@ -243,6 +255,7 @@ pub struct EnvProfile {
   1. **Single-Token Role Suffixes (`is_safe_env_suffix`):** `file` must be `.env` or `.env.<suffix>`; `encrypted` must be `.env.enc` or `.env.<suffix>.enc`; `example` must be `.env.example` or `.env.<suffix>.example`, where `<suffix>` is `1..=32` `[A-Za-z0-9_-]` characters (**zero dots**, preventing multi-extension Apache `mod_mime` web shells like `.env.php.prod`) and lowercased `<suffix>` does not start with `"php"` or `"envcrew-tmp"` and is not in `FORBIDDEN_ROLE_SUFFIXES` (`phtml`, `phar`, `inc`, `cgi`, `fcgi`, `pl`, `py`, `pyc`, `rb`, `erb`, `sh`, `bash`, `zsh`, `ksh`, `fish`, `csh`, `js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `html`, `htm`, `xhtml`, `shtml`, `svg`, `xml`, `wasm`, `asp`, `aspx`, `jsp`, `jspx`, `ps1`, `psm1`, `bat`, `cmd`, `vbs`, `exe`, `dll`, `so`, `dylib`, `bin`, `jar`, `war`, `htaccess`, `htpasswd`, `conf`, `config`, `ini`, `json`, `yml`, `yaml`, `toml`, `sql`, `enc`, `example`, `sig`, `tmp`, `envcrew-tmp`, `bak`, `swp`).
   2. **Web-Root Folder Refusal (`FORBIDDEN_WEB_ROOT_COMPONENTS`):** `profile.file` must not contain directory components equal (case-insensitively) to `public`, `www`, `htdocs`, `wwwroot`, `webroot`, `cgi-bin`, or `static` (while permitting monorepo application directories such as `apps/web/.env` or `services/api/.env.staging`).
 * `InvalidLocalKey { env, reason }` *(Wave 8: `FEAT-17`)* — `local_keys` must contain `<= 200` unique `[A-Za-z_][A-Za-z0-9_]*` variable names and must be empty on production environment profiles (in the environment name or the `file` / `encrypted` role suffix, any `-` / `_` separated part equal to `prod` or `production`, case-insensitive; `product*` is allowed). `EnvcrewConfig` and `EnvProfile` use `deny_unknown_fields`, so a misspelled or misplaced setting is a `ParseError`. The version is checked first, so a newer schema is still `UnsupportedVersion` (issue #96).
+* `InvalidRepoId(String)` *(`#91`)* — `repo_id` when present must be exact length `REPO_ID_LEN` (`26`) ASCII alphanumeric `[A-Za-z0-9]` (rejecting `:`, `-`, `_`, whitespace, control/display-unsafe chars, shorter/longer strings, and empty strings). Generated via OS CSPRNG (`rand` / `getrandom`) using lowercase `[0-9a-z]` (~134.4 bits of entropy). `CURRENT_SCHEMA_VERSION` stays `1` so existing repositories remain opt-in and backward-compatible.
 * `ParseError { line, column }` (location only — never the source line or value, since serde messages quote values; `INV-SEC-08`) / `SerializeError(#[from] toml::ser::Error)` / `Io(#[from] std::io::Error)`
 
 ---
@@ -440,6 +453,22 @@ Parsing, Passphrase & Memory Zeroization:
 ```rust
 pub const CURRENT_TRUST_STORE_VERSION: u32 = 2;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VerifiedVersionRecord {
+    pub version: u64,
+    pub ciphertext_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RepoIdTrustStatus {
+    #[default]
+    None,
+    Matched(String),
+    New(String),
+    Changed { trusted: String, current: String },
+    Removed { trusted: String },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EnvTrustRecord {
     /// Approved `alias -> "SHA256:..."` map (`FEAT-15` / `N3`).
@@ -467,6 +496,9 @@ pub struct EnvTrustRecord {
     /// `strict_example` was seen on this machine (`FEAT-17`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub strict_example: bool,
+    /// Highest verified `envcrew-v2` signature version and canonical ciphertext SHA-256 (`#106`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verified: Option<VerifiedVersionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -500,6 +532,8 @@ pub struct TrustAuditReport {
     pub require_signature: bool,
     pub pinned_local_keys: BTreeSet<String>,
     pub pinned_strict_example: bool,
+    pub repo_id_status: RepoIdTrustStatus,
+    pub last_verified_version: Option<u64>,
 }
 
 impl TrustAuditReport {
@@ -508,12 +542,18 @@ impl TrustAuditReport {
     pub fn has_unapproved_changes(&self) -> bool {
         self.has_recipient_changes() || !self.path_changes.is_empty()
     }
+    pub fn has_unapproved_repo_id(&self) -> bool { /* New | Changed | Removed */ }
+    pub fn has_any_unapproved_changes(&self) -> bool {
+        self.has_unapproved_changes() || self.has_unapproved_repo_id()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TrustStore {
     #[serde(default = "default_version")]
     pub version: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repo_ids: BTreeMap<String, String>,
     #[serde(default)]
     pub repos: BTreeMap<String, BTreeMap<String, EnvTrustRecord>>,
 }
@@ -535,6 +575,7 @@ Key `src/trust.rs` API functions:
 * `remove::warn_if_listed_elsewhere`: when the removal is refused, reports where `.envcrew.toml` still lists the alias or its key, since a push may have renamed the alias or the environment, also behind a new environment with the old name. It suggests no command if the listed key is not the alias's own.
 * Suggested commands use `--env=<name>` and `--revoke=<value>`, which also parse when the value starts with `-`. An alias with characters other than letters, digits, `-`, `_` and `.` is replaced by its trusted fingerprint (`revoke_command`) or by `<ALIAS>` (`remove_command`), because no quoting style works in every shell. For the same reason `path_argument` replaces a path from `.envcrew.toml` with `<PATH>` if it has other characters than these and `/`, or starts with `-`; `shown_path` quotes and escapes it in the text. The config also refuses a backtick in a path, which could forge a command in any other message.
 * `AliasKeys::own_config_key` ignores the key in `.envcrew.toml` when local trust binds the alias to another key or the key only to another alias, so a swapped key never selects a `legacy_fingerprints` entry to revoke. Aliases use the stricter `config::is_alias_unsafe`.
+* `load_trusted_repo_id` / `record_trusted_repo_id` / `clear_trusted_repo_id` / `record_verified_version` / `reset_verified_version` / `redirected_repo_policy` (`#91`, `#106`) — validate `repo_id` (`26` ASCII alphanumeric) and `last_verified` (`1 <= version < u64::MAX`, 64-char lowercase hex SHA-256) on load; extend symlink-redirection detection across `requires_signature`, `repo_ids`, and `last_verified` (`redirected_repo_policy`); clearing or changing `repo_id` via `envcrew trust` resets `last_verified = None` across all environments for that project.
 * Backward-compatible wrappers: `find_untrusted_recipients`, `record_trusted_recipients`
 
 Example `version = 2` `<config_dir>/envcrew/trusted.toml` (`0o600` on Unix, LF-only):
@@ -582,52 +623,57 @@ prod-server = "SHA256:k6JRHUj5Qrod+jRXeETD/Wlj03IXltY7rs5B8+iwOgY"
 
 ---
 
-## 10. OpenSSH `SSHSIG` Detached Ciphertext Signing & Verification (`src/signing.rs` — `FEAT-16`)
+## 10. OpenSSH `SSHSIG` Detached Ciphertext Signing & Verification (`src/signing.rs` — `FEAT-16`, `#91`, `#106`)
 
-### 10.1 Cryptographic Protocol & Replay Protection (`Finding N2 [High]`)
+### 10.1 Cryptographic Protocol & Replay / Rollback Protection (`Finding N2 [High]`, `#91`, `#106`)
 
-Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s public keys can encrypt attacker-chosen variables into `.env.prod.enc`. `src/signing.rs` adds **sender authentication** via standard OpenSSH detached signatures (`SSHSIG`, `PROTOCOL.sshsig`) implemented in-process with RustCrypto's `ssh-key` crate (`features = ["ed25519", "encryption", "std"]`, `INV-SEC-01`, `INV-SEC-04`):
+Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s public keys can encrypt attacker-chosen variables into `.env.prod.enc`. `src/signing.rs` adds **sender authentication, repository binding, and rollback protection** via standard OpenSSH detached signatures (`SSHSIG`, `PROTOCOL.sshsig`) implemented in-process with RustCrypto's `ssh-key` crate (`features = ["ed25519", "encryption", "std"]`, `INV-SEC-01`, `INV-SEC-04`):
 
 * **Sidecar Path:** `<encrypted_path>.sig` (e.g., `.env.prod.enc.sig`), keeping `.env.prod.enc` 100% standard `age` ASCII armor.
-* **Environment-Bound Namespace:** `namespace = format!("envcrew-v1:{env_name}")` (e.g., `envcrew-v1:prod`), `HashAlg::Sha512`. Binding `<env_name>` inside the signed `SSHSIG` preamble makes cross-environment ciphertext replay (`.env.staging.enc` + `.sig` copied over `.env.prod.enc` + `.sig`) cryptographically invalid.
+* **Unified `v2` & Legacy `v1` Namespaces:**
+  * **Current (`v2`):** `namespace = format!("envcrew-v2:{repo_id}:{env_name}:{version}")` (`1 <= version <= MAX_SIGNATURE_VERSION = u64::MAX - 1`, `HashAlg::Sha512`). Binding `repo_id`, `<env_name>`, and `<version>` inside the signed `SSHSIG` preamble makes cross-repository replay (`#91`), cross-environment replay, and rollback/version tampering (`#106`) cryptographically invalid without modifying `.envcrew.toml` on every lock.
+  * **Legacy (`v1`):** `namespace = format!("envcrew-v1:{env_name}")` — accepted (with a warning) only when no `repo_id` is trusted in `trusted.toml` / `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` is unset.
 * **Signing (`envcrew lock --sign` or `[env.<name>] sign = true`):**
-  1. Resolves the locker's `ssh-ed25519` private key (`--identity` -> `ENVCREW_IDENTITY` -> `~/.ssh/id_ed25519`), decrypting in memory via `Zeroizing<String>` passphrase callback if encrypted. (Emits an actionable error if an X25519 `AGE-SECRET-KEY-1...` or legacy `ssh-rsa` key is selected for signing.)
-  2. Verifies the signing key's OpenSSH `SHA256:...` fingerprint matches one of `[env.<name>]`'s configured recipients.
-  3. Signs the exact LF-normalized `.env*.enc` bytes and writes `<encrypted>.sig` (`-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----`, LF-only) atomically.
+  1. Validates `ENVCREW_REPO_ID` (if set) and enforces `repo_id` consistency against `ENVCREW_REPO_ID` / `trusted.toml` before encrypting or signing (refusing mismatches; interactively prompting for untrusted `config.repo_id` and refusing `--yes`; falling back to `envcrew-v1:<env>` with a warning only when neither has a `repo_id`).
+  2. Resolves the locker's `ssh-ed25519` private key (`--identity` -> `ENVCREW_IDENTITY` -> `~/.ssh/id_ed25519`), decrypting in memory via `Zeroizing<String>` passphrase callback if encrypted. (Emits an actionable error if an X25519 `AGE-SECRET-KEY-1...` or legacy `ssh-rsa` key is selected for signing.)
+  3. Verifies the signing key's OpenSSH `SHA256:...` fingerprint matches one of `[env.<name>]`'s configured recipients.
+  4. When signing `v2`, computes `next_v = max(local_verified, read_v2_signature_version(&existing_sig)) + 1` (refusing `u64::MAX`, `NewerFormat`, or corrupt existing `.sig`), signs the exact LF-normalized `.env*.enc` bytes under `envcrew-v2:<repo-id>:<env>:<next_v>`, writes `<encrypted>.sig` (`-----BEGIN SSH SIGNATURE-----` .. `-----END SSH SIGNATURE-----`, LF-only) atomically, and persists `VerifiedVersionRecord { version: next_v, ciphertext_sha256 }` in `trusted.toml`.
 * **Verification (`envcrew unlock`):**
-  1. Computes effective allowed signer fingerprints (`BTreeSet<String>`):
+  1. Validates `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` if set (fail closed), checks `redirected_repo_policy`, and verifies `config.repo_id` against `ENVCREW_REPO_ID` / `trusted.toml` before decryption (`unlock` never writes `config.repo_id` into `trusted.toml`).
+  2. Computes effective allowed signer fingerprints (`BTreeSet<String>`):
      * Explicit `--verify-signer <SHA256:...>` flags, else `ENVCREW_ALLOWED_SIGNERS` (highest precedence; for stateless CI/CD and systemd servers). Malformed or set-but-empty values are errors.
-     * Else, when another recorded directory with a signature policy for `env` now resolves to this one: refuse (`redirected_signer_policy`). This runs first so a swapped folder cannot borrow another project's policy.
+     * Else, when `redirected_repo_policy` detects another recorded directory with signer/repo_id/version state now resolving to this directory: refuse (`redirected_repo_policy`). This runs first so a swapped folder cannot borrow another project's policy.
      * Else, when `trusted.toml` has `require_signature` or a non-empty `allowed_signers`: exactly `allowed_signers`. An empty list refuses everything.
      * Else, when `profile.sign == true` or `<encrypted>.sig` exists, and there are locally trusted recipients: those recipients, and the policy is pinned on success.
      * Else, when another project in the same Git work tree has a policy for `env` and this one is not marked `allow_unsigned`: refuse (`work_tree_signer_policy`; submodules count as part of the enclosing repository). Covers a committed symlink that is pointed at a new folder.
      * Else, when signed: `ssh-ed25519` recipients from `.envcrew.toml`, with a `stderr` warning; nothing is pinned.
-     * Else no signature is required.
-  2. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), parses `ssh_key::SshSig::from_pem(...)`, verifies `SshSig::verify` against `ciphertext` and `namespace = format!("envcrew-v1:{env}")`, checks `allowed_signers.contains(&signer_fp)`, and aborts **before** `age` decryption or any touch to `paths.file` on failure.
-  3. Verification and decryption use the same in-memory bytes, after CRLF -> LF normalization so `core.autocrlf` checkouts verify.
+     * Else no signature is required (though `ENVCREW_MIN_VERSION` still refuses unsigned files).
+  3. When signature verification is active, reads `<encrypted>.sig` (refusing symlinks and missing signature files), canonicalizes `ciphertext` (`canonical_ciphertext`), computes `ciphertext_sha256_hex`, and calls `verify_detached_with_repo`:
+     * Checks `NewerFormat` (`v3`+), `ssh-ed25519` + `sha512`, namespace syntax (`v1` vs `v2` exact 3 colon-separated parts, canonical decimal `1 <= n < u64::MAX`), `env`, `repo_id` (`RepoIdMismatch` / `LegacySignatureRefused`), cryptographic `SshSig::verify`, and `allowed_signers`.
+     * Enforces `n >= ENVCREW_MIN_VERSION` (refusing `v1` and `< min_v` even with `--allow-older`) and local `last_verified` (`n == stored.version` must match `stored.ciphertext_sha256` even with `--allow-older`; `n < stored.version` is refused unless interactive `--allow-older` is confirmed without lowering `last_verified`).
+     * Aborts **before** `age` decryption or any touch to `paths.file` on any failure.
+  4. On successful unlock, updates `last_verified` in `trusted.toml` when `v2` verified and `n > stored` (or `None`) and `--allow-older` was not used.
 
 ### 10.2 Implementation Decisions
 
 * **`ssh-key` `0.7`**, not `0.6`: `0.6` adds `crypto-bigint 0.5` to `Cargo.lock` (`RUSTSEC-2026-0387`), which fails the `cargo audit` gate. This raises the MSRV to `1.89`.
-* **Format versions (issue #114):** before the algorithm and namespace checks, a namespace `envcrew-v<N>:...` with a decimal `N` above `SIGNATURE_FORMAT_VERSION` (`1`) is refused as `SigningError::NewerFormat`, which says to upgrade and links `crate::UPGRADE_GUIDE_URL`. Any other mismatch stays `NamespaceMismatch` (replay). Both stop before decryption. A higher `version` in `trusted.toml` is `TrustError::NewerVersion` in the same way.
-* **Rule for the next format change:** a release that adds a field to `.envcrew.toml`, such as the repository ID of #91, raises its `version` to `2`. `deny_unknown_fields` would otherwise make versions up to `0.6.1` report a parse error; with the new `version` they stop at the version check, and `0.6.2` and later say to upgrade. A new signature format uses the namespace `envcrew-v2:...` or higher.
-* **Accepted signatures:** `ssh-ed25519` with `sha512` only. Output is identical to `ssh-keygen -Y sign -n envcrew-v1:<env>` (tested).
-* **Signing order in `lock`:** the key is loaded after all trust gates and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
+* **Format versions (issue #114, `#91`, `#106`):** `SIGNATURE_FORMAT_VERSION` is `2` (`envcrew-v2:<repo-id>:<env>:<n>`). Before algorithm and namespace checks, a namespace `envcrew-v<N>:...` with decimal `N > 2` (i.e. `v3`+) is refused as `SigningError::NewerFormat { found, supported: 2 }`, which says to upgrade and links `crate::UPGRADE_GUIDE_URL`. Any other mismatch stays `NamespaceMismatch`, `RepoIdMismatch`, or `LegacySignatureRefused`. All stop before decryption. A higher `version` in `trusted.toml` is `TrustError::NewerVersion` in the same way.
+* **Backward-compatible opt-in `.envcrew.toml`:** `repo_id` is an optional field on `.envcrew.toml` `version = 1`, keeping existing repositories backward-compatible until they opt in via `envcrew init --new-repo-id`. Future schema-breaking changes to `.envcrew.toml` raise `version` to `2` so `0.6.2`+ stops cleanly at the version probe.
+* **Accepted signatures:** `ssh-ed25519` with `sha512` only. Output is identical to `ssh-keygen -Y sign -n envcrew-v2:<repo-id>:<env>:<n>` (and `envcrew-v1:<env>` for legacy mode; tested).
+* **Signing order in `lock`:** `repo_id` consistency and trust gates run before reading/decrypting the signing key and before any write; recipient membership is checked before the passphrase prompt and again on the decrypted key.
 * **Unsigned re-lock** deletes an outdated `<encrypted>.sig` and warns, since the pair would no longer verify.
 * **Policy pinning:** a successful `lock --sign`, or a verified `unlock` on a machine with trusted recipients, records `require_signature` and a snapshot of the trusted `ssh-ed25519` recipients, so a later push cannot strip the signature. `trust --require-signature` without `--allow-signer` takes the same snapshot. Only `trust --allow-unsigned` relaxes it, and records that choice. The snapshot is never retaken after revocation empties the list; `--allow-signer` is then required.
 * **After a folder swap**, `trust` accepts new signers for that folder only as `SHA256:...` fingerprints, because its `.envcrew.toml` is untrusted.
 * **Signing rights** are granted only by that snapshot or `--allow-signer`, never by approving a recipient later. Rotating out, removing or revoking a recipient key withdraws its rights.
-* **`lock --yes` never signs after a path change**, because a push could point `file` at attacker-written plaintext.
+* **`lock --yes` never signs after a path change** and never auto-trusts an untrusted `repo_id`, because a push could point `file` at attacker-written plaintext or substitute another repo's ID.
 * **Tracked plaintext:** `git pull` overwrites an ignored file that someone force-added, so `lock` refuses to sign while `file` is in the Git index, and refuses when the index cannot be read. `unlock` and unsigned `lock` only warn. `src/git_index.rs` parses index versions 2 to 4 (SHA-1, SHA-256, split index, `.git` files) without running `git` (`INV-SEC-04`), and compares paths case-insensitively.
 * **Expected output path:** signatures do not cover `file`. Without a pinned path, signing with `lock`, and `unlock` with explicit signers, accept only the default path or the one given with `--file`. Paths containing `\` are rejected.
 * **Keys given as paths:** an unreadable `ENVCREW_IDENTITY` value is never printed, and `--identity` values that look like a key are hidden (`INV-SEC-08`).
 
 ### 10.3 Known Limits
 
-* **Rollback:** an older `.enc` + `.sig` pair signed for the same environment still verifies. Branch protection covers this.
-* **Repository scope:** the namespace binds the environment name, not the repository. The same signer's `prod` pair from another repository verifies, and unlocks if the server can decrypt it. A repository-bound `envcrew-v2` namespace is proposed in issue #91.
-* **First contact:** a machine with no signer policy that has never seen a signature accepts an unsigned file when the repository does not ask for one. Servers must set a policy before the first unlock.
-* **Moved or copied clones** start without a policy, because records are keyed by canonical path.
+* **First contact:** a machine with no signer policy, no trusted `repo_id`, or no remembered version / `ENVCREW_MIN_VERSION` emits a warning and cannot prevent first-contact unsigned files, cross-repo replays, or rollbacks until configured. Servers and CI should run `envcrew trust` (or set `ENVCREW_ALLOWED_SIGNERS`, `ENVCREW_REPO_ID`, and `ENVCREW_MIN_VERSION`) before the first unlock.
+* **Moved or copied clones** start without a local policy, `repo_id`, or remembered version, because records are keyed by canonical path.
 * **Untracking without checking:** after `git rm --cached`, the replaced values are still on disk and no longer tracked, so `lock` would sign them. The refusal message therefore points to `envcrew unlock`, which restores the last locked values. Pulling a later commit that removes the file is not a bypass: Git deletes the file, or refuses the pull if it was edited.
 * **Lost edits:** Git cannot restore an ignored file it has overwritten; edits made since the last `lock` are gone.
 * **Committed symlinks:** a deploy path that goes through a symlink inside the repository can be pointed at a sibling project that has its own policy, trusted recipients or `--allow-unsigned`. Deploy from the real folder.

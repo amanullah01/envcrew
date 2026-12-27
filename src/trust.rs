@@ -95,6 +95,14 @@ pub enum TrustError {
         folder: PathBuf,
         reason: std::io::Error,
     },
+    #[error(
+        "invalid `repo_id` {} in `trusted.toml` (must be exactly {} ASCII alphanumeric characters `[A-Za-z0-9]`)",
+        crate::config::escaped_debug(.0),
+        crate::config::REPO_ID_LEN
+    )]
+    InvalidRepoId(String),
+    #[error("invalid `last_verified` record for environment {env:?} in `trusted.toml`: {reason}")]
+    InvalidVerifiedVersion { env: String, reason: String },
     #[error("I/O error on trust store: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -113,6 +121,14 @@ fn default_version() -> u32 {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Highest verified `envcrew-v2` signature version and canonical ciphertext
+/// SHA-256 hex digest for rollback & branch-collision protection (`#106`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VerifiedVersionRecord {
+    pub version: u64,
+    pub ciphertext_sha256: String,
 }
 
 /// Per-`(repo, env)` trust record in `version = 2` `trusted.toml`.
@@ -145,6 +161,10 @@ pub struct EnvTrustRecord {
     /// turns it off and would publish comments (`FEAT-17`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub strict_example: bool,
+    /// Highest verified `envcrew-v2` signature version and canonical ciphertext
+    /// SHA-256 hex digest for rollback & branch-collision protection (`#106`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verified: Option<VerifiedVersionRecord>,
 }
 
 impl EnvTrustRecord {
@@ -152,6 +172,10 @@ impl EnvTrustRecord {
     /// sign, so an active policy with an empty list refuses everything.
     fn requires_signature(&self) -> bool {
         self.require_signature || !self.allowed_signers.is_empty()
+    }
+
+    fn requires_repo_policy(&self) -> bool {
+        self.requires_signature() || self.last_verified.is_some()
     }
 }
 
@@ -198,6 +222,22 @@ impl fmt::Display for PathChange {
 }
 
 /// Audit summary comparing `.envcrew.toml` recipients and paths against local
+/// Trust status of a repository's `repo_id` compared to local `trusted.toml` (`#91`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RepoIdTrustStatus {
+    #[default]
+    None,
+    Matched(String),
+    New(String),
+    Changed {
+        trusted: String,
+        current: String,
+    },
+    Removed {
+        trusted: String,
+    },
+}
+
 /// `trusted.toml` state for one `(repo, env)`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrustAuditReport {
@@ -213,6 +253,10 @@ pub struct TrustAuditReport {
     pub pinned_local_keys: BTreeSet<String>,
     /// Whether `strict_example` is remembered on this machine.
     pub pinned_strict_example: bool,
+    /// Status of `.envcrew.toml`'s `repo_id` against local `trusted.toml` (`#91`).
+    pub repo_id_status: RepoIdTrustStatus,
+    /// Highest verified `envcrew-v2` signature version remembered for this environment (`#106`).
+    pub last_verified_version: Option<u64>,
 }
 
 impl TrustAuditReport {
@@ -236,6 +280,19 @@ impl TrustAuditReport {
     pub fn has_unapproved_changes(&self) -> bool {
         self.has_recipient_changes() || !self.path_changes.is_empty()
     }
+
+    /// Returns `true` if `repo_id` is `New`, `Changed`, or `Removed`.
+    pub fn has_unapproved_repo_id(&self) -> bool {
+        !matches!(
+            self.repo_id_status,
+            RepoIdTrustStatus::None | RepoIdTrustStatus::Matched(_)
+        )
+    }
+
+    /// Returns `true` if there are any unapproved recipient, path, or `repo_id` changes.
+    pub fn has_any_unapproved_changes(&self) -> bool {
+        self.has_unapproved_changes() || self.has_unapproved_repo_id()
+    }
 }
 
 /// Deterministic schema for `<config_dir>/envcrew/trusted.toml`.
@@ -245,6 +302,9 @@ impl TrustAuditReport {
 pub struct TrustStore {
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Locally confirmed `repo_id` per canonical project directory (`#91`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repo_ids: BTreeMap<String, String>,
     #[serde(default)]
     pub repos: BTreeMap<String, BTreeMap<String, EnvTrustRecord>>,
 }
@@ -253,6 +313,7 @@ impl Default for TrustStore {
     fn default() -> Self {
         Self {
             version: CURRENT_TRUST_STORE_VERSION,
+            repo_ids: BTreeMap::new(),
             repos: BTreeMap::new(),
         }
     }
@@ -324,11 +385,15 @@ impl TrustStore {
                     .collect();
                 Ok(Self {
                     version: CURRENT_TRUST_STORE_VERSION,
+                    repo_ids: BTreeMap::new(),
                     repos,
                 })
             }
             CURRENT_TRUST_STORE_VERSION => {
-                toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))
+                let store: Self =
+                    toml::from_str(&normalized).map_err(|err| parse_error(&normalized, &err))?;
+                store.validate()?;
+                Ok(store)
             }
             found if found > CURRENT_TRUST_STORE_VERSION => Err(TrustError::NewerVersion {
                 found,
@@ -356,6 +421,45 @@ impl TrustStore {
         }
         Ok(out)
     }
+
+    fn validate(&self) -> Result<(), TrustError> {
+        for repo_id in self.repo_ids.values() {
+            crate::config::validate_repo_id(repo_id)
+                .map_err(|_| TrustError::InvalidRepoId(repo_id.clone()))?;
+        }
+        for envs in self.repos.values() {
+            for (env_name, record) in envs {
+                if let Some(ref lv) = record.last_verified {
+                    validate_verified_version_record(env_name, lv.version, &lv.ciphertext_sha256)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_valid_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn validate_verified_version_record(
+    env: &str,
+    version: u64,
+    ciphertext_sha256: &str,
+) -> Result<(), TrustError> {
+    if version == 0 || version == u64::MAX {
+        return Err(TrustError::InvalidVerifiedVersion {
+            env: env.to_string(),
+            reason: format!("version {version} must be in 1..={}", u64::MAX - 1),
+        });
+    }
+    if !is_valid_sha256_hex(ciphertext_sha256) {
+        return Err(TrustError::InvalidVerifiedVersion {
+            env: env.to_string(),
+            reason: "ciphertext_sha256 must be 64 lowercase hexadecimal characters".to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Resolve the base user configuration directory for `envcrew`'s local trust
@@ -661,8 +765,43 @@ pub fn audit_env_trust(
     current_paths: (&Path, &Path),
     config_dir: Option<&Path>,
 ) -> Result<TrustAuditReport, TrustError> {
+    audit_env_trust_with_repo_id(
+        repo_root,
+        env,
+        None,
+        current_recipients,
+        current_paths,
+        config_dir,
+    )
+}
+
+/// Audit `.envcrew.toml` `current_repo_id`, `current_recipients`, and
+/// `current_paths` `(file, encrypted)` against `<config_dir>/envcrew/trusted.toml`
+/// for `(canonical_repo_key(repo_root), env)`.
+pub fn audit_env_trust_with_repo_id(
+    repo_root: &Path,
+    env: &str,
+    current_repo_id: Option<&str>,
+    current_recipients: &[(String, String)],
+    current_paths: (&Path, &Path),
+    config_dir: Option<&Path>,
+) -> Result<TrustAuditReport, TrustError> {
     let repo_key = canonical_repo_key(repo_root)?;
     let store = load_trust_store(config_dir)?;
+    let repo_id_status = match (store.repo_ids.get(&repo_key), current_repo_id) {
+        (None, None) => RepoIdTrustStatus::None,
+        (Some(trusted), Some(current)) if trusted == current => {
+            RepoIdTrustStatus::Matched(current.to_string())
+        }
+        (None, Some(current)) => RepoIdTrustStatus::New(current.to_string()),
+        (Some(trusted), Some(current)) => RepoIdTrustStatus::Changed {
+            trusted: trusted.clone(),
+            current: current.to_string(),
+        },
+        (Some(trusted), None) => RepoIdTrustStatus::Removed {
+            trusted: trusted.clone(),
+        },
+    };
     let Some(record) = store.repos.get(&repo_key).and_then(|envs| envs.get(env)) else {
         let diffs = current_recipients
             .iter()
@@ -682,6 +821,8 @@ pub fn audit_env_trust(
             require_signature: false,
             pinned_local_keys: BTreeSet::new(),
             pinned_strict_example: false,
+            repo_id_status,
+            last_verified_version: None,
         });
     };
 
@@ -738,6 +879,8 @@ pub fn audit_env_trust(
         require_signature: record.require_signature,
         pinned_local_keys: record.local_keys.clone(),
         pinned_strict_example: record.strict_example,
+        repo_id_status,
+        last_verified_version: record.last_verified.as_ref().map(|v| v.version),
     })
 }
 
@@ -840,6 +983,204 @@ pub fn work_tree_signer_policy(
 fn is_redirected_to(recorded_key: &str, repo_key: &str) -> bool {
     recorded_key != repo_key
         && canonical_repo_key(Path::new(recorded_key)).is_ok_and(|now| now == repo_key)
+}
+
+/// Find a recorded project directory holding a signature policy, `repo_id`, or
+/// `last_verified` version state for `env` that has since been replaced by a
+/// symlink to `repo_root`.
+pub fn redirected_repo_policy(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    let candidate_keys: BTreeSet<&str> = store
+        .repo_ids
+        .keys()
+        .chain(store.repos.keys())
+        .map(String::as_str)
+        .collect();
+    let found = candidate_keys
+        .into_iter()
+        .filter(|key| is_redirected_to(key, &repo_key))
+        .find(|key| {
+            store.repo_ids.contains_key(*key)
+                || store
+                    .repos
+                    .get(*key)
+                    .and_then(|envs| envs.get(env))
+                    .is_some_and(EnvTrustRecord::requires_repo_policy)
+        })
+        .map(str::to_string);
+    Ok(found)
+}
+
+/// Drop signature policies, `repo_ids`, and `last_verified` state of
+/// directories that now link to `repo_root`, once the operator has explicitly
+/// confirmed trust here. Returns their paths.
+pub fn forget_redirected_repo_policies(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Vec<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    update_store(config_dir, |store| {
+        let mut forgotten = BTreeSet::new();
+        let redirected_repo_id_keys: Vec<String> = store
+            .repo_ids
+            .keys()
+            .filter(|key| is_redirected_to(key, &repo_key))
+            .cloned()
+            .collect();
+        for key in redirected_repo_id_keys {
+            store.repo_ids.remove(&key);
+            forgotten.insert(key);
+        }
+        for (key, envs) in &mut store.repos {
+            if !is_redirected_to(key, &repo_key) {
+                continue;
+            }
+            if envs
+                .get(env)
+                .is_some_and(EnvTrustRecord::requires_repo_policy)
+            {
+                envs.remove(env);
+                forgotten.insert(key.clone());
+            }
+        }
+        (!forgotten.is_empty(), forgotten.into_iter().collect())
+    })
+}
+
+/// Load the locally trusted `repo_id` for `repo_root`, if any (`#91`).
+pub fn load_trusted_repo_id(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+) -> Result<Option<String>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    Ok(store.repo_ids.get(&repo_key).cloned())
+}
+
+/// Record a locally approved `repo_id` for `repo_root` (`#91`).
+///
+/// When changing an already-trusted `repo_id` to a different value, resets
+/// `last_verified = None` across all environments for `repo_root` so the new
+/// repository ID can start from `n = 1` without false rollback errors.
+pub fn record_trusted_repo_id(
+    repo_root: &Path,
+    repo_id: &str,
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    crate::config::validate_repo_id(repo_id)
+        .map_err(|_| TrustError::InvalidRepoId(repo_id.to_string()))?;
+    let repo_key = canonical_repo_key(repo_root)?;
+    update_store(config_dir, |store| {
+        let prev = store.repo_ids.get(&repo_key).cloned();
+        if prev.as_deref() == Some(repo_id) {
+            return (false, ());
+        }
+        store.repo_ids.insert(repo_key.clone(), repo_id.to_string());
+        if prev.is_some() {
+            if let Some(envs) = store.repos.get_mut(&repo_key) {
+                for record in envs.values_mut() {
+                    record.last_verified = None;
+                }
+            }
+        }
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
+}
+
+/// Clear the locally trusted `repo_id` for `repo_root` and reset `last_verified`
+/// across all environments for `repo_root`. Returns whether an entry existed.
+pub fn clear_trusted_repo_id(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+) -> Result<bool, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    update_store(config_dir, |store| {
+        let removed = store.repo_ids.remove(&repo_key).is_some();
+        if removed {
+            if let Some(envs) = store.repos.get_mut(&repo_key) {
+                for record in envs.values_mut() {
+                    record.last_verified = None;
+                }
+            }
+        }
+        (removed, removed)
+    })
+}
+
+/// Load the highest verified `envcrew-v2` signature version and canonical
+/// ciphertext SHA-256 hex digest for `(repo_root, env)` (`#106`).
+pub fn load_verified_version(
+    repo_root: &Path,
+    env: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<VerifiedVersionRecord>, TrustError> {
+    let repo_key = canonical_repo_key(repo_root)?;
+    let store = load_trust_store(config_dir)?;
+    Ok(store
+        .repos
+        .get(&repo_key)
+        .and_then(|envs| envs.get(env))
+        .and_then(|record| record.last_verified.clone()))
+}
+
+/// Monotonically record a verified `envcrew-v2` signature version and canonical
+/// ciphertext SHA-256 hex digest for `(repo_root, env)` (`#106`).
+///
+/// Never lowers an already-remembered version and never overwrites the digest
+/// of an already-recorded equal version.
+pub fn record_verified_version(
+    repo_root: &Path,
+    env: &str,
+    version: u64,
+    ciphertext_sha256: &str,
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    validate_verified_version_record(env, version, ciphertext_sha256)?;
+    let repo_key = canonical_repo_key(repo_root)?;
+    update_store(config_dir, |store| {
+        let record = store.record_mut(&repo_key, env);
+        let should_update = match &record.last_verified {
+            None => true,
+            Some(existing) => version > existing.version,
+        };
+        if !should_update {
+            return (false, ());
+        }
+        record.last_verified = Some(VerifiedVersionRecord {
+            version,
+            ciphertext_sha256: ciphertext_sha256.to_string(),
+        });
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
+}
+
+/// Explicitly reset the remembered rollback version for `(repo_root, env)` to
+/// `version` and `ciphertext_sha256` (`envcrew trust --reset-version`, `#106`).
+pub fn reset_verified_version(
+    repo_root: &Path,
+    env: &str,
+    version: u64,
+    ciphertext_sha256: &str,
+    config_dir: Option<&Path>,
+) -> Result<PathBuf, TrustError> {
+    validate_verified_version_record(env, version, ciphertext_sha256)?;
+    let repo_key = canonical_repo_key(repo_root)?;
+    update_store(config_dir, |store| {
+        store.record_mut(&repo_key, env).last_verified = Some(VerifiedVersionRecord {
+            version,
+            ciphertext_sha256: ciphertext_sha256.to_string(),
+        });
+        (true, ())
+    })?;
+    trust_store_path(config_dir)
 }
 
 /// Drop signature policies of directories that now link to `repo_root`, once
@@ -2414,5 +2755,178 @@ mod tests {
         fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).expect("chmod back");
         unchanged.expect("no change");
         assert!(!lock_file.exists());
+    }
+
+    #[test]
+    fn repo_id_and_verified_version_round_trip_and_validation() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let repo = TempDir::new().expect("repo");
+        let cfg = Some(cfg_dir.path());
+        let id1 = "a1b2c3d4e5f6g7h8i9j0k1l2m3";
+        let id2 = "z9y8x7w6v5u4t3s2r1q0p9o8n7";
+        let sha_a = "0".repeat(64);
+        let sha_b = "a".repeat(64);
+
+        assert_eq!(load_trusted_repo_id(repo.path(), cfg).expect("load"), None);
+        record_trusted_repo_id(repo.path(), id1, cfg).expect("record id1");
+        assert_eq!(
+            load_trusted_repo_id(repo.path(), cfg).expect("load"),
+            Some(id1.to_string())
+        );
+
+        record_verified_version(repo.path(), "prod", 2, &sha_a, cfg).expect("record v2");
+        assert_eq!(
+            load_verified_version(repo.path(), "prod", cfg).expect("load v2"),
+            Some(VerifiedVersionRecord {
+                version: 2,
+                ciphertext_sha256: sha_a.clone()
+            })
+        );
+        // Never lowers or overwrites same version with different hash.
+        record_verified_version(repo.path(), "prod", 1, &sha_b, cfg).expect("ignore lower");
+        record_verified_version(repo.path(), "prod", 2, &sha_b, cfg).expect("ignore equal");
+        assert_eq!(
+            load_verified_version(repo.path(), "prod", cfg).expect("still v2"),
+            Some(VerifiedVersionRecord {
+                version: 2,
+                ciphertext_sha256: sha_a.clone()
+            })
+        );
+
+        // Audit report tracks repo_id_status and last_verified_version without altering has_unapproved_changes.
+        let report_new_env = audit_env_trust_with_repo_id(
+            repo.path(),
+            "prod",
+            Some(id1),
+            &[],
+            (Path::new(".env.prod"), Path::new(".env.prod.enc")),
+            cfg,
+        )
+        .expect("audit");
+        assert_eq!(
+            report_new_env.repo_id_status,
+            RepoIdTrustStatus::Matched(id1.to_string())
+        );
+        assert_eq!(report_new_env.last_verified_version, Some(2));
+        assert!(!report_new_env.has_unapproved_changes());
+        assert!(!report_new_env.has_unapproved_repo_id());
+
+        let report_changed = audit_env_trust_with_repo_id(
+            repo.path(),
+            "prod",
+            Some(id2),
+            &[],
+            (Path::new(".env.prod"), Path::new(".env.prod.enc")),
+            cfg,
+        )
+        .expect("audit changed");
+        assert_eq!(
+            report_changed.repo_id_status,
+            RepoIdTrustStatus::Changed {
+                trusted: id1.to_string(),
+                current: id2.to_string()
+            }
+        );
+        assert!(!report_changed.has_unapproved_changes());
+        assert!(report_changed.has_unapproved_repo_id());
+        assert!(report_changed.has_any_unapproved_changes());
+
+        // Reset version allows lowering explicitly.
+        reset_verified_version(repo.path(), "prod", 1, &sha_b, cfg).expect("reset v1");
+        assert_eq!(
+            load_verified_version(repo.path(), "prod", cfg).expect("load v1"),
+            Some(VerifiedVersionRecord {
+                version: 1,
+                ciphertext_sha256: sha_b.clone()
+            })
+        );
+
+        // Changing repo_id resets last_verified across all envs.
+        record_trusted_repo_id(repo.path(), id2, cfg).expect("change id");
+        assert_eq!(
+            load_verified_version(repo.path(), "prod", cfg).expect("cleared"),
+            None
+        );
+
+        // Clearing repo_id also resets last_verified.
+        record_verified_version(repo.path(), "prod", 3, &sha_a, cfg).expect("v3");
+        assert!(clear_trusted_repo_id(repo.path(), cfg).expect("clear"));
+        assert_eq!(load_trusted_repo_id(repo.path(), cfg).expect("none"), None);
+        assert_eq!(
+            load_verified_version(repo.path(), "prod", cfg).expect("cleared2"),
+            None
+        );
+
+        // Invalid entries in trusted.toml are rejected on load.
+        let store_path = trust_store_path(cfg).expect("path");
+        fs::write(
+            &store_path,
+            "version = 2\n\n[repo_ids]\n\"/tmp/a\" = \"bad:id\"\n",
+        )
+        .expect("write bad repo_id");
+        assert!(matches!(
+            load_trust_store(cfg),
+            Err(TrustError::InvalidRepoId(_))
+        ));
+
+        fs::write(
+            &store_path,
+            format!("version = 2\n\n[repos.\"/tmp/a\".prod.last_verified]\nversion = 0\nciphertext_sha256 = \"{sha_a}\"\n"),
+        )
+        .expect("write bad version 0");
+        assert!(matches!(
+            load_trust_store(cfg),
+            Err(TrustError::InvalidVerifiedVersion { .. })
+        ));
+
+        fs::write(
+            &store_path,
+            format!("version = 2\n\n[repos.\"/tmp/a\".prod.last_verified]\nversion = {}\nciphertext_sha256 = \"{sha_a}\"\n", u64::MAX),
+        )
+        .expect("write bad version max");
+        assert!(matches!(
+            load_trust_store(cfg),
+            Err(TrustError::InvalidVerifiedVersion { .. })
+        ));
+
+        fs::write(
+            &store_path,
+            "version = 2\n\n[repos.\"/tmp/a\".prod.last_verified]\nversion = 1\nciphertext_sha256 = \"not-hex\"\n",
+        )
+        .expect("write bad sha");
+        assert!(matches!(
+            load_trust_store(cfg),
+            Err(TrustError::InvalidVerifiedVersion { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn redirected_repo_policy_detects_symlinked_repo_id_and_version() {
+        let cfg_dir = TempDir::new().expect("cfg");
+        let root = TempDir::new().expect("root");
+        let real_dir = root.path().join("real");
+        let other_dir = root.path().join("other");
+        fs::create_dir_all(&real_dir).expect("mkdir");
+        fs::create_dir_all(&other_dir).expect("mkdir");
+        let cfg = Some(cfg_dir.path());
+        let id = "a1b2c3d4e5f6g7h8i9j0k1l2m3";
+
+        let other_key = canonical_repo_key(&other_dir).expect("other key");
+        record_trusted_repo_id(&other_dir, id, cfg).expect("record other");
+        fs::remove_dir_all(&other_dir).expect("rm other");
+        std::os::unix::fs::symlink(&real_dir, &other_dir).expect("symlink");
+
+        let found = redirected_repo_policy(&real_dir, "prod", cfg)
+            .expect("redirect check")
+            .expect("should detect");
+        assert_eq!(found, other_key);
+
+        let forgotten = forget_redirected_repo_policies(&real_dir, "prod", cfg).expect("forget");
+        assert_eq!(forgotten.len(), 1);
+        assert_eq!(
+            redirected_repo_policy(&real_dir, "prod", cfg).expect("cleared"),
+            None
+        );
     }
 }

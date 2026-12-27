@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal as _, Write};
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -43,8 +43,28 @@ pub fn run_with_signers(
     verify_signers: &[String],
     expected_file: Option<&Path>,
 ) -> Result<()> {
+    run_with_options(env, identity, force, false, verify_signers, expected_file)
+}
+
+/// Execute `envcrew unlock` with all CLI options in the current working directory.
+pub fn run_with_options(
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    allow_older: bool,
+    verify_signers: &[String],
+    expected_file: Option<&Path>,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
-    run_in_with_signers(&cwd, env, identity, force, verify_signers, expected_file)
+    run_in_with_options(
+        &cwd,
+        env,
+        identity,
+        force,
+        allow_older,
+        verify_signers,
+        expected_file,
+    )
 }
 
 /// Execute `envcrew unlock` relative to `repo_root` using the OS home and config
@@ -63,6 +83,27 @@ pub fn run_in_with_signers(
     verify_signers: &[String],
     expected_file: Option<&Path>,
 ) -> Result<()> {
+    run_in_with_options(
+        repo_root,
+        env,
+        identity,
+        force,
+        false,
+        verify_signers,
+        expected_file,
+    )
+}
+
+/// Execute `envcrew unlock` relative to `repo_root` with all CLI options.
+pub fn run_in_with_options(
+    repo_root: &Path,
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    allow_older: bool,
+    verify_signers: &[String],
+    expected_file: Option<&Path>,
+) -> Result<()> {
     let home_dir = dirs::home_dir();
     let config_dir = dirs::config_dir();
 
@@ -78,8 +119,12 @@ pub fn run_in_with_signers(
     };
 
     let env_signers = std::env::var_os(signing::ENVCREW_ALLOWED_SIGNERS_VAR);
+    let env_repo_id = std::env::var_os(signing::ENVCREW_REPO_ID_VAR);
+    let env_min_version = std::env::var_os(signing::ENVCREW_MIN_VERSION_VAR);
 
     let stdin = io::stdin();
+    let interactive = stdin.is_terminal();
+    let in_ci = super::is_ci_env();
     let stdout = anstream::stdout();
     let stderr = anstream::stderr();
     let mut stdin_lock = stdin.lock();
@@ -92,9 +137,14 @@ pub fn run_in_with_signers(
         config_dir.as_deref(),
         None,
         env_identity,
+        env_repo_id.as_deref(),
+        env_min_version.as_deref(),
         env,
         cli_identity,
         force,
+        allow_older,
+        interactive,
+        in_ci,
         ExplicitPolicy {
             signers: explicit_signers.as_ref(),
             expected_file,
@@ -128,9 +178,14 @@ pub fn run_in_with_home(
         config_dir,
         config_dir,
         None,
+        None,
+        None,
         env,
         identity,
         force,
+        false,
+        false,
+        false,
         ExplicitPolicy::default(),
         &mut stdin_lock,
         &mut stdout_lock,
@@ -159,10 +214,60 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
         config_dir,
         config_dir,
         None,
+        None,
+        None,
         env,
         identity,
         force,
+        false,
+        false,
+        false,
         ExplicitPolicy::default(),
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envcrew unlock` exposing `envcrew-v2`
+/// options (`allow_older`, `interactive`, `ENVCREW_REPO_ID`, `ENVCREW_MIN_VERSION`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_all_options_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    home_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    env_repo_id: Option<&OsStr>,
+    env_min_version: Option<&OsStr>,
+    env: &str,
+    identity: Option<&Path>,
+    force: bool,
+    allow_older: bool,
+    interactive: bool,
+    verify_signers: &[String],
+    expected_file: Option<&Path>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    let explicit_signers = parse_explicit_signers(verify_signers, None)?;
+    run_in_with_env(
+        repo_root,
+        home_dir,
+        config_dir,
+        config_dir,
+        None,
+        env_repo_id,
+        env_min_version,
+        env,
+        identity,
+        force,
+        allow_older,
+        interactive,
+        false,
+        ExplicitPolicy {
+            signers: explicit_signers.as_ref(),
+            expected_file,
+        },
         reader,
         stdout,
         stderr,
@@ -188,9 +293,14 @@ fn run_in_with_io(
         config_dir,
         config_dir,
         None,
+        None,
+        None,
         env,
         identity,
         force,
+        false,
+        false,
+        false,
         ExplicitPolicy::default(),
         reader,
         writer,
@@ -205,14 +315,34 @@ fn run_in_with_env(
     config_dir: Option<&Path>,
     trust_config_dir: Option<&Path>,
     env_identity: Option<&str>,
+    env_repo_id_os: Option<&OsStr>,
+    env_min_version_os: Option<&OsStr>,
     env: &str,
     cli_identity: Option<&Path>,
     force: bool,
+    allow_older: bool,
+    interactive: bool,
+    in_ci: bool,
     explicit: ExplicitPolicy<'_>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<()> {
+    if allow_older {
+        if force {
+            bail!(
+                "cannot combine `--allow-older` with `--force`; `--allow-older` is interactive only"
+            );
+        }
+        if in_ci {
+            bail!("`--allow-older` cannot be used in CI");
+        }
+        if !interactive {
+            bail!("`--allow-older` requires an interactive terminal");
+        }
+    }
+    let env_repo_id = signing::parse_repo_id_env(env_repo_id_os)?;
+    let env_min_version = signing::parse_min_version_env(env_min_version_os)?;
     let config = EnvcrewConfig::load_from_dir(repo_root)?;
     let profile = config.profile(env)?;
     let paths = config.resolve_env_profile(repo_root, env)?;
@@ -264,11 +394,52 @@ fn run_in_with_env(
         }
     }
 
-    let file_is_pinned = trust::load_signer_policy(repo_root, env, trust_config_dir)
-        .context("failed to load local trust store")?
-        .has_pinned_file;
+    let signer_policy = trust::load_signer_policy(repo_root, env, trust_config_dir)
+        .context("failed to load local trust store")?;
+    let file_is_pinned = signer_policy.has_pinned_file;
+    let local_policy_active = signer_policy.is_active();
     if explicit.expected_file.is_some() || (explicit.signers.is_some() && !file_is_pinned) {
         super::ensure_expected_file("unlock", env, &profile.file, explicit.expected_file)?;
+    }
+
+    let local_repo_id = trust::load_trusted_repo_id(repo_root, trust_config_dir)
+        .context("failed to load trusted `repo_id` from local trust store")?;
+    if env_repo_id.is_none() {
+        if let Some(original) = trust::redirected_repo_policy(repo_root, env, trust_config_dir)
+            .context("failed to check local trust store for moved projects")?
+        {
+            if explicit.signers.is_none()
+                && trust::redirected_signer_policy(repo_root, env, trust_config_dir)
+                    .context("failed to check local trust store for moved projects")?
+                    .is_some()
+            {
+                bail!(
+                    "refusing to unlock `{env}`: `{original}` requires signatures, but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envcrew trust --env={env} --require-signature --allow-signer <SHA256:...>` here"
+                );
+            }
+            bail!(
+                "refusing to unlock `{env}`: `{original}` has local trust state (`repo_id` / version / signer policy), but that directory is now a link to this one; check `git log` for who changed it, and only if it was you, run `envcrew trust --env={env}` here"
+            );
+        }
+    }
+
+    let trusted_repo_id = env_repo_id.as_deref().or(local_repo_id.as_deref());
+    let use_local_version_state =
+        env_repo_id.is_none() || local_repo_id.as_deref() == env_repo_id.as_deref();
+    if let Some(expected) = trusted_repo_id {
+        match config.repo_id.as_deref() {
+            None => {
+                bail!(
+                    "refusing to unlock `{env}`: `.envcrew.toml` has no `repo_id`, but trusted ID is `{expected}`"
+                );
+            }
+            Some(cfg_id) if cfg_id != expected => {
+                bail!(
+                    "refusing to unlock `{env}`: `.envcrew.toml` `repo_id` `{cfg_id}` differs from trusted `{expected}` (run `envcrew trust --env={env}` if this change is intended)"
+                );
+            }
+            Some(_) => {}
+        }
     }
 
     let ciphertext = match fs::read(&paths.encrypted) {
@@ -291,6 +462,9 @@ fn run_in_with_env(
 
     // Authenticate the sender BEFORE loading a private key or decrypting (`FEAT-16` / `N2`).
     let mut signature_verified = false;
+    let mut pinned_signers = false;
+    let mut verified_v2_record: Option<(u64, String)> = None;
+    let mut skip_version_record_update = false;
     let ciphertext = match effective_signers(
         repo_root,
         &config,
@@ -301,6 +475,14 @@ fn run_in_with_env(
         stderr,
     )? {
         Some(signers) => {
+            if trusted_repo_id.is_none() {
+                writeln!(
+                    stderr,
+                    "{} no trusted repo_id configured (run `envcrew trust --env={env}` locally or set `{}` in CI); cross-repository replay is not prevented",
+                    "warning:".yellow().bold(),
+                    signing::ENVCREW_REPO_ID_VAR
+                )?;
+            }
             let signature = match fs::read(&signature_path) {
                 Ok(bytes) => bytes,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(
@@ -314,25 +496,123 @@ fn run_in_with_env(
                 }
             };
             let ciphertext = signing::canonical_ciphertext(&ciphertext);
-            let signer = signing::verify_detached(&signature, &ciphertext, env, &signers.allowed)
-                .with_context(|| {
-                    format!(
-                        "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`)",
-                        paths.encrypted.display()
-                    )
-                })?;
+            let ct_sha256 = signing::ciphertext_sha256_hex(&ciphertext);
+            let verified = signing::verify_detached_with_repo(
+                &signature,
+                &ciphertext,
+                env,
+                &signers.allowed,
+                trusted_repo_id,
+                config.repo_id.as_deref(),
+            )
+            .with_context(|| {
+                format!(
+                    "refusing to unlock `{env}`: signature verification failed for `{}` (to accept a new signer, run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>`)",
+                    paths.encrypted.display()
+                )
+            })?;
+
+            if let Some(v) = verified.version {
+                if let Some(min_v) = env_min_version {
+                    if v < min_v {
+                        bail!(
+                            "refusing to unlock `{env}`: signature version {v} is older than `{}`={min_v} (possible rollback)",
+                            signing::ENVCREW_MIN_VERSION_VAR
+                        );
+                    }
+                }
+                if use_local_version_state {
+                    let local_last_verified =
+                        trust::load_verified_version(repo_root, env, trust_config_dir).context(
+                            "failed to load remembered signature version from local trust store",
+                        )?;
+                    match local_last_verified {
+                        Some(stored) if v == stored.version => {
+                            if ct_sha256 != stored.ciphertext_sha256 {
+                                bail!(
+                                    "refusing to unlock `{env}`: signature version {v} matches the remembered version, but the ciphertext differs (possible conflicting branch signature)"
+                                );
+                            }
+                            skip_version_record_update = true;
+                        }
+                        Some(stored) if v < stored.version => {
+                            if !allow_older {
+                                bail!(
+                                    "refusing to unlock `{env}`: signature version {v} is older than remembered version {} (possible rollback); to recover old values from history, run interactively without `--force` using `--allow-older`",
+                                    stored.version
+                                );
+                            }
+                            write!(
+                                writer,
+                                "Allow older signed version {v} (remembered version is {}; this will NOT lower the remembered version)? [y/N]: ",
+                                stored.version
+                            )?;
+                            writer.flush()?;
+                            let mut answer = String::new();
+                            let read_bytes = reader.read_line(&mut answer)?;
+                            let normalized = answer.trim().to_ascii_lowercase();
+                            if read_bytes == 0 || (normalized != "y" && normalized != "yes") {
+                                bail!("aborted — older signed version {v} was not approved");
+                            }
+                            skip_version_record_update = true;
+                        }
+                        Some(_) => {}
+                        None => {
+                            if env_min_version.is_none() {
+                                writeln!(
+                                    stderr,
+                                    "{} no minimum version remembered for `{env}` (set `{}` in stateless CI); rollback to an older signed file is not prevented",
+                                    "warning:".yellow().bold(),
+                                    signing::ENVCREW_MIN_VERSION_VAR
+                                )?;
+                            }
+                        }
+                    }
+                } else if env_min_version.is_none() {
+                    writeln!(
+                        stderr,
+                        "{} no minimum version remembered for `{env}` (set `{}` in stateless CI); rollback to an older signed file is not prevented",
+                        "warning:".yellow().bold(),
+                        signing::ENVCREW_MIN_VERSION_VAR
+                    )?;
+                }
+                verified_v2_record = Some((v, ct_sha256));
+                writeln!(
+                    writer,
+                    "Verified signature for `{env}` (v2, #{v}) by {}",
+                    verified.signer_fingerprint
+                )?;
+            } else {
+                if let Some(min_v) = env_min_version {
+                    bail!(
+                        "refusing to unlock `{env}`: `{}` is set ({min_v}), which requires a verified `envcrew-v2` signature (got legacy `envcrew-v1`)",
+                        signing::ENVCREW_MIN_VERSION_VAR
+                    );
+                }
+                writeln!(
+                    stderr,
+                    "{} signature uses legacy `envcrew-v1` format without repository binding or rollback protection",
+                    "warning:".yellow().bold()
+                )?;
+                writeln!(
+                    writer,
+                    "Verified signature for `{env}` by {}",
+                    verified.signer_fingerprint
+                )?;
+            }
+
             signature_verified = true;
-            writeln!(writer, "Verified signature for `{env}` by {signer}")?;
             if signers.pin {
                 pin_signers(
                     repo_root,
                     &config,
                     env,
                     &signers.allowed,
-                    &signer,
+                    &verified.signer_fingerprint,
                     trust_config_dir,
                 )
                 .context("failed to record signer policy in local trust store")?;
+                pinned_signers = true;
                 writeln!(
                     writer,
                     "Signatures are now required for `{env}` on this machine."
@@ -340,7 +620,23 @@ fn run_in_with_env(
             }
             ciphertext
         }
-        None => ciphertext,
+        None => {
+            if trusted_repo_id.is_none() && config.repo_id.is_some() {
+                writeln!(
+                    stderr,
+                    "{} no trusted repo_id configured (run `envcrew trust --env={env}` locally or set `{}` in CI); cross-repository replay is not prevented",
+                    "warning:".yellow().bold(),
+                    signing::ENVCREW_REPO_ID_VAR
+                )?;
+            }
+            if env_min_version.is_some() {
+                bail!(
+                    "refusing to unlock `{env}`: `{}` is set, which requires a verified `envcrew-v2` signature",
+                    signing::ENVCREW_MIN_VERSION_VAR
+                );
+            }
+            ciphertext
+        }
     };
 
     let source =
@@ -390,8 +686,18 @@ fn run_in_with_env(
                 "`{}` is already up to date ({env})",
                 paths.file.display()
             )?;
-            remember_settings(repo_root, env, profile, trust_config_dir, stderr)?;
-            return Ok(());
+            return persist_post_unlock_state(
+                repo_root,
+                env,
+                profile,
+                trust_config_dir,
+                verified_v2_record.as_ref(),
+                use_local_version_state,
+                skip_version_record_update,
+                local_repo_id.is_some() || pinned_signers || local_policy_active,
+                env_repo_id.is_some() || explicit.signers.is_some(),
+                stderr,
+            );
         }
 
         // Adding empty entries for unset local keys changes no existing line.
@@ -439,7 +745,70 @@ fn run_in_with_env(
             missing_local_keys.join(", ")
         )?;
     }
-    remember_settings(repo_root, env, profile, trust_config_dir, stderr)
+    persist_post_unlock_state(
+        repo_root,
+        env,
+        profile,
+        trust_config_dir,
+        verified_v2_record.as_ref(),
+        use_local_version_state,
+        skip_version_record_update,
+        local_repo_id.is_some() || pinned_signers || local_policy_active,
+        env_repo_id.is_some() || explicit.signers.is_some(),
+        stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_post_unlock_state(
+    repo_root: &Path,
+    env: &str,
+    profile: &EnvProfile,
+    trust_config_dir: Option<&Path>,
+    verified_v2_record: Option<&(u64, String)>,
+    use_local_version_state: bool,
+    skip_version_record_update: bool,
+    has_local_trust_state: bool,
+    has_stateless_ci_flags: bool,
+    stderr: &mut dyn Write,
+) -> Result<()> {
+    remember_settings(repo_root, env, profile, trust_config_dir, stderr)?;
+    if let Some((version, ct_sha256)) = verified_v2_record {
+        if use_local_version_state && !skip_version_record_update {
+            if let Err(err) = trust::record_verified_version(
+                repo_root,
+                env,
+                *version,
+                ct_sha256,
+                trust_config_dir,
+            ) {
+                let stateless_ci_mode = !has_local_trust_state && has_stateless_ci_flags;
+                if stateless_ci_mode && is_readonly_or_missing_config_dir(&err) {
+                    writeln!(
+                        stderr,
+                        "{} could not record verified signature version in local trust store: {err}",
+                        "warning:".yellow().bold()
+                    )?;
+                } else {
+                    return Err(err).context(
+                        "failed to record verified signature version in local trust store",
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_readonly_or_missing_config_dir(err: &trust::TrustError) -> bool {
+    match err {
+        trust::TrustError::NoConfigDir => true,
+        trust::TrustError::Io(io_err) => matches!(
+            io_err.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ),
+        _ => false,
+    }
 }
 
 /// Remember `local_keys` and `strict_example` so a later `lock` notices when a
@@ -976,5 +1345,253 @@ mod tests {
             fs::read(dir.path().join(".env.hijacked")).expect("read"),
             raw_env
         );
+    }
+
+    #[test]
+    fn unlock_v2_rollback_equivocation_allow_older_and_env_vars() {
+        let dir = TempDir::new().expect("repo");
+        let cfg_dir = TempDir::new().expect("cfg");
+        let key_dir = TempDir::new().expect("keys");
+
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[33u8; 32]);
+        let priv_key = ssh_key::PrivateKey::from(kp);
+        let pub_key = priv_key.public_key().to_openssh().expect("pub");
+        let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
+        let priv_path = key_dir.path().join("id_ed25519");
+        fs::write(
+            &priv_path,
+            priv_key
+                .to_openssh(ssh_key::LineEnding::LF)
+                .expect("pem")
+                .as_str(),
+        )
+        .expect("write priv");
+
+        let repo_id = crate::config::generate_repo_id();
+        let mut cfg = EnvcrewConfig {
+            repo_id: Some(repo_id.clone()),
+            ..EnvcrewConfig::default()
+        };
+        cfg.upsert_recipient("dev", "alice", &pub_key)
+            .expect("upsert");
+        cfg.save_to_dir(dir.path()).expect("save");
+
+        trust::record_trusted_env(
+            dir.path(),
+            "dev",
+            &[("alice".to_string(), fp.clone())],
+            (Path::new(".env"), Path::new(".env.enc")),
+            Some(cfg_dir.path()),
+        )
+        .expect("seed");
+        trust::record_trusted_repo_id(dir.path(), &repo_id, Some(cfg_dir.path()))
+            .expect("seed repo_id");
+        trust::tighten_signer_policy(
+            dir.path(),
+            "dev",
+            true,
+            &[fp.clone()].into_iter().collect(),
+            Some(cfg_dir.path()),
+        )
+        .expect("policy");
+
+        let signer =
+            signing::CiphertextSigner::load(&priv_path, &[fp].into_iter().collect(), |_| {
+                Err(io::Error::other("no pass"))
+            })
+            .expect("load signer");
+
+        let ct_v1 =
+            crypto::encrypt_armored(b"KEY=old\n", std::slice::from_ref(&pub_key)).expect("ct1");
+        let sig_v1 = signer
+            .sign_v2(&repo_id, "dev", 1, ct_v1.as_bytes())
+            .expect("sig1");
+
+        let ct_v2 =
+            crypto::encrypt_armored(b"KEY=new\n", std::slice::from_ref(&pub_key)).expect("ct2");
+        let sig_v2 = signer
+            .sign_v2(&repo_id, "dev", 2, ct_v2.as_bytes())
+            .expect("sig2");
+
+        let ct_v2_alt = crypto::encrypt_armored(b"KEY=branch_b\n", std::slice::from_ref(&pub_key))
+            .expect("ct2b");
+        let sig_v2_alt = signer
+            .sign_v2(&repo_id, "dev", 2, ct_v2_alt.as_bytes())
+            .expect("sig2b");
+
+        // Unlock v2 (#2): succeeds and records version 2.
+        fs::write(dir.path().join(".env.enc"), &ct_v2).expect("write ct2");
+        fs::write(dir.path().join(".env.enc.sig"), &sig_v2).expect("write sig2");
+        run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            true,
+            false,
+            false,
+            &[],
+            None,
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("unlock v2 #2");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".env")).expect("read"),
+            "KEY=new\n"
+        );
+        assert_eq!(
+            trust::load_verified_version(dir.path(), "dev", Some(cfg_dir.path()))
+                .expect("load")
+                .expect("lv")
+                .version,
+            2
+        );
+
+        // Rollback to v2 (#1) is refused before decryption and leaves .env intact.
+        fs::write(dir.path().join(".env.enc"), &ct_v1).expect("write ct1");
+        fs::write(dir.path().join(".env.enc.sig"), &sig_v1).expect("write sig1");
+        let err_rb = run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            true,
+            false,
+            false,
+            &[],
+            None,
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("rollback must be refused");
+        assert!(err_rb.to_string().contains("possible rollback"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".env")).expect("read"),
+            "KEY=new\n"
+        );
+
+        // `--allow-older` refused with `--force` or non-interactive.
+        run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            true,
+            true,
+            true,
+            &[],
+            None,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("--allow-older + --force must fail");
+        run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            false,
+            true,
+            false,
+            &[],
+            None,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("--allow-older non-interactive must fail");
+
+        // Interactive `--allow-older` unlocks #1 (approving older version + overwrite) without lowering stored version 2.
+        run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            false,
+            true,
+            true,
+            &[],
+            None,
+            &mut Cursor::new(b"y\ny\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("interactive --allow-older succeeds");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".env")).expect("read"),
+            "KEY=old\n"
+        );
+        assert_eq!(
+            trust::load_verified_version(dir.path(), "dev", Some(cfg_dir.path()))
+                .expect("load")
+                .expect("lv")
+                .version,
+            2
+        );
+
+        // Same version #2 with different ciphertext is refused even with --allow-older.
+        fs::write(dir.path().join(".env.enc"), &ct_v2_alt).expect("write ct2b");
+        fs::write(dir.path().join(".env.enc.sig"), &sig_v2_alt).expect("write sig2b");
+        let err_eq = run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            None,
+            None,
+            "dev",
+            Some(&priv_path),
+            false,
+            true,
+            true,
+            &[],
+            None,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("equivocation must be refused");
+        assert!(err_eq.to_string().contains("conflicting branch signature"));
+
+        // `ENVCREW_MIN_VERSION=3` refuses #2 even with `--allow-older`.
+        fs::write(dir.path().join(".env.enc"), &ct_v2).expect("write ct2");
+        fs::write(dir.path().join(".env.enc.sig"), &sig_v2).expect("write sig2");
+        let err_min = run_in_with_all_options_and_io(
+            dir.path(),
+            None,
+            Some(cfg_dir.path()),
+            Some(OsStr::new(&repo_id)),
+            Some(OsStr::new("3")),
+            "dev",
+            Some(&priv_path),
+            false,
+            true,
+            true,
+            &[],
+            None,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("ENVCREW_MIN_VERSION=3 must refuse v2 #2");
+        assert!(err_min.to_string().contains("ENVCREW_MIN_VERSION"));
     }
 }

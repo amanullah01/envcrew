@@ -4,14 +4,15 @@
 //! out-of-repo alias-bound recipient and path trust in `<config_dir>/envcrew/trusted.toml`.
 
 use std::collections::BTreeSet;
-use std::io::{self, BufRead, Write};
+use std::fs;
+use std::io::{self, BufRead, IsTerminal as _, Write};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::EnvcrewConfig;
-use crate::trust::RecipientTrustDiff;
+use crate::trust::{RecipientTrustDiff, RepoIdTrustStatus};
 use crate::{crypto, signing, trust};
 
 /// `--require-signature` / `--allow-signer` changes for `envcrew trust` (`FEAT-16`).
@@ -44,15 +45,32 @@ pub fn run_with_signer_policy(
     yes: bool,
     update: SignerPolicyUpdate<'_>,
 ) -> Result<()> {
+    run_with_options(env, status, revoke, yes, false, update)
+}
+
+/// Execute `envcrew trust` with all CLI options in the current working directory.
+pub fn run_with_options(
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    reset_version: bool,
+    update: SignerPolicyUpdate<'_>,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
     let stdin = io::stdin();
-    run_in_with_signer_policy_and_io(
+    let interactive = stdin.is_terminal();
+    let in_ci = super::is_ci_env();
+    run_in_with_ci_and_io(
         &cwd,
         None,
         env,
         status,
         revoke,
         yes,
+        reset_version,
+        interactive,
+        in_ci,
         update,
         &mut stdin.lock(),
         &mut anstream::stdout(),
@@ -103,6 +121,83 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
+    run_in_with_options_and_io(
+        repo_root, config_dir, env, status, revoke, yes, false, false, update, reader, stdout,
+        stderr,
+    )
+}
+
+/// Deterministic, testable implementation of `envcrew trust` accepting all CLI
+/// flags, an explicit `interactive` flag (for `--reset-version`), an explicit
+/// trust-store `config_dir`, and injected I/O streams. Ignores the process `CI`
+/// environment variable so callers stay deterministic under CI test runners.
+#[allow(clippy::too_many_arguments)]
+pub fn run_in_with_options_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    reset_version: bool,
+    interactive: bool,
+    update: SignerPolicyUpdate<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_ci_and_io(
+        repo_root,
+        config_dir,
+        env,
+        status,
+        revoke,
+        yes,
+        reset_version,
+        interactive,
+        false,
+        update,
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with_ci_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    reset_version: bool,
+    interactive: bool,
+    in_ci: bool,
+    update: SignerPolicyUpdate<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    if reset_version {
+        if status || revoke.is_some() || !update.is_empty() {
+            bail!(
+                "cannot combine `--reset-version` with `--status`, `--revoke`, `--require-signature`, `--allow-signer`, or `--allow-unsigned`"
+            );
+        }
+        if yes {
+            bail!("`--reset-version` requires interactive confirmation; `--yes` is not allowed");
+        }
+        if in_ci {
+            bail!("`--reset-version` cannot be used in CI");
+        }
+        if !interactive {
+            bail!("`--reset-version` requires an interactive terminal");
+        }
+        crate::config::validate_env_name(env)?;
+        return run_reset_version_in_with_io(repo_root, config_dir, env, reader, stdout);
+    }
+
     if update.is_empty() {
         return run_in_with_io(
             repo_root, config_dir, env, status, revoke, yes, reader, stdout, stderr,
@@ -175,8 +270,8 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
             }
         }
     }
-    run_in_with_io(
-        repo_root, config_dir, env, false, None, yes, reader, stdout, stderr,
+    run_in_with_io_inner(
+        repo_root, config_dir, env, false, None, yes, false, reader, stdout, stderr,
     )?;
     trust::tighten_signer_policy(
         repo_root,
@@ -207,7 +302,7 @@ fn report_forgotten_policies<E: Write>(
     config_dir: Option<&Path>,
     stderr: &mut E,
 ) -> Result<()> {
-    let forgotten = trust::forget_redirected_policies(repo_root, env, config_dir)
+    let forgotten = trust::forget_redirected_repo_policies(repo_root, env, config_dir)
         .context("failed to update local trust store")?;
     for path in forgotten {
         writeln!(
@@ -254,6 +349,24 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     status: bool,
     revoke: Option<&str>,
     yes: bool,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
+    run_in_with_io_inner(
+        repo_root, config_dir, env, status, revoke, yes, true, reader, stdout, stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with_io_inner<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    forget_redirected: bool,
     reader: &mut R,
     stdout: &mut W,
     stderr: &mut E,
@@ -322,9 +435,10 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         } else {
             resolve_alias_fingerprints(&config, env)?
         };
-        let report = trust::audit_env_trust(
+        let report = trust::audit_env_trust_with_repo_id(
             repo_root,
             env,
+            config.repo_id.as_deref(),
             &alias_fingerprints,
             (&profile.file, &profile.encrypted),
             config_dir,
@@ -334,6 +448,32 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         writeln!(stdout, "Trust status for environment `{env}`:")?;
         writeln!(stdout, "  file:      {}", profile.file.display())?;
         writeln!(stdout, "  encrypted: {}", profile.encrypted.display())?;
+        match &report.repo_id_status {
+            RepoIdTrustStatus::None => {}
+            RepoIdTrustStatus::Matched(id) => {
+                writeln!(stdout, "  repo_id:   [{}] {id}", "TRUSTED".green().bold())?;
+            }
+            RepoIdTrustStatus::New(id) => {
+                writeln!(stdout, "  repo_id:   [{}] {id}", "NEW".yellow().bold())?;
+            }
+            RepoIdTrustStatus::Changed { trusted, current } => {
+                writeln!(
+                    stdout,
+                    "  repo_id:   [{}] (was: {trusted}, now: {current})",
+                    "REPO ID CHANGED".red().bold()
+                )?;
+            }
+            RepoIdTrustStatus::Removed { trusted } => {
+                writeln!(
+                    stdout,
+                    "  repo_id:   [{}] (was: {trusted}, now: none)",
+                    "REPO ID REMOVED".red().bold()
+                )?;
+            }
+        }
+        if let Some(version) = report.last_verified_version {
+            writeln!(stdout, "  last verified version: {version}")?;
+        }
         for pc in &report.path_changes {
             writeln!(stdout, "  {}: {pc}", "PATH CHANGED".red().bold())?;
         }
@@ -418,7 +558,7 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             }
         }
 
-        if report.has_unapproved_changes()
+        if report.has_any_unapproved_changes()
             || !removed_local_keys.is_empty()
             || strict_example_removed
         {
@@ -430,18 +570,30 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     }
 
     let alias_fingerprints = resolve_alias_fingerprints(&config, env)?;
-    let report = trust::audit_env_trust(
+    let report = trust::audit_env_trust_with_repo_id(
         repo_root,
         env,
+        config.repo_id.as_deref(),
         &alias_fingerprints,
         (&profile.file, &profile.encrypted),
         config_dir,
     )
     .context("failed to audit local trust store")?;
+    let redirected_policy = if forget_redirected {
+        trust::redirected_repo_policy(repo_root, env, config_dir)
+            .context("failed to check local trust store for moved projects")?
+    } else {
+        None
+    };
 
     writeln!(stdout, "Environment `{env}` configuration:")?;
     writeln!(stdout, "  file:      {}", profile.file.display())?;
     writeln!(stdout, "  encrypted: {}", profile.encrypted.display())?;
+    if let RepoIdTrustStatus::New(ref id) = report.repo_id_status {
+        writeln!(stdout, "  repo_id:   {id} (new)")?;
+    } else if let Some(ref id) = config.repo_id {
+        writeln!(stdout, "  repo_id:   {id}")?;
+    }
     writeln!(stdout, "  recipients ({}):", alias_fingerprints.len())?;
     for (alias, fp) in &alias_fingerprints {
         writeln!(stdout, "    - {} ({fp})", super::listed_alias(alias))?;
@@ -449,7 +601,8 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
 
     let removed_local_keys = report.removed_local_keys(&profile.local_keys);
     let strict_example_removed = report.pinned_strict_example && !profile.strict_example;
-    if !report.has_unapproved_changes()
+    if !report.has_any_unapproved_changes()
+        && redirected_policy.is_none()
         && removed_local_keys.is_empty()
         && !strict_example_removed
         && report.had_prior_record
@@ -462,6 +615,14 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
             "Trust store for environment `{env}` is already up to date."
         )?;
         return Ok(());
+    }
+
+    if let Some(ref original) = redirected_policy {
+        writeln!(
+            stderr,
+            "{} `{original}` has local trust state for `{env}` and now links to this directory",
+            "warning:".yellow().bold()
+        )?;
     }
 
     let new_diffs: Vec<(&str, &str)> = report
@@ -551,6 +712,26 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         }
     }
 
+    match &report.repo_id_status {
+        RepoIdTrustStatus::Changed { trusted, current } => {
+            writeln!(
+                stderr,
+                "{} for repository:\n  was: {trusted}\n  now: {current}",
+                "REPO ID CHANGED".red().bold()
+            )?;
+            confirm_repo_id_change(current, reader, stdout)?;
+        }
+        RepoIdTrustStatus::Removed { trusted } => {
+            writeln!(
+                stderr,
+                "{} from `.envcrew.toml`:\n  was: {trusted}\n  now: none (disables repository binding and rollback protection)",
+                "REPO ID REMOVED".red().bold()
+            )?;
+            confirm_repo_id_removal(trusted, reader, stdout)?;
+        }
+        RepoIdTrustStatus::None | RepoIdTrustStatus::Matched(_) | RepoIdTrustStatus::New(_) => {}
+    }
+
     let has_remaining_non_key_changed_changes = !new_diffs.is_empty()
         || !removed_diffs.is_empty()
         || !report.path_changes.is_empty()
@@ -559,7 +740,9 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
         || !report.had_prior_record
         || report.pinned_file.is_none()
         || report.pinned_encrypted.is_none()
-        || report.has_legacy_fingerprints;
+        || report.has_legacy_fingerprints
+        || matches!(report.repo_id_status, RepoIdTrustStatus::New(_))
+        || redirected_policy.is_some();
 
     if !yes && has_remaining_non_key_changed_changes {
         write!(
@@ -610,6 +793,21 @@ pub fn run_in_with_io<R: BufRead, W: Write, E: Write>(
     )
     .context("failed to record `strict_example` in local trust store")?;
 
+    match &report.repo_id_status {
+        RepoIdTrustStatus::New(id) | RepoIdTrustStatus::Changed { current: id, .. } => {
+            trust::record_trusted_repo_id(repo_root, id, config_dir)
+                .context("failed to record trusted `repo_id` in local trust store")?;
+        }
+        RepoIdTrustStatus::Removed { .. } => {
+            trust::clear_trusted_repo_id(repo_root, config_dir)
+                .context("failed to clear trusted `repo_id` in local trust store")?;
+        }
+        RepoIdTrustStatus::None | RepoIdTrustStatus::Matched(_) => {}
+    }
+    if forget_redirected {
+        report_forgotten_policies(repo_root, env, config_dir, stderr)?;
+    }
+
     writeln!(
         stdout,
         "{} Updated local trust store for environment `{env}` ({} recipient(s)).",
@@ -648,6 +846,199 @@ fn resolve_alias_fingerprints(config: &EnvcrewConfig, env: &str) -> Result<Vec<(
         alias_fingerprints.push((alias, fingerprint));
     }
     Ok(alias_fingerprints)
+}
+
+fn confirm_repo_id_change<R: BufRead, W: Write>(
+    current: &str,
+    reader: &mut R,
+    stdout: &mut W,
+) -> Result<()> {
+    write!(
+        stdout,
+        "Type new repo_id '{current}' to confirm repo ID change (anything else aborts): "
+    )?;
+    stdout.flush()?;
+
+    let mut answer = String::new();
+    let bytes_read = reader
+        .read_line(&mut answer)
+        .context("failed to read confirmation from stdin")?;
+    if bytes_read == 0 || answer.trim() != current {
+        bail!("aborted — `repo_id` change was not confirmed");
+    }
+    Ok(())
+}
+
+fn confirm_repo_id_removal<R: BufRead, W: Write>(
+    trusted: &str,
+    reader: &mut R,
+    stdout: &mut W,
+) -> Result<()> {
+    write!(
+        stdout,
+        "Type previous repo_id '{trusted}' to confirm removing repo ID (anything else aborts): "
+    )?;
+    stdout.flush()?;
+
+    let mut answer = String::new();
+    let bytes_read = reader
+        .read_line(&mut answer)
+        .context("failed to read confirmation from stdin")?;
+    if bytes_read == 0 || answer.trim() != trusted {
+        bail!("aborted — `repo_id` removal was not confirmed");
+    }
+    Ok(())
+}
+
+fn run_reset_version_in_with_io<R: BufRead, W: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    reader: &mut R,
+    stdout: &mut W,
+) -> Result<()> {
+    let (config, config_text) = EnvcrewConfig::load_from_dir_with_text(repo_root)?;
+    let profile = config.profile(env)?;
+    let paths = config.resolve_env_profile(repo_root, env)?;
+    let signature_path = signing::signature_path(&paths.encrypted);
+
+    crypto::ensure_path_within_repo(repo_root, &paths.encrypted)?;
+    crypto::ensure_path_within_repo(repo_root, &signature_path)?;
+
+    let path_changes = trust::check_pinned_paths(
+        repo_root,
+        env,
+        (&profile.file, &profile.encrypted),
+        config_dir,
+    )
+    .context("failed to check locally pinned paths")?;
+    if !path_changes.is_empty() {
+        bail!(
+            "refusing `--reset-version` for `{env}`: `.envcrew.toml` paths diverge from locally pinned paths; run `envcrew trust --env={env}` first"
+        );
+    }
+
+    if let Some(original) = trust::redirected_repo_policy(repo_root, env, config_dir)
+        .context("failed to check local trust store for moved projects")?
+    {
+        bail!(
+            "refusing `--reset-version` for `{env}`: `{original}` has local trust state and now links to this directory; inspect and run `envcrew trust --env={env}` first"
+        );
+    }
+
+    let trusted_repo_id = trust::load_trusted_repo_id(repo_root, config_dir)
+        .context("failed to read trusted `repo_id` from local trust store")?;
+    let Some(ref trusted_id) = trusted_repo_id else {
+        bail!(
+            "refusing `--reset-version` for `{env}`: no trusted `repo_id` is recorded locally (run `envcrew trust --env={env}` first)"
+        );
+    };
+    if config.repo_id.as_deref() != Some(trusted_id.as_str()) {
+        bail!(
+            "refusing `--reset-version` for `{env}`: `.envcrew.toml` `repo_id` does not match locally trusted `{trusted_id}` (run `envcrew trust --env={env}` first)"
+        );
+    }
+
+    let policy = trust::load_signer_policy(repo_root, env, config_dir)
+        .context("failed to load signer policy from local trust store")?;
+    let allowed_signers: BTreeSet<String> = if !policy.allowed_signers.is_empty() {
+        policy.allowed_signers
+    } else if policy.require_signature {
+        bail!(
+            "refusing `--reset-version` for `{env}`: no allowed signer is configured in `trusted.toml` (run `envcrew trust --env={env} --allow-signer <ALIAS_OR_FP>` first)"
+        );
+    } else {
+        let fallback: BTreeSet<String> = policy
+            .trusted_recipients
+            .iter()
+            .filter_map(|fp| signing::parse_fingerprint(fp).ok())
+            .collect();
+        if fallback.is_empty() {
+            bail!(
+                "refusing `--reset-version` for `{env}`: no locally trusted signer or recipient fingerprint found in `trusted.toml` (run `envcrew trust --env={env}` first)"
+            );
+        }
+        fallback
+    };
+
+    let ciphertext = fs::read(&paths.encrypted).with_context(|| {
+        format!(
+            "failed to read encrypted environment file `{}`",
+            paths.encrypted.display()
+        )
+    })?;
+    let signature = fs::read(&signature_path).with_context(|| {
+        format!(
+            "failed to read signature file `{}`",
+            signature_path.display()
+        )
+    })?;
+    let canonical = signing::canonical_ciphertext(&ciphertext);
+    let verified = signing::verify_detached_with_repo(
+        &signature,
+        &canonical,
+        env,
+        &allowed_signers,
+        Some(trusted_id),
+        config.repo_id.as_deref(),
+    )
+    .with_context(|| {
+        format!(
+            "refusing `--reset-version` for `{env}`: signature verification failed for `{}`",
+            paths.encrypted.display()
+        )
+    })?;
+    let Some(sig_v) = verified.version else {
+        bail!(
+            "refusing `--reset-version` for `{env}`: `{}` is not an `envcrew-v2` signature",
+            signature_path.display()
+        );
+    };
+    let ct_sha256 = signing::ciphertext_sha256_hex(&canonical);
+    let current_remembered = trust::load_verified_version(repo_root, env, config_dir)
+        .context("failed to read remembered version from local trust store")?;
+
+    match current_remembered {
+        Some(ref rec) => writeln!(
+            stdout,
+            "Current remembered version for `{env}`: {} (verified file version: {sig_v})",
+            rec.version
+        )?,
+        None => writeln!(
+            stdout,
+            "No version currently remembered for `{env}` (verified file version: {sig_v})"
+        )?,
+    }
+    write!(
+        stdout,
+        "Reset remembered version for environment '{env}' to {sig_v}? [y/N]: "
+    )?;
+    stdout.flush()?;
+
+    let mut answer = String::new();
+    let bytes_read = reader
+        .read_line(&mut answer)
+        .context("failed to read confirmation from stdin")?;
+    let approved =
+        bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+    if !approved {
+        bail!("aborted — remembered version for `{env}` was not changed");
+    }
+
+    let _config_lock = super::lock_unchanged_config(
+        repo_root,
+        config_dir,
+        &config_text,
+        &format!("trust --reset-version --env={env}"),
+    )?;
+    trust::reset_verified_version(repo_root, env, sig_v, &ct_sha256, config_dir)
+        .context("failed to reset remembered version in local trust store")?;
+    writeln!(
+        stdout,
+        "{} Reset remembered version for `{env}` to {sig_v}.",
+        "trusted:".green().bold()
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -929,5 +1320,234 @@ mod tests {
         let out_str = String::from_utf8(out).expect("utf8");
         assert!(!out_str.contains("[y/N]"));
         assert!(out_str.contains("Updated local trust store"));
+    }
+
+    #[test]
+    fn trust_repo_id_status_typed_confirmation_and_reset_version() {
+        let repo = TempDir::new().expect("repo");
+        let cfg_dir = TempDir::new().expect("cfg_dir");
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[11u8; 32]);
+        let priv_key = ssh_key::PrivateKey::from(kp);
+        let pub_key = priv_key.public_key().to_openssh().expect("openssh pub");
+        let key_path = repo.path().join(".signing_key_outside");
+        let key_dir = TempDir::new().expect("key_dir");
+        let priv_path = key_dir.path().join("id_ed25519");
+        fs::write(
+            &priv_path,
+            priv_key
+                .to_openssh(ssh_key::LineEnding::LF)
+                .expect("pem")
+                .as_str(),
+        )
+        .expect("write priv");
+        let _ = key_path;
+
+        let id1 = crate::config::generate_repo_id();
+        let id2 = crate::config::generate_repo_id();
+        let mut cfg = EnvcrewConfig {
+            repo_id: Some(id1.clone()),
+            ..EnvcrewConfig::default()
+        };
+        cfg.upsert_recipient("dev", "alice", &pub_key)
+            .expect("upsert");
+        cfg.save_to_dir(repo.path()).expect("save");
+
+        // `--status` reports NEW repo_id and fails.
+        let mut out = Vec::new();
+        run_in_with_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            true,
+            None,
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+            &mut Vec::new(),
+        )
+        .expect_err("NEW repo_id must fail status");
+        assert!(String::from_utf8(out).expect("utf8").contains("NEW"));
+
+        // `trust --yes` seeds NEW repo_id.
+        run_in_with_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            true,
+            &mut Cursor::new(b""),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("seed new repo_id");
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("load"),
+            Some(id1.clone())
+        );
+
+        // Create a valid v2 signed ciphertext at version 5, and record remembered version 9.
+        let ct =
+            crypto::encrypt_armored(b"KEY=val\n", std::slice::from_ref(&pub_key)).expect("enc");
+        fs::write(repo.path().join(".env.enc"), &ct).expect("write enc");
+        let fp = crypto::compute_fingerprint(&pub_key).expect("fp");
+        let signer =
+            signing::CiphertextSigner::load(&priv_path, &[fp].into_iter().collect(), |_| {
+                Err(io::Error::other("no pass"))
+            })
+            .expect("load signer");
+        let sig5 = signer
+            .sign_v2(&id1, "dev", 5, ct.as_bytes())
+            .expect("sign v2");
+        fs::write(repo.path().join(".env.enc.sig"), &sig5).expect("write sig");
+        let sha_high = signing::ciphertext_sha256_hex(b"other");
+        trust::record_verified_version(repo.path(), "dev", 9, &sha_high, Some(cfg_dir.path()))
+            .expect("record v9");
+
+        // `--reset-version` rejects `--yes`, `--status`, and non-interactive.
+        run_in_with_options_and_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            true,
+            true,
+            true,
+            SignerPolicyUpdate::default(),
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("--reset-version must reject --yes");
+        run_in_with_options_and_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            false,
+            true,
+            false,
+            SignerPolicyUpdate::default(),
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("--reset-version must reject non-interactive");
+
+        // Interactive decline leaves version 9 intact.
+        run_in_with_options_and_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            false,
+            true,
+            true,
+            SignerPolicyUpdate::default(),
+            &mut Cursor::new(b"n\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("declining reset must abort");
+        assert_eq!(
+            trust::load_verified_version(repo.path(), "dev", Some(cfg_dir.path()))
+                .expect("load")
+                .expect("present")
+                .version,
+            9
+        );
+
+        // Interactive confirm resets version to 5.
+        run_in_with_options_and_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            false,
+            true,
+            true,
+            SignerPolicyUpdate::default(),
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("confirming reset succeeds");
+        assert_eq!(
+            trust::load_verified_version(repo.path(), "dev", Some(cfg_dir.path()))
+                .expect("load")
+                .expect("present")
+                .version,
+            5
+        );
+
+        // Rotate repo_id to id2: `--yes` with "y\n" must fail; typing id2 confirms without [y/N] and clears last_verified.
+        cfg.repo_id = Some(id2.clone());
+        cfg.save_to_dir(repo.path()).expect("save id2");
+        let mut err_buf = Vec::new();
+        run_in_with_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            true,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+            &mut err_buf,
+        )
+        .expect_err("--yes must NOT approve REPO ID CHANGED");
+        assert!(String::from_utf8(err_buf)
+            .expect("utf8")
+            .contains("REPO ID CHANGED"));
+
+        let mut out_buf = Vec::new();
+        run_in_with_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            false,
+            &mut Cursor::new(format!("{id2}\n").into_bytes()),
+            &mut out_buf,
+            &mut Vec::new(),
+        )
+        .expect("typing new repo_id confirms");
+        let out_str = String::from_utf8(out_buf).expect("utf8");
+        assert!(!out_str.contains("[y/N]"));
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("load"),
+            Some(id2.clone())
+        );
+        assert_eq!(
+            trust::load_verified_version(repo.path(), "dev", Some(cfg_dir.path())).expect("load"),
+            None
+        );
+
+        // Remove repo_id: typing id2 confirms removal without [y/N].
+        cfg.repo_id = None;
+        cfg.save_to_dir(repo.path()).expect("save none");
+        let mut out_buf = Vec::new();
+        run_in_with_io(
+            repo.path(),
+            Some(cfg_dir.path()),
+            "dev",
+            false,
+            None,
+            false,
+            &mut Cursor::new(format!("{id2}\n").into_bytes()),
+            &mut out_buf,
+            &mut Vec::new(),
+        )
+        .expect("typing previous repo_id confirms removal");
+        assert!(!String::from_utf8(out_buf).expect("utf8").contains("[y/N]"));
+        assert_eq!(
+            trust::load_trusted_repo_id(repo.path(), Some(cfg_dir.path())).expect("load"),
+            None
+        );
     }
 }

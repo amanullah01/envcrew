@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -27,6 +28,12 @@ pub const LEGACY_CONFIG_FILE_NAME: &str = ".envlock.toml";
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 /// Environment name that maps to the unsuffixed `.env` files.
 pub const DEFAULT_ENV_NAME: &str = "dev";
+
+/// Exact length of a repository identifier (`repo_id`, `#91`).
+pub const REPO_ID_LEN: usize = 26;
+
+/// Alphabet used when generating new random `repo_id` values (`[0-9a-z]`).
+const REPO_ID_ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
 /// Maximum character length allowed for an environment name or `.env.<suffix>` token (`FEAT-14`).
 pub const MAX_ENV_SUFFIX_LEN: usize = 32;
@@ -131,6 +138,11 @@ pub enum ConfigError {
     #[error("environment {0:?} has no recipients configured — run `envcrew add` first")]
     NoRecipientsConfigured(String),
     #[error(
+        "invalid `repo_id` {} (must be exactly {REPO_ID_LEN} ASCII alphanumeric characters `[A-Za-z0-9]` with no `:`, whitespace, or symbols)",
+        escaped_debug(.0)
+    )]
+    InvalidRepoId(String),
+    #[error(
         "invalid environment name {0:?} (use 1..=32 ASCII letters, digits, `-` or `_`; reserved or executable/config suffixes such as `enc`, `example`, `php`, `js`, `sh` are disallowed)"
     )]
     InvalidEnvName(String),
@@ -163,6 +175,9 @@ pub enum ConfigError {
 #[serde(deny_unknown_fields)]
 pub struct EnvcrewConfig {
     pub version: u32,
+    /// Random repository identifier binding `envcrew-v2` signatures to this project (`#91`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
     /// Pinned recipient public keys, keyed by alias.
     #[serde(default)]
     pub recipients: BTreeMap<String, String>,
@@ -241,6 +256,7 @@ impl Default for EnvcrewConfig {
     fn default() -> Self {
         Self {
             version: CURRENT_SCHEMA_VERSION,
+            repo_id: None,
             recipients: BTreeMap::new(),
             env: BTreeMap::new(),
         }
@@ -334,6 +350,10 @@ impl EnvcrewConfig {
     /// target Git/CI internals or the config itself, overwrite non-`.env`
     /// repository files, or collide with each other (case-insensitively).
     fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(ref repo_id) = self.repo_id {
+            validate_repo_id(repo_id)?;
+        }
+
         let listed = self.env.values().flat_map(|profile| &profile.recipients);
         for alias in self.recipients.keys().chain(listed) {
             validate_alias(alias)?;
@@ -529,6 +549,27 @@ pub fn is_safe_env_suffix(s: &str) -> bool {
     !lower.starts_with("php")
         && !lower.starts_with(TEMP_SUFFIX.trim_start_matches('.'))
         && !FORBIDDEN_ROLE_SUFFIXES.contains(&lower.as_str())
+}
+
+/// Validate that `id` is an exact 26-character ASCII alphanumeric `repo_id`.
+pub fn validate_repo_id(id: &str) -> Result<(), ConfigError> {
+    if id.len() == REPO_ID_LEN && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(())
+    } else {
+        Err(ConfigError::InvalidRepoId(id.to_string()))
+    }
+}
+
+/// Generate a cryptographically random 26-character lowercase alphanumeric
+/// repository identifier using OS-seeded CSPRNG.
+pub fn generate_repo_id() -> String {
+    let mut rng = rand::rng();
+    let mut out = String::with_capacity(REPO_ID_LEN);
+    for _ in 0..REPO_ID_LEN {
+        let idx = rng.random_range(0..REPO_ID_ALPHABET.len());
+        out.push(char::from(REPO_ID_ALPHABET[idx]));
+    }
+    out
 }
 
 /// Env names become part of file names, so keep them to a safe single-token suffix.
@@ -1640,5 +1681,59 @@ recipients = []
         for suffix in ["envcrew-tmp", "envcrew-tmp-1-2", "ENVCREW-TMP-1-2"] {
             assert!(!is_safe_env_suffix(suffix), "{suffix}");
         }
+    }
+
+    #[test]
+    fn repo_id_generation_and_validation() {
+        let mut seen = BTreeSet::new();
+        for _ in 0..16 {
+            let id = generate_repo_id();
+            assert_eq!(id.len(), REPO_ID_LEN);
+            assert!(id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'z')));
+            assert!(validate_repo_id(&id).is_ok());
+            assert!(seen.insert(id), "generated duplicate repo_id");
+        }
+
+        // Mixed-case ASCII alphanumeric of exact length 26 is accepted.
+        assert!(validate_repo_id("AbCdEf0123456789GhIjKlMnOp").is_ok());
+
+        for bad in [
+            "",
+            "short",
+            "0123456789abcdef012345678",   // 25 chars
+            "0123456789abcdef0123456789a", // 27 chars
+            "abc:prod012345678901234567",  // contains ':'
+            "abc-prod012345678901234567",  // contains '-'
+            "abc_prod012345678901234567",  // contains '_'
+            "abc prod012345678901234567",  // contains space
+            "abc\nprod01234567890123456",  // control char
+            "abc\u{202e}0123456789012345678901",
+        ] {
+            let err = validate_repo_id(bad).expect_err("invalid repo_id");
+            assert!(matches!(err, ConfigError::InvalidRepoId(_)), "{bad:?}");
+
+            let toml_text = toml::to_string(&EnvcrewConfig {
+                repo_id: Some(bad.to_string()),
+                ..EnvcrewConfig::default()
+            })
+            .expect("serialize bad repo_id");
+            let parsed_err = EnvcrewConfig::from_toml_str(&toml_text).expect_err("toml invalid");
+            assert!(
+                matches!(parsed_err, ConfigError::InvalidRepoId(_)),
+                "expected InvalidRepoId for {bad:?}, got {parsed_err:?}"
+            );
+        }
+
+        let id = generate_repo_id();
+        let cfg = EnvcrewConfig {
+            repo_id: Some(id.clone()),
+            ..EnvcrewConfig::default()
+        };
+        let toml_text = cfg.to_toml_string().expect("serialize");
+        assert!(toml_text.contains(&format!("repo_id = \"{id}\"")));
+        assert_eq!(
+            EnvcrewConfig::from_toml_str(&toml_text).expect("parse"),
+            cfg
+        );
     }
 }

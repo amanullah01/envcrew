@@ -165,6 +165,11 @@ fn listed_alias(alias: &str) -> String {
     }
 }
 
+/// Whether the `CI` environment variable is set and non-empty.
+fn is_ci_env() -> bool {
+    std::env::var_os("CI").is_some_and(|v| !v.is_empty())
+}
+
 /// Ask the operator to type `alias` to approve its changed key. The quoted form
 /// that the prompt shows for an unusual alias is accepted too.
 fn confirm_key_change<R: BufRead, W: Write>(

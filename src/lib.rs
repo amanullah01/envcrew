@@ -41,7 +41,8 @@ pub fn run(cli: Cli) -> Result<()> {
             name,
             key,
             yes,
-        } => commands::init::run(env, hook, name, key, yes),
+            new_repo_id,
+        } => commands::init::run_with_new_repo_id(env, hook, name, key, yes, new_repo_id),
         Commands::Add {
             target,
             env,
@@ -81,11 +82,13 @@ pub fn run(cli: Cli) -> Result<()> {
             allow_signers,
             allow_unsigned,
             yes,
-        } => commands::trust::run_with_signer_policy(
+            reset_version,
+        } => commands::trust::run_with_options(
             &env,
             status,
             revoke.as_deref(),
             yes,
+            reset_version,
             commands::trust::SignerPolicyUpdate {
                 require_signature,
                 allow_signers: &allow_signers,
@@ -98,10 +101,12 @@ pub fn run(cli: Cli) -> Result<()> {
             force,
             verify_signers,
             file,
-        } => commands::unlock::run_with_signers(
+            allow_older,
+        } => commands::unlock::run_with_options(
             &env,
             identity.as_deref(),
             force,
+            allow_older,
             &verify_signers,
             file.as_deref(),
         ),

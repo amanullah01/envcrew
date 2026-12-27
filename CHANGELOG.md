@@ -7,11 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Before you upgrade (`envcrew-v2` signatures):** upgrade every teammate and CI runner to this version before adopting `repo_id` and `envcrew-v2` signatures (older versions up to `0.6.1` report a bad-signature replay error on `envcrew-v2`, while `0.6.2` prompts to upgrade). Existing repositories remain opt-in and backward-compatible: repositories without `repo_id` continue accepting `envcrew-v1` signatures with a warning until a `repo_id` is saved locally or set via `ENVCREW_REPO_ID`. To opt an existing repository in, run `envcrew init --new-repo-id`, confirm the new ID on every machine with `envcrew trust`, set `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` in CI, and re-sign encrypted environments with `envcrew lock --sign`. See [Upgrading to `envcrew-v2`](./docs/GUIDE.md#upgrading-to-envcrew-v2).
+
 ### Added
 
+- Optional `repo_id` field (26-character ASCII alphanumeric `[A-Za-z0-9]`, generated automatically on fresh `envcrew init`) in `.envcrew.toml` and `envcrew init --new-repo-id` to generate a fresh `repo_id` for forks, template copies, and opt-in upgrades without altering recipients, environments, or hooks ([#91](https://github.com/amanullah01/envcrew/issues/91)).
+- `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` environment variables for stateless CI runners to enforce repository binding and minimum signature version floors ([#91](https://github.com/amanullah01/envcrew/issues/91), [#106](https://github.com/amanullah01/envcrew/issues/106)).
+- `envcrew unlock --allow-older` (interactive-only; refused with `--force`, in CI, or without a terminal, and never lowers the locally remembered version) to inspect or recover older signed values from Git history ([#106](https://github.com/amanullah01/envcrew/issues/106)).
+- `envcrew trust --reset-version --env <ENV>` (interactive-only; refused with `--yes` and in CI) to reset a mistakenly high remembered version in `trusted.toml` to the current verified file's version ([#106](https://github.com/amanullah01/envcrew/issues/106)).
 - `envcrew scan [--env <ENV>]... [--staged] [--ci]` (`#117` / `FEAT-19`): read-only, warning-only in-process scanner for hardcoded secrets in tracked (or `--staged` index, or non-ignored outside Git) files across four methods (known `.env*` values, known `.env*.example` / `.env*` names with literals, suspicious names with literals, and built-in known secret formats), supporting `envcrew:allow` inline suppression and `.envcrewscanignore` exclusions while never printing secret values (`INV-SEC-08`) and always exiting `0` when findings exist.
 - Pre-commit hook scan integration (`FEAT-19`): `envcrew init --hook` updates `.git/hooks/pre-commit` idempotently to run `envcrew scan --staged` as a non-blocking warning when `envcrew` is on `PATH` (printing a single skip notice otherwise) while keeping all existing blocking checks intact.
 - `envcrew remove` now lists the variables to change in each environment the removed teammate could read, for example `` `prod` (from `.env.prod`): DB_PASSWORD, API_KEY ``. It prints names only, never values, and reads them from the local plaintext file or the configured example file. `local_keys` are left out, since they are never shared. When neither file can be read, it says so, and the removal still completes. The list shows current names; older versions in Git history may contain others ([#107](https://github.com/amanullah01/envcrew/issues/107)).
+
+### Changed
+
+- Signed locks in repositories with a `repo_id` now use the unified OpenSSH `SSHSIG` namespace `envcrew-v2:<repo-id>:<env>:<n>`, incrementing `<n>` monotonically as `max(local_verified, current_sig) + 1` (refusing `u64::MAX`) ([#91](https://github.com/amanullah01/envcrew/issues/91), [#106](https://github.com/amanullah01/envcrew/issues/106)).
+- `envcrew trust` and `envcrew trust --status` now audit `repo_id` changes (`NEW`, `REPO ID CHANGED` requiring verbatim typed confirmation and never auto-approved by `--yes`, and `REPO ID REMOVED`) and display the last verified signature version ([#91](https://github.com/amanullah01/envcrew/issues/91), [#106](https://github.com/amanullah01/envcrew/issues/106)).
+
+### Security
+
+- Repository-bound `envcrew-v2` signatures stop cross-repository ciphertext replay: `envcrew unlock` and `envcrew lock --sign` refuse before decryption or signing if `.envcrew.toml`'s `repo_id` disagrees with local `trusted.toml` or `ENVCREW_REPO_ID`, `unlock` never auto-saves a `repo_id`, and legacy `envcrew-v1:<env>` signatures are refused once a `repo_id` is trusted or `ENVCREW_MIN_VERSION` is set ([#91](https://github.com/amanullah01/envcrew/issues/91)).
+- Rollback and branch-equivocation protection: `trusted.toml` records each environment's highest verified `version` and canonical `ciphertext_sha256`. `envcrew unlock` refuses older versions (`n < stored`), `n < ENVCREW_MIN_VERSION`, and same-version ciphertexts with a different SHA-256 (`n == stored` with mismatched hash, not bypassed by `--allow-older`) before decryption, and `u64::MAX` versions are refused everywhere ([#106](https://github.com/amanullah01/envcrew/issues/106)).
+- Redirected symlink-directory checks (`redirected_repo_policy`) now cover `repo_ids` and `last_verified` alongside `requires_signature` ([#91](https://github.com/amanullah01/envcrew/issues/91), [#106](https://github.com/amanullah01/envcrew/issues/106)).
 
 ## [0.6.2] - 2026-12-23
 
