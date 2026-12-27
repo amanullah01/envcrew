@@ -2,8 +2,8 @@
 
 > **Document ID:** `DOC-TEST-05`
 > **Version:** `1.3.0`
-> **Total Tracked Test Cases:** `81` (`TC-01-01` – `TC-19-06` [71] + `#91` / `#106` regression cases `TC-91-01` – `TC-91-05` & `TC-106-01` – `TC-106-05` [10])
-> **Test Cases Passed:** `81 / 81` (`TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, and `TC-106-01`..`TC-106-05` `PASSED`; local Gate 1 & Gate 2 passed, multi-OS CI runs on PR)
+> **Total Tracked Test Cases:** `85` (`TC-01-01` – `TC-19-06` [71] + `#91` / `#106` regression cases `TC-91-01` – `TC-91-05` & `TC-106-01` – `TC-106-05` [10] + `#105` regression cases `TC-105-01` – `TC-105-04` [4])
+> **Test Cases Passed:** `85 / 85` (`TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, `TC-106-01`..`TC-106-05`, and `TC-105-01`..`TC-105-04` `PASSED`; local Gate 1 & Gate 2 passed, multi-OS CI runs on PR)
 > **Related Docs:** [AGENTS.md](../AGENTS.md) | [OVERVIEW.md](./OVERVIEW.md) | [RULES.md](./RULES.md) | [02-PRD.md](./02-PRD.md) | [03-SYSTEM-ARCHITECTURE.md](./03-SYSTEM-ARCHITECTURE.md) | [04-DESIGN.md](./04-DESIGN.md)
 
 ---
@@ -32,7 +32,7 @@
 | :--- | :--- | :--- |
 | `INV-SEC-01` | Zero custom crypto (`age` crate with `ssh` & `armor` + RustCrypto `ssh-key` `SSHSIG` exclusively) | `TC-04-02`, `TC-04-03`, `TC-09-04`, `TC-16-01`, `TC-91-01`, `TC-106-01` |
 | `INV-SEC-02` | Strict recipient allowlist (`age1`, `ssh-ed25519`, `ssh-rsa`; reject `age1plugin`, `ecdsa-*`, `sk-*`; warn on `ssh-rsa`) | `TC-04-01`, `TC-06-01`, `TC-06-03`, `TC-09-04`, `TC-15-03` |
-| `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03`, `TC-91-01..05`, `TC-106-01..05` |
+| `INV-SEC-03` | TOFU key pinning & alias-bound out-of-repo trust (`github.com` fetched ONLY in `add`; `lock`/`unlock`/`check`/`init`/`remove`/`trust` 100% offline) | `TC-06-02`, `TC-07-01`, `TC-09-04`, `TC-11-01..03`, `TC-15-01..04`, `TC-16-02..03`, `TC-91-01..05`, `TC-106-01..05`, `TC-105-03` |
 | `INV-SEC-04` | No shelling out (`std::process::Command` prohibited in `src/`) | `TC-09-04`, `TC-14-02`, `TC-16-01` + GitHub CI `rust-lint-and-security` |
 | `INV-SEC-05` | Restrictive file permissions (`0o600` on unlocked `.env` & `trusted.toml` on Unix; clean Windows builds) | `TC-04-05`, `TC-07-03`, `TC-09-01`, `TC-09-05`, `TC-13-02`, `TC-15-01`, `TC-91-01`, `TC-106-01` |
 | `INV-SEC-06` | Plaintext leak & web-shell prevention (strict `.env.<suffix>` & web-root refusal, hierarchical `.gitignore` guard, full-armor/empty-example LF `pre-commit` hook) | `TC-05-01`, `TC-05-02`, `TC-09-01`, `TC-10-01..03`, `TC-12-03`, `TC-14-01..03`, `TC-17-03`, `TC-91-02`, `TC-106-01` + GitHub CI `repo-guardrails` |
@@ -261,3 +261,14 @@
 | `TC-106-03` | E2E (`unlock`) | Branch-collision equivocation (`n == stored` with different hash) (`#106`) | Sign two distinct ciphertexts for the same `(repo_id, env, n)`; unlock first, then attempt unlock (with and without `--allow-older`) on second; also re-unlock identical ciphertext | Same version with different `ciphertext_sha256` is refused before decryption even with `--allow-older`; identical ciphertext succeeds | `PASSED` |
 | `TC-106-04` | CLI (`unlock --allow-older`, `ENVCREW_MIN_VERSION`) | Interactive `--allow-older` & CI `ENVCREW_MIN_VERSION` enforcement (`#106`) | Run `unlock --allow-older` with `--force`, with `CI=true`, with non-TTY stdin, and interactively; run `unlock` with `ENVCREW_MIN_VERSION` unset, invalid (`0`, `""`, `abc`, `u64::MAX`), `< min_v` / `v1`, and `>= min_v` | `--allow-older` fails on `--force`/CI/non-TTY and succeeds interactively without lowering `last_verified.version`; `ENVCREW_MIN_VERSION` fails closed on invalid/`v1`/`< min_v` and warns when unset | `PASSED` |
 | `TC-106-05` | CLI & Unit (`trust --reset-version`, `u64::MAX`) | Interactive version reset & `u64::MAX` overflow refusal (`#106`) | Run `trust --reset-version --env prod` with `--yes`, declined `[y/N]`, and confirmed `y`; test `u64::MAX` in `lock --sign`, `.sig`, and `trusted.toml` | `--reset-version` refuses `--yes`/decline and resets `last_verified` only after verifying current `.sig` and interactive confirmation; `u64::MAX` is refused everywhere | `PASSED` |
+
+---
+
+### 3.21 Issue #105 — Unsigned Production Warning & Signing Offer in `init`
+
+| Test ID | Layer | Target | Scenario & Input | Expected Pass Assertion | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-105-01` | Unit & CLI (`config.rs`, `signing_cli.rs`) | Unsigned production warning in `lock` and `unlock` (`#105`) | Run unsigned `lock` and `unlock` on `prod`, `production`, and `[env.app]` with `file = ".env.prod"` / `encrypted = ".env.prod.enc"`, plus `dev` and `product-demo` | Production profiles warn on `stderr` naming `envcrew lock --env=<env> --sign` (plus `envcrew trust --env=<env> --require-signature` on `unlock`) and `envcrew trust --env=<env> --allow-unsigned`, exiting `0`; `dev` and `product-demo` do not warn | `PASSED` |
+| `TC-105-02` | CLI (`signing_cli.rs`) | No warning when signed or verified (`#105`) | Run `lock --sign`, `lock` with `sign = true`, and `unlock` verified via local trust, `--verify-signer`, `ENVCREW_ALLOWED_SIGNERS`, or `.sig` present | Zero unsigned-production warnings emitted on `stderr` | `PASSED` |
+| `TC-105-03` | Unit & CLI (`trust.rs`, `signing_cli.rs`) | Per-machine `--allow-unsigned` suppression (`#105`) | Run `envcrew trust --env prod --allow-unsigned`, then `lock -e prod` and `unlock -e prod`; also run `unlock -e prod` with a separate `XDG_CONFIG_HOME` without `allow_unsigned` | Warning is suppressed on both `lock` and `unlock` on the machine with `allow_unsigned`, and still emitted on the separate `XDG_CONFIG_HOME` without `allow_unsigned`; `tighten_signer_policy` resets `allow_unsigned` | `PASSED` |
+| `TC-105-04` | Unit & CLI (`commands/init.rs`, `init_cli.rs`) | Signing offer in `envcrew init` (`#105`) | Run `init --env prod` / `production` with `ssh-ed25519` (`y`, `n`, EOF, `--yes`, concurrent `init` while prompt open) vs `dev`, `age1`, and `ssh-rsa` | Interactive `y` sets `sign = true` without holding `ConfigLock`; `n`/EOF leaves `sign = false` and exits `0`; `--yes`, `dev`, `age1`, and `ssh-rsa` do not prompt and leave `sign = false` | `PASSED` |

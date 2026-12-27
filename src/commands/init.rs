@@ -8,12 +8,11 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use anstream::{eprintln, println};
 use anyhow::{bail, Context, Result};
 use owo_colors::OwoColorize;
 
 use crate::config::{self, escape_unsafe, EnvProfile, EnvcrewConfig};
-use crate::{crypto, git, trust};
+use crate::{crypto, git, signing, trust};
 
 /// Execute `envcrew init` in the current working directory.
 pub fn run(
@@ -191,7 +190,9 @@ pub fn run_in_with_home_and_config(
 ) -> Result<()> {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
-    run_in_with_io(
+    let mut stdout = anstream::stdout();
+    let mut stderr = anstream::stderr();
+    run_in_with_config_and_io(
         repo_root,
         home_dir,
         config_dir,
@@ -201,11 +202,15 @@ pub fn run_in_with_home_and_config(
         key,
         yes,
         &mut reader,
+        &mut stdout,
+        &mut stderr,
     )
 }
 
+/// Deterministic, testable implementation of `envcrew init` accepting injected
+/// I/O streams (`reader`, `stdout`, `stderr`).
 #[allow(clippy::too_many_arguments)]
-fn run_in_with_io<R: BufRead>(
+pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
     home_dir: Option<&Path>,
     config_dir: Option<&Path>,
@@ -215,6 +220,8 @@ fn run_in_with_io<R: BufRead>(
     key: Option<String>,
     yes: bool,
     reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<()> {
     // Validate `--env` early before any filesystem mutation or interactive prompt.
     EnvcrewConfig::default()
@@ -250,17 +257,44 @@ fn run_in_with_io<R: BufRead>(
             key.is_some(),
             hook_plan.as_ref(),
             home_dir,
+            stdout,
+            stderr,
         );
     }
 
     // Resolve and strictly validate the initializer's public key (100% offline).
-    let raw_key = resolve_initializer_key(repo_root, home_dir, key.as_deref(), yes, reader)?;
+    let raw_key =
+        resolve_initializer_key(repo_root, home_dir, key.as_deref(), yes, reader, stderr)?;
     let validated = crypto::parse_recipient(&raw_key).context("invalid initializer public key")?;
     let fingerprint = crypto::compute_fingerprint(&raw_key)
         .context("failed to compute public key fingerprint")?;
     let alias = determine_alias(name.as_deref(), &raw_key);
 
-    // The key prompt is over. Lock, then check again against the config as it is
+    let target_profile = config
+        .env
+        .get(&env)
+        .cloned()
+        .unwrap_or_else(|| EnvProfile::for_env(&env));
+    let enable_sign = if !yes
+        && signing::is_signing_key(&raw_key)
+        && config::is_production_profile(&env, &target_profile)
+        && !target_profile.sign
+    {
+        write!(
+            stdout,
+            "Enable ciphertext signing (`sign = true`) for production environment `{env}`? [y/N]: "
+        )?;
+        stdout.flush()?;
+        let mut answer = String::new();
+        let bytes_read = reader
+            .read_line(&mut answer)
+            .context("failed to read signing confirmation from stdin")?;
+        bytes_read > 0 && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    } else {
+        false
+    };
+
+    // Prompts are over. Lock, then check again against the config as it is
     // now: another command may have changed or created it in the meantime.
     let _config_lock = trust::ConfigLock::acquire(repo_root, config_dir)?;
     let config_existed = fs::symlink_metadata(&config_path).is_ok();
@@ -273,6 +307,8 @@ fn run_in_with_io<R: BufRead>(
             key.is_some(),
             hook_plan.as_ref(),
             home_dir,
+            stdout,
+            stderr,
         );
     }
 
@@ -298,15 +334,21 @@ fn run_in_with_io<R: BufRead>(
     config
         .upsert_recipient(&env, &alias, raw_key.trim())
         .context("failed to register initializer recipient")?;
+    if enable_sign {
+        if let Some(profile) = config.env.get_mut(&env) {
+            profile.sign = true;
+        }
+    }
     config
         .save_to_dir(repo_root)
         .context("failed to write `.envcrew.toml`")?;
 
     if raw_key.split_whitespace().next() == Some("ssh-rsa") {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} pinned an `ssh-rsa` key (its predecessor `envlock` `0.2.x` and older decrypt `ssh-rsa` with a library affected by timing advisory `RUSTSEC-2023-0071`). Prefer `ssh-ed25519` or `age1...` keys; `ssh-rsa` support is planned for deprecation in `v1.0`.",
             "warning:".yellow().bold()
-        );
+        )?;
     }
 
     let profile = config.profile(&env)?;
@@ -323,18 +365,20 @@ fn run_in_with_io<R: BufRead>(
             .with_context(|| super::unrecorded_message(&env))?;
     }
 
-    let gitignore_status = update_gitignore(repo_root, &profile.file)?;
-    let hook_status = install_hook(hook_plan.as_ref(), home_dir)?;
+    let gitignore_status = update_gitignore(repo_root, &profile.file, stderr)?;
+    let hook_status = install_hook(hook_plan.as_ref(), home_dir, stderr)?;
 
     print_initialized_summary(
+        stdout,
         &env,
         config.repo_id.as_deref(),
         &alias,
         validated.kind_label(),
         &fingerprint,
+        profile.sign,
         &gitignore_status,
         hook_status.as_ref(),
-    );
+    )?;
 
     Ok(())
 }
@@ -367,24 +411,28 @@ fn is_initialized(config: &EnvcrewConfig, env: &str) -> bool {
 
 /// Keep the recipients of an initialized `env`, and only update `.gitignore` and
 /// the hook. Call while holding [`trust::ConfigLock`].
-fn finish_already_initialized(
+#[allow(clippy::too_many_arguments)]
+fn finish_already_initialized<W: Write, E: Write>(
     repo_root: &Path,
     config: &EnvcrewConfig,
     env: &str,
     key_given: bool,
     hook_plan: Option<&git::HookPlan>,
     home_dir: Option<&Path>,
+    stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<()> {
     let profile = config.profile(env)?;
     if key_given {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} environment `{env}` already has recipients configured; preserving existing recipients unchanged (use `envcrew add` to add another key)",
             "warning:".yellow().bold()
-        );
+        )?;
     }
-    let gitignore_status = update_gitignore(repo_root, &profile.file)?;
-    let hook_status = install_hook(hook_plan, home_dir)?;
-    print_already_initialized(env, &gitignore_status, hook_status.as_ref());
+    let gitignore_status = update_gitignore(repo_root, &profile.file, stderr)?;
+    let hook_status = install_hook(hook_plan, home_dir, stderr)?;
+    print_already_initialized(stdout, env, &gitignore_status, hook_status.as_ref())?;
     Ok(())
 }
 
@@ -396,9 +444,10 @@ struct HookReport {
 }
 
 /// Install the planned hook, and warn when `core.hooksPath` makes Git skip it.
-fn install_hook(
+fn install_hook<E: Write>(
     plan: Option<&git::HookPlan>,
     home_dir: Option<&Path>,
+    stderr: &mut E,
 ) -> Result<Option<HookReport>> {
     let Some(plan) = plan else {
         return Ok(None);
@@ -408,18 +457,20 @@ fn install_hook(
         .context("failed to install pre-commit hook")?;
     let bypasses = plan.bypasses(home_dir);
     for bypass in &bypasses {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} the pre-commit hook does not protect this repository yet: `core.hooksPath` in `{}` makes Git run hooks from `{}`",
             "warning:".yellow().bold(),
             escape_unsafe(&bypass.source.to_string_lossy()),
             escape_unsafe(&bypass.hooks_path),
-        );
+        )?;
     }
     if !bypasses.is_empty() {
-        eprintln!(
+        writeln!(
+            stderr,
             "  add this line at the start of the `pre-commit` hook there, after `#!` (with Husky: in `.husky/pre-commit`):\n\n  {}\n",
             git::HOOK_CHAIN_LINE
-        );
+        )?;
     }
     Ok(Some(HookReport {
         status,
@@ -457,12 +508,13 @@ pub(super) fn validate_explicit_alias(alias: &str) -> Result<()> {
     Ok(())
 }
 
-fn resolve_initializer_key<R: BufRead>(
+fn resolve_initializer_key<R: BufRead, E: Write>(
     repo_root: &Path,
     home_dir: Option<&Path>,
     explicit_key: Option<&str>,
     yes: bool,
     reader: &mut R,
+    stderr: &mut E,
 ) -> Result<String> {
     if let Some(target) = explicit_key {
         return resolve_offline_target(repo_root, target);
@@ -486,10 +538,11 @@ fn resolve_initializer_key<R: BufRead>(
         );
     }
 
-    eprint!(
+    write!(
+        stderr,
         "No local SSH public key found (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`).\nEnter a local `.pub` file path or public key (`age1...`, `ssh-ed25519`, `ssh-rsa`): "
-    );
-    let _ = std::io::stderr().flush();
+    )?;
+    let _ = stderr.flush();
 
     let mut line = String::new();
     let bytes = reader
@@ -609,11 +662,16 @@ fn sanitize_alias(raw: &str) -> Option<String> {
 
 /// Update `.gitignore`, then check that the plaintext `file` is really ignored:
 /// a nested `.gitignore` can still expose it.
-fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdate> {
+fn update_gitignore<E: Write>(
+    repo_root: &Path,
+    file: &Path,
+    stderr: &mut E,
+) -> Result<git::GitignoreUpdate> {
     let update =
         git::ensure_gitignore_patterns(repo_root).context("failed to update `.gitignore`")?;
     if !update.exposed.is_empty() {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} these `.gitignore` rules let Git track plaintext `.env` files: {}; remove them if such files hold secrets",
             "warning:".yellow().bold(),
             update
@@ -622,72 +680,96 @@ fn update_gitignore(repo_root: &Path, file: &Path) -> Result<git::GitignoreUpdat
                 .map(|rule| format!("`{rule}`"))
                 .collect::<Vec<_>>()
                 .join(", ")
-        );
+        )?;
     }
     if update.exposed_incomplete {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} `.gitignore` has too many rules to look for every `!` rule that exposes a plaintext `.env` file",
             "warning:".yellow().bold()
-        );
+        )?;
     }
     if let Err(err) = git::verify_gitignore_protects_file(repo_root, file) {
-        eprintln!(
+        writeln!(
+            stderr,
             "{} plaintext secrets are not protected yet, so `envcrew lock` and `envcrew unlock` will refuse to run: {err}",
             "warning:".yellow().bold()
-        );
+        )?;
     }
     Ok(update)
 }
 
-fn print_already_initialized(
+fn print_already_initialized<W: Write>(
+    stdout: &mut W,
     env: &str,
     gitignore: &git::GitignoreUpdate,
     hook: Option<&HookReport>,
-) {
-    println!(
+) -> Result<()> {
+    writeln!(
+        stdout,
         "{} `envcrew` is already initialized for environment `{env}`",
         "ok:".green().bold()
-    );
-    print_guardrail_status(gitignore, hook);
+    )?;
+    print_guardrail_status(stdout, gitignore, hook)
 }
 
-fn print_initialized_summary(
+#[allow(clippy::too_many_arguments)]
+fn print_initialized_summary<W: Write>(
+    stdout: &mut W,
     env: &str,
     repo_id: Option<&str>,
     alias: &str,
     key_kind: &str,
     fingerprint: &str,
+    sign_enabled: bool,
     gitignore: &git::GitignoreUpdate,
     hook: Option<&HookReport>,
-) {
-    println!(
+) -> Result<()> {
+    writeln!(
+        stdout,
         "{} initialized `envcrew` for environment `{env}`",
         "ok:".green().bold()
-    );
+    )?;
     if let Some(id) = repo_id {
-        println!("  repo_id:   {id}");
+        writeln!(stdout, "  repo_id:   {id}")?;
     }
-    println!("  recipient: {alias} ({key_kind}, {fingerprint})");
-    print_guardrail_status(gitignore, hook);
+    writeln!(stdout, "  recipient: {alias} ({key_kind}, {fingerprint})")?;
+    if sign_enabled {
+        writeln!(stdout, "  signing:   enabled (`sign = true`)")?;
+    }
+    print_guardrail_status(stdout, gitignore, hook)?;
     if env == "dev" {
-        println!("  next: run `envcrew add @teammate` or `envcrew lock`");
+        writeln!(
+            stdout,
+            "  next: run `envcrew add @teammate` or `envcrew lock`"
+        )?;
     } else {
-        println!("  next: run `envcrew add @teammate --env={env}` or `envcrew lock --env={env}`");
+        writeln!(
+            stdout,
+            "  next: run `envcrew add @teammate --env={env}` or `envcrew lock --env={env}`"
+        )?;
     }
+    Ok(())
 }
 
-fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&HookReport>) {
+fn print_guardrail_status<W: Write>(
+    stdout: &mut W,
+    gitignore: &git::GitignoreUpdate,
+    hook: Option<&HookReport>,
+) -> Result<()> {
     if gitignore.moved {
-        println!(
+        writeln!(
+            stdout,
             "  .gitignore: moved the secret-protection patterns to the end, because other rules cancelled them"
-        );
+        )?;
     } else if gitignore.changed {
-        println!(
+        writeln!(
+            stdout,
             "  .gitignore: added {} secret-protection pattern(s)",
             gitignore.added_patterns.len()
-        );
+        )?;
     } else {
-        println!("  .gitignore: already up to date");
+        writeln!(stdout, "  .gitignore: already up to date")?;
     }
     if let Some(HookReport {
         status,
@@ -698,17 +780,19 @@ fn print_guardrail_status(gitignore: &git::GitignoreUpdate, hook: Option<&HookRe
         // Windows adds this prefix to absolute paths.
         let path = escape_unsafe(path.trim_start_matches(r"\\?\"));
         if *is_bypassed {
-            println!(
+            writeln!(
+                stdout,
                 "  pre-commit hook: written to `{path}`, but Git does not run it (see the warning)"
-            );
+            )?;
         } else if status.created {
-            println!("  pre-commit hook: installed at `{path}`");
+            writeln!(stdout, "  pre-commit hook: installed at `{path}`")?;
         } else if status.updated_existing {
-            println!("  pre-commit hook: updated `{path}`");
+            writeln!(stdout, "  pre-commit hook: updated `{path}`")?;
         } else {
-            println!("  pre-commit hook: already up to date");
+            writeln!(stdout, "  pre-commit hook: already up to date")?;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -725,6 +809,35 @@ mod tests {
         let pubkey = identity.to_public().to_string();
         let _keep = identity.to_string().expose_secret().len();
         pubkey
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_in_with_io<R: BufRead>(
+        repo_root: &Path,
+        home_dir: Option<&Path>,
+        config_dir: Option<&Path>,
+        env: String,
+        hook: bool,
+        name: Option<String>,
+        key: Option<String>,
+        yes: bool,
+        reader: &mut R,
+    ) -> Result<()> {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        run_in_with_config_and_io(
+            repo_root,
+            home_dir,
+            config_dir,
+            env,
+            hook,
+            name,
+            key,
+            yes,
+            reader,
+            &mut stdout,
+            &mut stderr,
+        )
     }
 
     fn setup_repo_and_home() -> (TempDir, TempDir) {
@@ -1146,5 +1259,137 @@ mod tests {
         )
         .expect_err("--new-repo-id + --hook must fail");
         assert!(err.to_string().contains("cannot combine"));
+    }
+
+    #[test]
+    fn tc_105_init_offers_signing_for_prod_ed25519_only_when_interactive() {
+        const SAMPLE_ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@laptop";
+        const SAMPLE_RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCWB53803clZItTkHr2BQs9DfNsBRsfl2FuYBGKRN/Mj7Ec6E1blVDX992YK+/zKSafYrxJvQZC+N32j25GnWmhBIicakmTr+U+a7OiX7JRg6vb5LjmxBQKaT/7jG5d2h50WZ8qJizi7A61WI5cu4MVwf/blVA95mT4p6ssi6GW5Nc5kblIVVFtozMWy0jzvOVsD4/8XXi5cU78Kdf033MaDaaUcmhnC33h95DxaTEl9f0gNTNEL2hP/cIXRXGkqOfasT0DXJNHKw0BJWbgKElaxntBG+cVODWq2ZYUrHOXFe7UzZ5qA6tFUqEqWN7PMV54/n/3XQW+zez8ugyHdh3X alice@workstation";
+
+        // `y` sets `sign = true` and prints the signing summary line.
+        for answer in ["y\n", "YES\r\n"] {
+            let (repo, home) = setup_repo_and_home();
+            let cfg_dir = TempDir::new().expect("cfg");
+            let mut input = Cursor::new(answer);
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            run_in_with_config_and_io(
+                repo.path(),
+                Some(home.path()),
+                Some(cfg_dir.path()),
+                "prod".to_string(),
+                false,
+                Some("alice".to_string()),
+                Some(SAMPLE_ED25519.to_string()),
+                false,
+                &mut input,
+                &mut stdout,
+                &mut stderr,
+            )
+            .expect("init prod with yes answer");
+            let out = String::from_utf8(stdout).expect("utf8");
+            assert!(out.contains("Enable ciphertext signing (`sign = true`) for production environment `prod`? [y/N]: "));
+            assert!(out.contains("  signing:   enabled (`sign = true`)"));
+            let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+            assert!(cfg.profile("prod").expect("prod").sign);
+        }
+
+        // `n` and EOF leave `sign = false` and succeed.
+        for answer in ["n\n", ""] {
+            let (repo, home) = setup_repo_and_home();
+            let cfg_dir = TempDir::new().expect("cfg");
+            let mut input = Cursor::new(answer);
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            run_in_with_config_and_io(
+                repo.path(),
+                Some(home.path()),
+                Some(cfg_dir.path()),
+                "production".to_string(),
+                false,
+                Some("alice".to_string()),
+                Some(SAMPLE_ED25519.to_string()),
+                false,
+                &mut input,
+                &mut stdout,
+                &mut stderr,
+            )
+            .expect("init production with n or EOF");
+            let out = String::from_utf8(stdout).expect("utf8");
+            assert!(out.contains("Enable ciphertext signing (`sign = true`) for production environment `production`? [y/N]: "));
+            assert!(!out.contains("signing:   enabled"));
+            let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+            assert!(!cfg.profile("production").expect("production").sign);
+        }
+
+        // `--yes`, non-prod (`dev`), `age1...`, and `ssh-rsa` must not prompt and must leave `sign = false`.
+        let age_key = test_age_recipient();
+        for (env, key, yes) in [
+            ("prod", SAMPLE_ED25519, true),
+            ("dev", SAMPLE_ED25519, false),
+            ("prod", age_key.as_str(), false),
+            ("prod", SAMPLE_RSA, false),
+        ] {
+            let (repo, home) = setup_repo_and_home();
+            let cfg_dir = TempDir::new().expect("cfg");
+            let mut input = Cursor::new("y\n");
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            run_in_with_config_and_io(
+                repo.path(),
+                Some(home.path()),
+                Some(cfg_dir.path()),
+                env.to_string(),
+                false,
+                Some("alice".to_string()),
+                Some(key.to_string()),
+                yes,
+                &mut input,
+                &mut stdout,
+                &mut stderr,
+            )
+            .expect("init without signing prompt");
+            let out = String::from_utf8(stdout).expect("utf8");
+            assert!(
+                !out.contains("Enable ciphertext signing"),
+                "{env} {yes} {key}"
+            );
+            assert!(!out.contains("signing:   enabled"));
+            let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load");
+            assert!(!cfg.profile(env).expect(env).sign);
+        }
+    }
+
+    #[test]
+    fn tc_105_init_signing_prompt_does_not_hold_config_lock() {
+        const SAMPLE_ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@laptop";
+        let (repo, home) = setup_repo_and_home();
+        let cfg_dir = TempDir::new().expect("cfg");
+        let (r, h, c) = (repo.path(), home.path(), cfg_dir.path());
+        let staging_key = test_age_recipient();
+
+        let mut prompt = crate::commands::ActAtPrompt::new("y\n", || {
+            init_with_key(r, h, c, "staging", "ci", &staging_key);
+        });
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        run_in_with_config_and_io(
+            r,
+            Some(h),
+            Some(c),
+            "prod".to_string(),
+            false,
+            Some("alice".to_string()),
+            Some(SAMPLE_ED25519.to_string()),
+            false,
+            &mut prompt,
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("concurrent init succeeds without ConfigLock deadlock");
+
+        let cfg = EnvcrewConfig::load_from_dir(r).expect("load");
+        assert!(cfg.profile("prod").expect("prod").sign);
+        assert!(!cfg.profile("staging").expect("staging").sign);
     }
 }

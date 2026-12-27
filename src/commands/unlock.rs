@@ -635,6 +635,14 @@ fn run_in_with_env(
                     signing::ENVCREW_MIN_VERSION_VAR
                 );
             }
+            if !signer_policy.allow_unsigned && crate::config::is_production_profile(env, profile) {
+                writeln!(
+                    stderr,
+                    "{} production environment `{env}` is not signed, so anyone with push access can replace {}; run `envcrew lock --env={env} --sign` to sign (or `envcrew trust --env={env} --require-signature` to require signatures), or `envcrew trust --env={env} --allow-unsigned` to silence this warning on this machine",
+                    "warning:".yellow().bold(),
+                    super::shown_path(&profile.encrypted)
+                )?;
+            }
             ciphertext
         }
     };

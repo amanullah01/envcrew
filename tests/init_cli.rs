@@ -819,3 +819,135 @@ fn tc_15_03_init_ssh_rsa_emits_non_fatal_warning() {
         Some(rsa_pub.as_str())
     );
 }
+
+#[cfg(unix)]
+fn isolated_init_cmd(home: &Path, cfg_dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("envcrew").expect("binary built");
+    cmd.env("NO_COLOR", "1")
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("ENVCREW_CONFIG_DIR", cfg_dir);
+    cmd
+}
+
+#[test]
+#[cfg(unix)]
+fn tc_105_init_prod_ed25519_prompts_for_signing_and_respects_answer() {
+    for env in ["prod", "production"] {
+        for (stdin, expect_sign) in [("y\n", true), ("n\n", false), ("", false)] {
+            let repo = init_temp_git_repo();
+            let home = TempDir::new().expect("home");
+            let ssh_dir = home.path().join(".ssh");
+            fs::create_dir_all(&ssh_dir).expect("mkdir .ssh");
+            let _pub_key = generate_ephemeral_ssh_ed25519(&ssh_dir, "id_ed25519");
+            let cfg_dir = home.path().join("cfg");
+
+            let assert = isolated_init_cmd(home.path(), &cfg_dir)
+                .current_dir(repo.path())
+                .args(["init", "--env", env, "--name", "alice"])
+                .write_stdin(stdin)
+                .assert()
+                .success()
+                .stdout(predicate::str::contains(format!(
+                    "Enable ciphertext signing (`sign = true`) for production environment `{env}`? [y/N]:"
+                )));
+
+            if expect_sign {
+                assert.stdout(predicate::str::contains("signing:   enabled"));
+            }
+
+            let cfg = EnvcrewConfig::load_from_dir(repo.path()).expect("load config");
+            assert_eq!(
+                cfg.profile(env).expect("profile").sign,
+                expect_sign,
+                "env={env}, stdin={stdin:?}"
+            );
+            let raw_toml =
+                fs::read_to_string(EnvcrewConfig::path_in(repo.path())).expect("read raw toml");
+            assert_eq!(
+                raw_toml.contains("sign = true"),
+                expect_sign,
+                "raw toml mismatch for env={env}, stdin={stdin:?}"
+            );
+            if !expect_sign {
+                assert!(
+                    !raw_toml.contains("sign ="),
+                    "sign should be omitted when false: {raw_toml}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn tc_105_init_yes_and_non_prod_or_non_ed25519_never_prompt_or_enable_sign() {
+    // 1. `--env prod --yes` with `ssh-ed25519` does NOT prompt or set `sign = true`.
+    let repo_yes = init_temp_git_repo();
+    let home_yes = TempDir::new().expect("home");
+    let ssh_dir = home_yes.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).expect("mkdir .ssh");
+    let _ed_pub = generate_ephemeral_ssh_ed25519(&ssh_dir, "id_ed25519");
+    isolated_init_cmd(home_yes.path(), &home_yes.path().join("cfg"))
+        .current_dir(repo_yes.path())
+        .args(["init", "--env", "prod", "--name", "alice", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enable ciphertext signing").not());
+    let cfg_yes = EnvcrewConfig::load_from_dir(repo_yes.path()).expect("load");
+    assert!(!cfg_yes.profile("prod").expect("prod").sign);
+
+    // 2. `--env dev` with `ssh-ed25519` (no `--yes`) does NOT prompt or set `sign = true`.
+    let repo_dev = init_temp_git_repo();
+    isolated_init_cmd(home_yes.path(), &home_yes.path().join("cfg-dev"))
+        .current_dir(repo_dev.path())
+        .args(["init", "--env", "dev", "--name", "alice"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enable ciphertext signing").not());
+    let cfg_dev = EnvcrewConfig::load_from_dir(repo_dev.path()).expect("load");
+    assert!(!cfg_dev.profile("dev").expect("dev").sign);
+
+    // 3. `--env prod --key <age1...>` (no `--yes`) does NOT prompt or set `sign = true`.
+    let repo_age = init_temp_git_repo();
+    let home_empty = TempDir::new().expect("empty home");
+    let age_pub = generate_ephemeral_age_pubkey();
+    isolated_init_cmd(home_empty.path(), &home_empty.path().join("cfg-age"))
+        .current_dir(repo_age.path())
+        .args(["init", "--env", "prod", "--key", &age_pub, "--name", "ci"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enable ciphertext signing").not());
+    let cfg_age = EnvcrewConfig::load_from_dir(repo_age.path()).expect("load");
+    assert!(!cfg_age.profile("prod").expect("prod").sign);
+
+    // 4. `--env prod --key <id_rsa.pub>` (no `--yes`) does NOT prompt or set `sign = true`.
+    let repo_rsa = init_temp_git_repo();
+    let priv_rsa = home_empty.path().join("id_rsa");
+    let out = StdCommand::new("ssh-keygen")
+        .args([
+            "-q", "-t", "rsa", "-b", "2048", "-N", "", "-C", "rsa@test", "-f",
+        ])
+        .arg(&priv_rsa)
+        .output()
+        .expect("ssh-keygen");
+    assert!(out.status.success());
+    let rsa_pub_path = home_empty.path().join("id_rsa.pub");
+    isolated_init_cmd(home_empty.path(), &home_empty.path().join("cfg-rsa"))
+        .current_dir(repo_rsa.path())
+        .args([
+            "init",
+            "--env",
+            "prod",
+            "--key",
+            rsa_pub_path.to_str().expect("utf8 path"),
+            "--name",
+            "rsa-user",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enable ciphertext signing").not())
+        .stderr(predicate::str::contains("ssh-rsa"));
+    let cfg_rsa = EnvcrewConfig::load_from_dir(repo_rsa.path()).expect("load");
+    assert!(!cfg_rsa.profile("prod").expect("prod").sign);
+}

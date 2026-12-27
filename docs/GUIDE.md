@@ -412,13 +412,14 @@ Teammates who are only in `[env.dev]` cannot decrypt `.env.prod.enc`.
 
 Anyone who can push to the repository knows `prod`'s public keys and could encrypt their own `.env.prod.enc`. Signing lets the server reject it:
 
-1. In a repository created before signing existed, run `envcrew init --env prod --hook` once so Git tracks `.enc.sig` files.
+1. In a fresh repository, `envcrew init --env prod` (without `--yes`) automatically offers `[y/N]` to enable `sign = true` when using an `ssh-ed25519` key (`--yes` leaves signing off). In a repository created before signing existed, run `envcrew init --env prod --hook` once so Git tracks `.enc.sig` files.
 2. Lock with your `ssh-ed25519` key and commit both files:
    ```bash
    envcrew lock --env prod --sign        # add -i <key> if it is not ~/.ssh/id_ed25519
    git add .env.prod.enc .env.prod.enc.sig
    ```
    Add `sign = true` under `[env.prod]` to sign every time without the flag.
+   *(If a production environment is locked or unlocked without a signature—matched on either the environment name or filenames like `.env.prod`—`envcrew` prints a non-fatal `stderr` warning. Teams that intentionally skip signing on a machine can silence it there with `envcrew trust --env prod --allow-unsigned`.)*
 3. On the server, pin who may sign (which also records the repository's `repo_id` outside the repository):
    ```bash
    envcrew trust --env prod --require-signature --allow-signer aman

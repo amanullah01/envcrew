@@ -889,6 +889,16 @@ fn run_in_with_io_and_all_options<R: BufRead, W: Write, E: Write>(
             "{} `{env}` was locked without a signature, but your local trust policy requires one; `envcrew unlock` will refuse it (re-run with `--sign`)",
             "warning:".yellow().bold()
         )?;
+    } else if signature.is_none()
+        && !report.allow_unsigned
+        && crate::config::is_production_profile(env, profile)
+    {
+        writeln!(
+            stderr,
+            "{} production environment `{env}` was locked without a signature, so anyone with push access can replace {}; run `envcrew lock --env={env} --sign` (or set `sign = true` in `.envcrew.toml`) to sign, or `envcrew trust --env={env} --allow-unsigned` to silence this warning on this machine",
+            "warning:".yellow().bold(),
+            super::shown_path(&profile.encrypted)
+        )?;
     }
 
     if report.has_unapproved_changes()

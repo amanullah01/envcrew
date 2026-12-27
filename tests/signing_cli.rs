@@ -1819,3 +1819,194 @@ fn concurrent_signed_locks_leave_a_matching_pair() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+#[test]
+fn tc_105_unsigned_prod_lock_and_unlock_warn_while_non_prod_do_not() {
+    for (env, file_name, enc_name) in [
+        ("prod", ".env.prod", ".env.prod.enc"),
+        ("production", ".env.production", ".env.production.enc"),
+        ("app", ".env.prod", ".env.prod.enc"),
+    ] {
+        let f = Fixture::new();
+        if env != "prod" {
+            edit_config(&f, |cfg| {
+                cfg.env.remove("prod");
+                cfg.env.insert(
+                    env.to_string(),
+                    envcrew::config::EnvProfile {
+                        file: PathBuf::from(file_name),
+                        encrypted: PathBuf::from(enc_name),
+                        example: None,
+                        recipients: vec!["aman".to_string(), "bob".to_string()],
+                        sign: false,
+                        local_keys: Vec::new(),
+                        strict_example: false,
+                    },
+                );
+            });
+            fs::write(f.file(file_name), "TOKEN=unsigned_prod\n").expect("write env");
+            f.cmd(&["trust", "-e", env, "-y"]).assert().success();
+        }
+
+        let lock_sign_cmd = format!("envcrew lock --env={env} --sign");
+        let allow_unsigned_cmd = format!("envcrew trust --env={env} --allow-unsigned");
+        let require_sig_cmd = format!("envcrew trust --env={env} --require-signature");
+
+        f.cmd(&["lock", "-e", env]).assert().success().stderr(
+            predicate::str::contains("warning:")
+                .and(predicate::str::contains(format!(
+                    "production environment `{env}` was locked without a signature"
+                )))
+                .and(predicate::str::contains(&lock_sign_cmd))
+                .and(predicate::str::contains(&allow_unsigned_cmd)),
+        );
+
+        f.cmd(&["unlock", "-e", env, "--force", "-i"])
+            .arg(&f.aman.path)
+            .assert()
+            .success()
+            .stderr(
+                predicate::str::contains("warning:")
+                    .and(predicate::str::contains(format!(
+                        "production environment `{env}` is not signed"
+                    )))
+                    .and(predicate::str::contains(&lock_sign_cmd))
+                    .and(predicate::str::contains(&require_sig_cmd))
+                    .and(predicate::str::contains(&allow_unsigned_cmd)),
+            );
+    }
+
+    for (env, file_name, enc_name) in [
+        ("dev", ".env", ".env.enc"),
+        ("product-demo", ".env.product-demo", ".env.product-demo.enc"),
+    ] {
+        let f = Fixture::new();
+        edit_config(&f, |cfg| {
+            cfg.env.remove("prod");
+            cfg.env.insert(
+                env.to_string(),
+                envcrew::config::EnvProfile {
+                    file: PathBuf::from(file_name),
+                    encrypted: PathBuf::from(enc_name),
+                    example: None,
+                    recipients: vec!["aman".to_string(), "bob".to_string()],
+                    sign: false,
+                    local_keys: Vec::new(),
+                    strict_example: false,
+                },
+            );
+        });
+        fs::write(f.file(file_name), "TOKEN=non_prod\n").expect("write env");
+        f.cmd(&["trust", "-e", env, "-y"]).assert().success();
+
+        for output in [
+            f.cmd(&["lock", "-e", env]).output().expect("lock"),
+            f.cmd(&["unlock", "-e", env, "--force", "-i"])
+                .arg(&f.aman.path)
+                .output()
+                .expect("unlock"),
+        ] {
+            assert!(output.status.success());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !stderr.contains("production environment") && !stderr.contains("--allow-unsigned"),
+                "unexpected prod warning for `{env}`: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tc_105_signed_lock_and_verified_unlock_do_not_warn() {
+    let f = Fixture::new();
+    let no_unsigned_warn = || {
+        predicate::str::contains("without a signature")
+            .not()
+            .and(predicate::str::contains("is not signed").not())
+            .and(predicate::str::contains("--allow-unsigned").not())
+    };
+
+    f.cmd(&["lock", "-e", "prod", "--sign", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+
+    edit_config(&f, |cfg| {
+        cfg.env.get_mut("prod").expect("prod").sign = true;
+    });
+    f.cmd(&["lock", "-e", "prod", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+
+    // 1. Local trust policy
+    f.unlock("cfg", &[])
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+    // 2. Explicit --verify-signer
+    f.unlock("fresh-flag", &["--verify-signer", &f.aman.fp])
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+    // 3. ENVCREW_ALLOWED_SIGNERS
+    f.unlock("fresh-env", &[])
+        .env(ENVCREW_ALLOWED_SIGNERS_VAR, &f.aman.fp)
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+    // 4. `.sig` present without local policy
+    f.unlock("fresh-sig", &[])
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+}
+
+#[test]
+fn tc_105_allow_unsigned_suppresses_warning_per_machine() {
+    let f = Fixture::new();
+    f.cmd(&["trust", "-e", "prod", "--allow-unsigned"])
+        .assert()
+        .success();
+
+    let no_unsigned_warn = || {
+        predicate::str::contains("production environment")
+            .not()
+            .and(predicate::str::contains("--allow-unsigned").not())
+    };
+
+    f.cmd(&["lock", "-e", "prod"])
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+    f.unlock("cfg", &[])
+        .assert()
+        .success()
+        .stderr(no_unsigned_warn());
+
+    // A separate machine / ENVCREW_CONFIG_DIR without `allow_unsigned` still warns on unlock.
+    let other_xdg = f.home.path().join("other-xdg");
+    let mut cmd = Command::cargo_bin("envcrew").expect("binary");
+    cmd.current_dir(f.repo.path())
+        .env("NO_COLOR", "1")
+        .env("HOME", f.home.path())
+        .env("USERPROFILE", f.home.path())
+        .env_remove(crypto::ENVCREW_IDENTITY_VAR)
+        .env_remove(ENVCREW_ALLOWED_SIGNERS_VAR)
+        .env(trust::ENVCREW_CONFIG_DIR_VAR, &other_xdg)
+        .args(["unlock", "-e", "prod", "--force", "-i"])
+        .arg(&f.aman.path)
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("warning:")
+                .and(predicate::str::contains(
+                    "production environment `prod` is not signed",
+                ))
+                .and(predicate::str::contains(
+                    "envcrew trust --env=prod --allow-unsigned",
+                )),
+        );
+}
