@@ -33,6 +33,7 @@
 | **Passphrase Input** | `rpassword` | Standard | Secure no-echo terminal passphrase prompt for encrypted SSH private keys. |
 | **Memory Zeroization** | `zeroize` (`1`) | Standard | `Zeroizing<Vec<u8>>` / `Zeroizing<String>` wiping of decrypted secrets, inline keys, and passphrases on drop (`FEAT-13`). |
 | **Key Fingerprinting** | `sha2`, `base64` | Standard | Computing OpenSSH-compatible `SHA256:<base64>` public key fingerprints during TOFU verification. |
+| **Hardcoded Secret Scan** | `aho-corasick` (`1`), `regex` (`1`) | Standard | Already resolved in `Cargo.lock` (`1.1.5` and `1.13.2` via `predicates`) with zero new crates added; `aho-corasick` matches Method 1 known values in `Zeroizing` buffers and `regex` matches Methods 2/3a/3b, while reusing `src/gitignore.rs` (no `ignore` crate). |
 | **Integration Testing** | `tempfile`, `assert_cmd`, `predicates` | `[dev-dependencies]` | Isolated filesystem sandboxes and black-box binary execution tests. |
 
 ---
@@ -65,19 +66,19 @@ envcrew/
 ├── src/
 │   ├── main.rs                  # Entry point, command dispatch, top-level error formatting & exit codes
 │   ├── lib.rs                   # Library root re-exporting domain modules for unit & integration testing
-│   ├── cli.rs                   # clap derive structs for global flags & subcommands (+ `trust` in FEAT-15)
-│   ├── commands/                # Thin command orchestration handlers (`init`, `add`, `remove`, `lock`, `unlock`, `check`, + `trust` in FEAT-15)
+│   ├── cli.rs                   # clap derive structs for global flags & subcommands (+ `trust` in FEAT-15, `scan` in FEAT-19)
+│   ├── commands/                # Thin command orchestration handlers (`init`, `add`, `remove`, `lock`, `unlock`, `check`, `trust`, `scan`)
 │   ├── config.rs                # .envcrew.toml schema, strict role/web-root path guards & `local_keys` (FEAT-14, FEAT-17)
 │   ├── crypto.rs                # age encrypt/decrypt, strict key validation, fingerprints, atomic 0600 writer
 │   ├── signing.rs               # OpenSSH SSHSIG (`envcrew-v1:<env>`) detached signing & verification (Wave 8: FEAT-16)
-│   ├── env_parser.rs            # Lossless LF/CRLF .env parser, comment sanitizer, `local_keys` Zeroizing split/merge (FEAT-17)
+│   ├── env_parser.rs            # Lossless LF/CRLF .env parser, comment sanitizer, `extract_key_values` & `local_keys` Zeroizing split/merge (FEAT-17, FEAT-19)
 │   ├── github.rs                # Fetch & filter https://github.com/<user>.keys (ONLY network module)
-│   ├── git.rs                   # Hierarchical .gitignore guard & hardened LF pre-commit hook (FEAT-14, FEAT-17)
+│   ├── git.rs                   # Hierarchical .gitignore guard & hardened LF pre-commit hook + `envcrew scan --staged` hook block (FEAT-14, FEAT-17, FEAT-19)
 │   ├── git_config.rs            # Read-only core.hooksPath lookup in Git configuration (FEAT-05)
-│   ├── gitignore.rs             # .gitignore matching exactly as Git does (FEAT-14)
-│   ├── git_index.rs             # Read-only Git index check: is the plaintext file tracked? (FEAT-16)
+│   ├── gitignore.rs             # Pure-Rust .gitignore & .envcrewscanignore matching + `is_dir_ignored` exactly as Git does (FEAT-14, FEAT-19)
+│   ├── git_index.rs             # Read-only Git index parser: `is_tracked`, `list_tracked_paths`, `list_staged_paths` (FEAT-16, FEAT-19)
 │   ├── trust.rs                 # Out-of-repo alias-bound TOFU trust store v2 (`trusted.toml`, 0600) (FEAT-11, FEAT-15)
-│   ├── scan.rs                  # (planned, FEAT-19) Read-only hardcoded secret scan; findings never hold values
+│   ├── scan.rs                  # Read-only hardcoded secret scan engine (`scan_repo`, `ScanReport`, `Finding`, `Method`, `ScanError`); findings never hold values (FEAT-19)
 │   └── diff.rs                  # Key-set drift calculation & colored terminal diff renderer
 └── tests/
     ├── cli_smoke.rs             # clap surface smoke tests (FEAT-01)
@@ -86,6 +87,7 @@ envcrew/
     ├── recipients_cli.rs        # `envcrew add` / `remove` CLI tests (FEAT-06)
     ├── lock_unlock_cli.rs       # `envcrew lock` / `unlock` CLI tests (FEAT-07)
     ├── check_cli.rs             # `envcrew check` drift CLI tests (FEAT-08)
+    ├── scan_cli.rs              # `envcrew scan` CLI & allowlist tests (FEAT-19: TC-19-04)
     ├── cli_integration.rs       # End-to-end team lifecycle, revocation, multi-env & hook tests (FEAT-09: TC-09-01..03)
     └── security_audit.rs        # Static INV-SEC scan of production src/ & Cargo.toml (FEAT-09: TC-09-04)
 ```
@@ -103,7 +105,8 @@ envcrew/
   * `github.rs` -> depends on `reqwest` and `crypto.rs` (for key validation & SHA-256 fingerprint computation).
   * `git.rs` -> filesystem helper for hierarchical `.gitignore` verification (matching in `gitignore.rs`, `FEAT-14`) and `.git/hooks/pre-commit` (zero network or crypto dependencies); `git_config.rs` finds `core.hooksPath` without running Git.
   * `fs_util.rs` -> crate-private atomic file replacement through uniquely named temporary files (zero dependencies), used by `config.rs`, `crypto.rs`, `git.rs`, `trust.rs` and `commands/lock.rs`, and the advisory `FileLock` behind both locks of `trust.rs`.
-  * `git_index.rs` -> read-only, in-process Git index parser telling `lock` / `unlock` whether a plaintext file is tracked (zero dependencies, network or shell).
+  * `git_index.rs` -> read-only, in-process Git index parser providing `is_tracked`, `list_tracked_paths`, and `list_staged_paths` (zero network or shell dependencies).
+  * `scan.rs` -> read-only hardcoded secret scanner (`FEAT-19`) depending on `config.rs`, `crypto.rs`, `env_parser.rs`, `git_index.rs`, `gitignore.rs`, `aho-corasick`, `regex`, `owo-colors`, and `zeroize` (zero network or shell dependencies); `commands/scan.rs` renders `ScanReport` to `stdout`.
   * `trust.rs` -> out-of-repo `<config_dir>/envcrew/trusted.toml` v2 alias-bound persistence (`0o600` atomic I/O, v1 migration, symlink refusal, `ENVCREW_CONFIG_DIR` / `XDG_CONFIG_HOME` / `dirs::config_dir` resolution, absolute paths only; changes serialized with an advisory lock, as are changes to `.envcrew.toml` by `init`, `add` and `remove`, with a per-project lock file next to the store, which `lock` and `trust` also take to check that the file did not change during their prompts; zero network or crypto dependencies).
   * `diff.rs` -> depends on `env_parser.rs`, `similar`, and `owo-colors`.
 

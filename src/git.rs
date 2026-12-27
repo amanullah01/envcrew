@@ -119,6 +119,11 @@ const PRE_COMMIT_HOOK_BLOCK: &str = concat!(
     "        exit 1\n",
     "    fi\n",
     ") || exit 1\n",
+    "if command -v envcrew >/dev/null 2>&1; then\n",
+    "    envcrew scan --staged >&2 || true\n",
+    "else\n",
+    "    printf 'note: envcrew not found on PATH; skipping hardcoded secret scan\\n' >&2\n",
+    "fi\n",
     "# <<< envcrew pre-commit hook <<<",
 );
 
@@ -1418,6 +1423,10 @@ mod tests {
         assert!(text.contains("*.enc)"));
         assert!(text.contains("LC_ALL=C tr '\\000' '?'"));
         assert!(text.contains("-----BEGIN AGE ENCRYPTED FILE-----"));
+        assert!(text.contains("envcrew scan --staged >&2 || true"));
+        assert!(text.contains(
+            "printf 'note: envcrew not found on PATH; skipping hardcoded secret scan\\n' >&2"
+        ));
 
         #[cfg(unix)]
         {
@@ -1431,6 +1440,80 @@ mod tests {
         assert!(!status2.created);
         assert!(!status2.updated_existing);
         assert_eq!(fs::read_to_string(&hook_path).expect("read"), text);
+    }
+
+    // TC-19-05
+    #[test]
+    fn tc_19_05_pre_commit_hook_upgrades_06x_marker_block_idempotently() {
+        let dir = init_fake_git_repo();
+        let hooks_dir = dir.path().join(".git").join("hooks");
+        fs::create_dir_all(&hooks_dir).expect("hooks");
+        let hook_path = hooks_dir.join("pre-commit");
+
+        // Pre-FEAT-19 (0.6.x) hook block without the `envcrew scan --staged` lines.
+        let hook_06x = concat!(
+            "#!/bin/sh\r\n\r\n",
+            "# >>> envcrew pre-commit hook >>>\r\n",
+            "# Managed by envcrew — blocks committing unencrypted .env files (INV-SEC-06).\r\n",
+            "git diff --cached --name-only -z --diff-filter=ACMRT | LC_ALL=C tr '\\n\\000' '\\001\\n' | (\r\n",
+            "    exit 0\r\n",
+            ") || exit 1\r\n",
+            "# <<< envcrew pre-commit hook <<<\r\n\r\n",
+            "echo \"custom post-envcrew check\"\r\n",
+        );
+        fs::write(&hook_path, hook_06x).expect("write 0.6.x hook");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o644))
+                .expect("loosen hook mode");
+        }
+
+        let upgrade = install_pre_commit_hook(dir.path()).expect("upgrade 0.6.x hook");
+        assert!(!upgrade.created);
+        assert!(upgrade.updated_existing);
+
+        let bytes = fs::read(&hook_path).expect("read upgraded hook");
+        assert!(
+            !bytes.contains(&b'\r'),
+            "upgraded hook must be strictly LF without CR bytes"
+        );
+        let text = String::from_utf8(bytes).expect("utf-8");
+        assert_eq!(text.matches(HOOK_START_MARKER).count(), 1);
+        assert_eq!(text.matches(HOOK_END_MARKER).count(), 1);
+        assert_eq!(text.matches("envcrew scan --staged >&2 || true").count(), 1);
+        assert_eq!(
+            text.matches(
+                "printf 'note: envcrew not found on PATH; skipping hardcoded secret scan\\n' >&2"
+            )
+            .count(),
+            1
+        );
+        assert_eq!(
+            text.matches("echo \"custom post-envcrew check\"").count(),
+            1
+        );
+        let exit_pos = text.find(") || exit 1\n").expect("blocking check");
+        let scan_pos = text
+            .find("if command -v envcrew >/dev/null 2>&1; then\n")
+            .expect("scan check");
+        let end_pos = text.find(HOOK_END_MARKER).expect("end marker");
+        assert!(exit_pos < scan_pos);
+        assert!(scan_pos < end_pos);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&hook_path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+        }
+
+        let rerun = install_pre_commit_hook(dir.path()).expect("idempotent re-run");
+        assert!(!rerun.created);
+        assert!(!rerun.updated_existing);
+        assert_eq!(fs::read_to_string(&hook_path).expect("read"), text);
+        assert_eq!(text.matches("envcrew scan --staged >&2 || true").count(), 1);
     }
 
     // TC-12-03

@@ -153,7 +153,7 @@ envcrew init --hook
 What this does (100% offline):
 - Detects your default SSH public key (`~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`), creates `.envcrew.toml`, and seeds your key's `SHA256:...` fingerprint into your local out-of-repo trust store (`<CONFIG_DIR>/envcrew/trusted.toml`, `0600` on Unix). *(If you don't have a default SSH key, `envcrew` prompts you to enter a `.pub` path or public key, or you can pass `--key <PATH>`.)*
 - Updates `.gitignore` so plaintext `.env` and `.env.*` files are never accidentally committed (while allowing `.env.enc` and `.env.example`). In `.gitignore` the last matching rule wins, so if other rules cancel these patterns, `init` moves them to the end. Put a deliberate exception such as `!.env.test` after them; `init` keeps it there and warns about it.
-- Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file (covering non-ASCII paths, case-insensitive `.ENV`, `git mv` renames, and checking that staged `.env*.enc` files are complete `age` armor and that staged `.env*.example` files contain no values). Re-running `envcrew init --hook` idempotently upgrades older hooks. It also works in a subfolder of the repository and in a `git worktree`, which shares the hook of its main repository.
+- Installs `.git/hooks/pre-commit` (`--hook`) to block any accidental `git commit` containing a staged plaintext `.env` file (covering non-ASCII paths, case-insensitive `.ENV`, `git mv` renames, and checking that staged `.env*.enc` files are complete `age` armor and that staged `.env*.example` files contain no values), and runs `envcrew scan --staged` as a non-blocking warning when `envcrew` is on `PATH` (printing a single skip notice otherwise). Re-running `envcrew init --hook` idempotently upgrades older hooks. It also works in a subfolder of the repository and in a `git worktree`, which shares the hook of its main repository.
 
 ### Step 2 — Add your teammates using their GitHub usernames
 
@@ -357,6 +357,23 @@ envcrew check --ci   # Plain output for CI pipelines; exits 1 on drift
 ```
 
 `envcrew check` compares **key names only** between `.env.example` and `.env` (handling both Unix LF and Windows CRLF cleanly) and **never prints secret values**.
+
+### Scanning code for hardcoded secrets (`envcrew scan`)
+
+```bash
+envcrew scan                # Scan tracked files using all environments in .envcrew.toml
+envcrew scan --env prod     # Limit known values/names to `prod`
+envcrew scan --staged       # Scan only staged paths from the Git index
+envcrew scan --ci           # Plain output without ANSI colors, one finding per line
+```
+
+`envcrew scan` is read-only, 100% offline, and **warning-only** (it exits `0` even when findings exist, and never prints secret values). It checks four things:
+1. Exact values from your local plaintext `.env*` files (skipping short/low-variety literals, common words like `localhost`/`true`, and `local_keys`).
+2. Variable names from `.env*.example` / `.env*` assigned a non-placeholder literal in source/config files.
+3. Suspicious variable names (`KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `CREDENTIAL`, `PRIVATE`, etc.) assigned a literal.
+4. Built-in high-confidence formats (Stripe, AWS, GitHub, Slack, Google API keys, PEM private key blocks).
+
+To suppress a false alarm on a specific line, add `envcrew:allow` in a comment on that line. To skip files or folders such as test fixtures, add `.gitignore`-style patterns to `.envcrewscanignore` at the repository root. If you installed the pre-commit hook with `envcrew init --hook` (or re-ran it to upgrade an older hook), Git runs `envcrew scan --staged` automatically on commit as a non-blocking warning when `envcrew` is on `PATH` (or prints a single skip notice when it is not). For full Git commit history scanning and broad generic rule libraries, pair `envcrew scan` with a dedicated scanner such as Gitleaks in CI.
 
 ---
 

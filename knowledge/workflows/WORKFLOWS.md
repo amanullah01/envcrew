@@ -9,9 +9,9 @@ All standalone Mermaid code files (`.mmd`) live inside `knowledge/workflows/` so
 | Diagram ID | Standalone Mermaid Code File | Purpose |
 | :--- | :--- | :--- |
 | `WF-01` | [01-system-architecture.mmd](./01-system-architecture.mmd) | End-to-end Rust module dependency graph, storage touchpoints, and network isolation boundary. |
-| `WF-02` | [02-cli-command-workflows.mmd](./02-cli-command-workflows.mmd) | Execution decision trees for `init`, `add`, `remove`, `lock`, `unlock`, and `check`. |
+| `WF-02` | [02-cli-command-workflows.mmd](./02-cli-command-workflows.mmd) | Execution decision trees for `init`, `add`, `remove`, `trust`, `lock`, `unlock`, `check`, and `scan`. |
 | `WF-03` | [03-crypto-key-lifecycle.mmd](./03-crypto-key-lifecycle.mmd) | Sequence diagram of TOFU GitHub key pinning, offline multi-recipient encryption, and 5-step private key discovery. |
-| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-18` (Waves 1–9). |
+| `WF-04` | [04-feature-task-dependency-dag.mmd](./04-feature-task-dependency-dag.mmd) | Execution dependency DAG across `FEAT-01` through `FEAT-19` (Waves 1–10). |
 | `WF-05` | [05-git-branch-test-pr-ci-workflow.mmd](./05-git-branch-test-pr-ci-workflow.mmd) | Mandatory Git feature-branch, task checkpointing, feature test gate, doc-sync, CI, and PR merge workflow. |
 
 ---
@@ -198,6 +198,17 @@ flowchart TD
     CompareKeys -->|"Clean Match"| CheckPass["Exit 0: In Sync"]
     CompareKeys -->|"Drift Detected"| RenderDiff["Print Red Missing (-) & Yellow Extra (+) Keys (No Secret Values)"]
     RenderDiff --> CheckFail["Exit 1: Drift Detected (Fails CI)"]
+
+    Dispatch -->|"scan [--env <env>] [--staged] [--ci]"| ScanLoadCfg["Load .envcrew.toml if present (or run Methods 3a/3b only)"]
+    ScanLoadCfg --> ScanTarget{"--staged or Tracked/Non-Ignored?"}
+    ScanTarget -->|"--staged"| ScanStaged["List Staged Index Paths via git_index.rs (Exit 1 Outside Git)"]
+    ScanTarget -->|"Default"| ScanTracked["List Tracked Paths via git_index.rs (or Walk Non-Ignored Outside Git)"]
+    ScanStaged --> ScanFilter["Skip .env*, .envcrew.toml, Symlinks, Binary, >1 MiB & .envcrewscanignore"]
+    ScanTracked --> ScanFilter
+    ScanFilter --> ScanDetect["Run 4 Detectors (KnownValue, KnownName, SuspiciousName, KnownFormat); Skip envcrew:allow Lines"]
+    ScanDetect --> ScanReport{"Any Findings?"}
+    ScanReport -->|"No"| ScanClean["Print ok & Exit 0"]
+    ScanReport -->|"Yes"| ScanWarn["Print Escaped Warnings Without Secret Values & Exit 0 (Warning-Only)"]
 ```
 
 ---
@@ -338,8 +349,8 @@ flowchart TD
 
     F17 --> F18
 
-    subgraph Wave10["Wave 10 — Hardcoded Secret Scan (planned)"]
-        F19["FEAT-19: envcrew scan & pre-commit hook warning (TASK-19-01..04)"]
+    subgraph Wave10["Wave 10 — Hardcoded Secret Scan (Completed)"]
+        F19["FEAT-19: envcrew scan & pre-commit hook warning (TASK-19-01..04) [COMPLETED]"]
     end
 
     F18 --> F19

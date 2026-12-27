@@ -154,6 +154,18 @@ pub enum Commands {
         #[arg(long)]
         ci: bool,
     },
+    /// Scan tracked or non-ignored files for hardcoded secrets (warning only)
+    Scan {
+        /// Target environment(s) to check (default: all in .envcrew.toml)
+        #[arg(short, long)]
+        env: Vec<String>,
+        /// Scan only staged files from the Git index
+        #[arg(long)]
+        staged: bool,
+        /// Plain output without ANSI colors, one finding per line
+        #[arg(long)]
+        ci: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -452,6 +464,26 @@ mod tests {
         match parse(&["envcrew", "unlock", "--identity", ""]) {
             Commands::Unlock { identity, .. } => {
                 assert_eq!(identity, Some(PathBuf::from("")));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scan_defaults_and_flags() {
+        match parse(&["envcrew", "scan"]) {
+            Commands::Scan { env, staged, ci } => {
+                assert!(env.is_empty());
+                assert!(!staged && !ci);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&[
+            "envcrew", "scan", "-e", "dev", "--env", "prod", "--staged", "--ci",
+        ]) {
+            Commands::Scan { env, staged, ci } => {
+                assert_eq!(env, vec!["dev", "prod"]);
+                assert!(staged && ci);
             }
             other => panic!("unexpected {other:?}"),
         }

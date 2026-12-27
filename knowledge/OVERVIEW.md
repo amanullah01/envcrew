@@ -1,7 +1,7 @@
 # `envcrew` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.6.2 Upgrade message (Wave 9 Completed)`
+> **Project Version:** `v0.6.2 + FEAT-19 (Wave 10 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,16 +10,16 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `v0.6.2` release prepared (fixes #114); `FEAT-19` planned, no feature in progress |
-| **Features Completed** | `18 / 19` — *`FEAT-01`..`FEAT-18` merged; `FEAT-19` planned* |
-| **Tasks Completed** | `62 / 66` — *`TASK-01-01`..`TASK-18-03` completed; `TASK-19-01`..`TASK-19-04` not started* |
-| **Test Cases Passed** | `65 / 71` — `TC-01-01`..`TC-18-03` `PASSED`, `TC-19-01`..`TC-19-06` `PENDING`; tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) — Hardcoded Secret Scan (`envcrew scan`), issue [#117](https://github.com/amanullah01/envcrew/issues/117) |
-| **Recommended Model Tier (Next Feature)** | `High-Reasoning` |
-| **Current / Next Task to Resume** | [TASK-19-01](./tasks/TASK-19-01-scan-engine.md) |
+| **Current Phase** | `FEAT-19` completed on `feat/FEAT-19-hardcoded-secret-scan` (issue #117); ready for PR & multi-OS CI |
+| **Features Completed** | `19 / 19` — *`FEAT-01`..`FEAT-19` completed* |
+| **Tasks Completed** | `66 / 66` — *`TASK-01-01`..`TASK-19-04` completed* |
+| **Test Cases Passed** | `71 / 71` — `TC-01-01`..`TC-19-06` `PASSED` (local Linux gate passed; multi-OS CI runs on PR); tracked in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
+| **Current / Next Feature to Start** | `None` — all planned features (`FEAT-01`..`FEAT-19`) completed |
+| **Recommended Model Tier (Next Feature)** | `N/A` |
+| **Current / Next Task to Resume** | `None` — push `feat/FEAT-19-hardcoded-secret-scan` and open PR for [#117](https://github.com/amanullah01/envcrew/issues/117) |
 | **Required Feature Branch** | `feat/FEAT-19-hardcoded-secret-scan` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), and `v0.6.2` (upgrade message) on `main`. |
-| **Last Updated** | `2026-12-23` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), and `v0.6.2` (upgrade message) on `main`; `FEAT-19` (`envcrew scan`) on `feat/FEAT-19-hardcoded-secret-scan`. |
+| **Last Updated** | `2026-12-27` |
 
 ---
 
@@ -37,9 +37,9 @@
 | **Master Test Plan** | [05-TEST-PLAN.md](./05-TEST-PLAN.md) | All 71 traceable test cases (`TC-01-01`..`TC-19-06`), security invariant coverage matrix, and autonomous self-healing auto-fix rules. |
 | **Visual Workflows** | [workflows/WORKFLOWS.md](./workflows/WORKFLOWS.md) | Rendered index of all 5 standalone Mermaid workflow code files (`.mmd`). |
 | **Mermaid Code (`WF-01`)** | [workflows/01-system-architecture.mmd](./workflows/01-system-architecture.mmd) | Component, module, filesystem, and network boundary diagram. |
-| **Mermaid Code (`WF-02`)** | [workflows/02-cli-command-workflows.mmd](./workflows/02-cli-command-workflows.mmd) | Execution flowcharts for `init`, `add`, `remove`, `lock`, `unlock`, and `check`. |
+| **Mermaid Code (`WF-02`)** | [workflows/02-cli-command-workflows.mmd](./workflows/02-cli-command-workflows.mmd) | Execution flowcharts for `init`, `add`, `remove`, `trust`, `lock`, `unlock`, `check`, and `scan`. |
 | **Mermaid Code (`WF-03`)** | [workflows/03-crypto-key-lifecycle.mmd](./workflows/03-crypto-key-lifecycle.mmd) | Sequence diagram for TOFU GitHub key pinning, offline encryption, and 5-step key discovery. |
-| **Mermaid Code (`WF-04`)** | [workflows/04-feature-task-dependency-dag.mmd](./workflows/04-feature-task-dependency-dag.mmd) | Wave 1–9 Feature & Task execution dependency DAG. |
+| **Mermaid Code (`WF-04`)** | [workflows/04-feature-task-dependency-dag.mmd](./workflows/04-feature-task-dependency-dag.mmd) | Wave 1–10 Feature & Task execution dependency DAG. |
 | **Mermaid Code (`WF-05`)** | [workflows/05-git-branch-test-pr-ci-workflow.mmd](./workflows/05-git-branch-test-pr-ci-workflow.mmd) | Branching, checkpointing, feature testing, doc-sync, GitHub CI, and PR workflow. |
 | **CI & PR Automation** | [.github/workflows/ci.yml](../.github/workflows/ci.yml) \| [pull_request_template.md](../.github/pull_request_template.md) | Multi-OS (`Linux`, `macOS`, `Windows`) CI + automated PR title/body validator & mandatory PR template (Done/Changed, Checked `TC-XX-*`, Merger Manual Checks). |
 
@@ -72,7 +72,7 @@
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
 | **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `COMPLETED` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
-| **10** | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Hardcoded Secret Scan (`envcrew scan`) | `High-Reasoning` | `feat/FEAT-19-hardcoded-secret-scan` | `FEAT-18` | `None` | 4 | `TC-19-01..06` (6) | `NOT_STARTED` | `N/A` |
+| **10** | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Hardcoded Secret Scan (`envcrew scan`) | `High-Reasoning` | `feat/FEAT-19-hardcoded-secret-scan` | `FEAT-18` | `None` | 4 | `TC-19-01..06` (6) | `COMPLETED` | `N/A` ([#117](https://github.com/amanullah01/envcrew/issues/117)) |
 
 ---
 
@@ -144,10 +144,10 @@
 | [TASK-18-01](./tasks/TASK-18-01-rename-code-config.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Rename crate, command, config, variables, signature label, hook & release files | `TASK-17-04` | `TASK-18-02` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
 | [TASK-18-02](./tasks/TASK-18-02-old-config-guard-tests.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Old-config message and leftover-name guard tests (`TC-18-01..02`) | `TASK-18-01` | `TASK-18-03` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
 | [TASK-18-03](./tasks/TASK-18-03-docsync-pr.md) | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Doc sync, upgrade steps & PR (`FEAT-18`) | `TASK-18-01`, `TASK-18-02` | `v0.4.0 Release` | `COMPLETED` | On `feat/FEAT-18-rename-envcrew` |
-| [TASK-19-01](./tasks/TASK-19-01-scan-engine.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Scan engine: file selection, four detectors, findings without values (`src/scan.rs`) | `TASK-18-03` | `TASK-19-02`, `TASK-19-03` | `NOT_STARTED` | Planned in issue #117 |
-| [TASK-19-02](./tasks/TASK-19-02-scan-command.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | `envcrew scan` command, flags, output & allowlist | `TASK-19-01` | `TASK-19-04` | `NOT_STARTED` | — |
-| [TASK-19-03](./tasks/TASK-19-03-hook-integration.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Pre-commit hook integration & hook upgrade | `TASK-19-01` | `TASK-19-04` | `NOT_STARTED` | — |
-| [TASK-19-04](./tasks/TASK-19-04-test-docsync-pr.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Test gate (`TC-19-01..06`), doc sync & PR (`FEAT-19`) | `TASK-19-02`, `TASK-19-03` | `Next minor release` | `NOT_STARTED` | — |
+| [TASK-19-01](./tasks/TASK-19-01-scan-engine.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Scan engine: file selection, four detectors, findings without values (`src/scan.rs`) | `TASK-18-03` | `TASK-19-02`, `TASK-19-03` | `COMPLETED` | On `feat/FEAT-19-hardcoded-secret-scan` (`TC-19-01..03`) |
+| [TASK-19-02](./tasks/TASK-19-02-scan-command.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | `envcrew scan` command, flags, output & allowlist | `TASK-19-01` | `TASK-19-04` | `COMPLETED` | On `feat/FEAT-19-hardcoded-secret-scan` (`TC-19-04`) |
+| [TASK-19-03](./tasks/TASK-19-03-hook-integration.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Pre-commit hook integration & hook upgrade | `TASK-19-01` | `TASK-19-04` | `COMPLETED` | On `feat/FEAT-19-hardcoded-secret-scan` (`TC-19-05`) |
+| [TASK-19-04](./tasks/TASK-19-04-test-docsync-pr.md) | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Test gate (`TC-19-01..06`), doc sync & PR (`FEAT-19`) | `TASK-19-02`, `TASK-19-03` | `Next minor release` | `COMPLETED` | Docs synced & local Linux gate passed (`TC-19-06`) |
 
 ---
 

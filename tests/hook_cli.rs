@@ -258,3 +258,202 @@ fn files_keep_owner_only_write_access_under_a_permissive_umask() {
     assert_eq!(mode("main/.gitignore"), 0o644);
     assert_eq!(mode("main/.git/hooks/pre-commit"), 0o755);
 }
+
+fn build_scan_paths() -> (std::ffi::OsString, std::ffi::OsString, Option<TempDir>) {
+    let orig_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut shadow_root: Option<TempDir> = None;
+    let mut clean_dirs = Vec::new();
+
+    for dir in std::env::split_paths(&orig_path) {
+        let has_envcrew = dir.join("envcrew").exists() || dir.join("envcrew.exe").exists();
+        if has_envcrew {
+            #[cfg(unix)]
+            {
+                let tmp = shadow_root.get_or_insert_with(|| TempDir::new().expect("shadow path"));
+                let sub = tmp.path().join(format!("d{}", clean_dirs.len()));
+                fs::create_dir_all(&sub).expect("mkdir shadow");
+                if let Ok(entries) = fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        if name == "envcrew" || name == "envcrew.exe" {
+                            continue;
+                        }
+                        let _ = std::os::unix::fs::symlink(entry.path(), sub.join(&name));
+                    }
+                }
+                clean_dirs.push(sub);
+            }
+        } else {
+            clean_dirs.push(dir);
+        }
+    }
+
+    let path_without_envcrew =
+        std::env::join_paths(&clean_dirs).expect("join PATH without envcrew");
+    let bin_dir = assert_cmd::cargo::cargo_bin("envcrew")
+        .parent()
+        .expect("envcrew binary parent")
+        .to_path_buf();
+    let mut with_dirs = vec![bin_dir];
+    with_dirs.extend(clean_dirs);
+    let path_with_envcrew = std::env::join_paths(&with_dirs).expect("join PATH with envcrew");
+
+    (path_with_envcrew, path_without_envcrew, shadow_root)
+}
+
+#[test]
+fn tc_19_05_pre_commit_hook_scans_with_and_without_envcrew_on_path() {
+    let repo = Repo::new();
+    repo.init_hook("main").success();
+    repo.assert_committed("main", ".gitignore");
+    repo.assert_committed("main", ".envcrew.toml");
+
+    let (path_with_envcrew, path_without_envcrew, _shadow) = build_scan_paths();
+    let run_git_with_path = |args: &[&str], path_val: &std::ffi::OsStr| -> Output {
+        StdCommand::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(repo.path("main"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", repo.home.path().join(".gitconfig"))
+            .env("PATH", path_val)
+            .output()
+            .expect("git on PATH")
+    };
+
+    // 1. With `envcrew` on PATH: staged secret triggers warning on stderr, commit succeeds (exit 0).
+    let stripe_fmt = format!("{}_{}", "sk_live", "hooktest12345678");
+    let secret_a = "hook_scan_secret_12345";
+    repo.write(
+        "main/src/pay.js",
+        &format!("const stripeKey = \"{secret_a}\";\nconst raw = \"{stripe_fmt}\";\n"),
+    );
+    repo.git_ok("main", &["add", "src/pay.js"]);
+    let out_with = run_git_with_path(&["commit", "-q", "-m", "add pay.js"], &path_with_envcrew);
+    let stderr_with = String::from_utf8_lossy(&out_with.stderr);
+    assert!(
+        out_with.status.success(),
+        "hook scan must be warning-only and allow commit, stderr: {stderr_with}"
+    );
+    assert!(
+        stderr_with.contains("warning: possible hardcoded secrets"),
+        "expected scan warning in hook stderr: {stderr_with}"
+    );
+    assert!(stderr_with.contains("src/pay.js:1"), "{stderr_with}");
+    assert!(stderr_with.contains("src/pay.js:2"), "{stderr_with}");
+    assert!(
+        !stderr_with.contains("note: envcrew not found on PATH"),
+        "{stderr_with}"
+    );
+    assert!(!stderr_with.contains(secret_a), "{stderr_with}");
+    assert!(!stderr_with.contains(&stripe_fmt), "{stderr_with}");
+    assert!(!stderr_with.contains(['\u{1b}', '\t']), "{stderr_with:?}");
+
+    // 2. Without `envcrew` on PATH: single skip notice printed, commit succeeds (exit 0).
+    let secret_b = "hook_no_path_secret_678";
+    repo.write(
+        "main/src/other.js",
+        &format!("const apiSecret = \"{secret_b}\";\n"),
+    );
+    repo.git_ok("main", &["add", "src/other.js"]);
+    let out_without = run_git_with_path(
+        &["commit", "-q", "-m", "add other.js"],
+        &path_without_envcrew,
+    );
+    let stderr_without = String::from_utf8_lossy(&out_without.stderr);
+    assert!(
+        out_without.status.success(),
+        "missing envcrew on PATH must not block commit, stderr: {stderr_without}"
+    );
+    assert_eq!(
+        stderr_without
+            .matches("note: envcrew not found on PATH; skipping hardcoded secret scan")
+            .count(),
+        1,
+        "expected single skip notice line in stderr: {stderr_without}"
+    );
+    assert!(!stderr_without.contains(secret_b), "{stderr_without}");
+
+    // 3. Existing blocking check STILL blocks plaintext `.env` (exit 1).
+    let env_secret = "plaintext_blocked_secret_999";
+    repo.write("main/.env", &format!("API_KEY={env_secret}\n"));
+    repo.git_ok("main", &["add", "-f", "--", ".env"]);
+    let out_blocked = run_git_with_path(&["commit", "-q", "-m", "blocked"], &path_with_envcrew);
+    let stderr_blocked = String::from_utf8_lossy(&out_blocked.stderr);
+    assert!(
+        !out_blocked.status.success(),
+        "plaintext .env commit must remain blocked"
+    );
+    assert!(
+        stderr_blocked.contains("refusing to commit plaintext secret file: .env"),
+        "{stderr_blocked}"
+    );
+    assert!(!stderr_blocked.contains(env_secret), "{stderr_blocked}");
+}
+
+#[test]
+fn tc_19_05_hook_upgrade_from_0_6_x_is_idempotent_and_lf_0755() {
+    let repo = Repo::new();
+    let hook_path = repo.path("main/.git/hooks/pre-commit");
+    let legacy_0_6_hook = concat!(
+        "#!/bin/sh\n",
+        "echo before-custom\n",
+        "# >>> envcrew pre-commit hook >>>\n",
+        "# Managed by envcrew — old 0.6.x block\n",
+        "(\n",
+        "    echo old-check >/dev/null\n",
+        ") || exit 1\n",
+        "# <<< envcrew pre-commit hook <<<\n",
+        "echo after-custom\n",
+    );
+    repo.write("main/.git/hooks/pre-commit", legacy_0_6_hook);
+
+    repo.init_hook("main")
+        .success()
+        .stdout(predicate::str::contains("pre-commit hook: updated"));
+
+    let upgraded_bytes = fs::read(&hook_path).expect("read upgraded hook");
+    assert!(
+        !upgraded_bytes.contains(&b'\r'),
+        "upgraded hook must be LF-only"
+    );
+    let upgraded = String::from_utf8(upgraded_bytes).expect("utf8");
+    assert!(upgraded.contains("echo before-custom\n"), "{upgraded}");
+    assert!(upgraded.contains("echo after-custom\n"), "{upgraded}");
+    assert!(upgraded.contains("envcrew scan --staged"), "{upgraded}");
+    assert!(
+        upgraded.contains("note: envcrew not found on PATH; skipping hardcoded secret scan"),
+        "{upgraded}"
+    );
+    assert_eq!(
+        upgraded
+            .matches("# >>> envcrew pre-commit hook >>>")
+            .count(),
+        1
+    );
+    assert_eq!(
+        upgraded
+            .matches("# <<< envcrew pre-commit hook <<<")
+            .count(),
+        1
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&hook_path)
+            .expect("hook meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755, "upgraded hook must have 0o755 permissions");
+    }
+
+    // Re-running `envcrew init --hook` is completely idempotent.
+    repo.init_hook("main")
+        .success()
+        .stdout(predicate::str::contains("hook: already up to date"));
+    let second_run = fs::read_to_string(&hook_path).expect("re-read hook");
+    assert_eq!(second_run, upgraded);
+}

@@ -8,6 +8,7 @@
 //! SHA-256 repositories, and follows `.git` files of worktrees and submodules.
 //! Format: <https://git-scm.com/docs/index-format>.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Error, ErrorKind};
@@ -19,9 +20,25 @@ use crate::fs_util::parent_dir;
 const HASH_LENGTHS: [usize; 2] = [20, 32];
 /// Fixed `stat` data stored before each entry's object id.
 const STAT_LEN: usize = 40;
+/// Extended index flag marking `skip-worktree` entries (`0x4000`).
+const EXTENDED_SKIP_WORKTREE: u16 = 0x4000;
+
+/// Paths read from the repository's Git index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoIndexPaths {
+    /// Canonicalized work-tree root of the enclosing Git repository.
+    pub work_tree: PathBuf,
+    /// Relative paths under `work_tree`, sorted and deduplicated.
+    pub paths: Vec<PathBuf>,
+}
+
+struct IndexEntry {
+    path: Vec<u8>,
+    extended_flags: u16,
+}
 
 struct ParsedIndex {
-    paths: Vec<Vec<u8>>,
+    entries: Vec<IndexEntry>,
     /// File name of the shared index holding the remaining entries.
     shared: Option<String>,
 }
@@ -72,11 +89,113 @@ pub fn is_tracked(file: &Path) -> Result<bool, Error> {
     }
 }
 
+/// List all tracked paths recorded in `.git/index` (and split-index `sharedindex.<hex>` if linked)
+/// for the repository containing `start`.
+///
+/// - Returns `Ok(None)` when `start` is outside any Git repository.
+/// - Returns `Ok(Some(RepoIndexPaths { work_tree, paths: vec![] }))` when inside a Git
+///   repository whose `.git/index` does not exist yet (unborn repo before first `git add`).
+/// - Returns `Err(io::Error)` when `.git/index` (or its `sharedindex`) exists but is
+///   damaged, unsupported, or unreadable (never silently falls back to directory walk).
+pub fn list_tracked_paths(start: &Path) -> Result<Option<RepoIndexPaths>, Error> {
+    read_repo_index_paths(start, false)
+}
+
+/// List paths for `--staged` from `.git/index`.
+///
+/// Architectural note (`FEAT-19 §1.2` / `04-DESIGN.md §11`):
+/// Because `.git/objects` (zlib / packfile) parsing is deferred and `INV-SEC-04` forbids
+/// invoking `git`, `list_staged_paths` reads `.git/index` in-process (excluding untracked
+/// working-tree files and `skip-worktree` entries with extended flag `0x4000`,
+/// deduplicating merge stages `1..=3`, and resolving split-index `sharedindex` entries).
+/// Already-committed `.git/index` entries remain included because diffing index OIDs
+/// against `HEAD` requires reading `.git/objects`; working-tree copies are scanned.
+///
+/// Returns `Ok(None)` when `start` is outside any Git repository.
+pub fn list_staged_paths(start: &Path) -> Result<Option<RepoIndexPaths>, Error> {
+    read_repo_index_paths(start, true)
+}
+
+fn read_repo_index_paths(
+    start: &Path,
+    exclude_skip_worktree: bool,
+) -> Result<Option<RepoIndexPaths>, Error> {
+    let canonical = fs::canonicalize(start)?;
+    let search_dir = if fs::metadata(&canonical)?.is_dir() {
+        canonical.as_path()
+    } else {
+        canonical.parent().unwrap_or(canonical.as_path())
+    };
+    let Some((work_tree, git_dir)) = find_git_dir(search_dir)? else {
+        return Ok(None);
+    };
+    let Some(index) = read_index(&git_dir.join("index"))? else {
+        return Ok(Some(RepoIndexPaths {
+            work_tree,
+            paths: Vec::new(),
+        }));
+    };
+
+    let mut path_set = BTreeSet::new();
+    collect_entry_paths(&index, exclude_skip_worktree, &mut path_set);
+
+    if let Some(name) = index.shared {
+        let shared = read_index(&git_dir.join(name))?
+            .ok_or_else(|| invalid("shared Git index is missing"))?;
+        collect_entry_paths(&shared, exclude_skip_worktree, &mut path_set);
+    }
+
+    Ok(Some(RepoIndexPaths {
+        work_tree,
+        paths: path_set.into_iter().collect(),
+    }))
+}
+
+fn collect_entry_paths(
+    index: &ParsedIndex,
+    exclude_skip_worktree: bool,
+    out: &mut BTreeSet<PathBuf>,
+) {
+    for entry in &index.entries {
+        if exclude_skip_worktree && (entry.extended_flags & EXTENDED_SKIP_WORKTREE != 0) {
+            continue;
+        }
+        if let Some(path) = entry_bytes_to_path(&entry.path) {
+            out.insert(path);
+        }
+    }
+}
+
+fn entry_bytes_to_path(raw: &[u8]) -> Option<PathBuf> {
+    if raw.is_empty() {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for segment in raw.split(|&byte| byte == b'/') {
+        if segment.is_empty() || segment == b"." || segment == b".." {
+            return None;
+        }
+        path.push(segment_to_os_str(segment)?);
+    }
+    Some(path)
+}
+
+#[cfg(unix)]
+fn segment_to_os_str(segment: &[u8]) -> Option<&std::ffi::OsStr> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::ffi::OsStr::from_bytes(segment))
+}
+
+#[cfg(not(unix))]
+fn segment_to_os_str(segment: &[u8]) -> Option<&str> {
+    std::str::from_utf8(segment).ok()
+}
+
 fn contains(index: &ParsedIndex, wanted: &str) -> bool {
     index
-        .paths
+        .entries
         .iter()
-        .any(|path| String::from_utf8_lossy(path).to_lowercase() == wanted)
+        .any(|entry| String::from_utf8_lossy(&entry.path).to_lowercase() == wanted)
 }
 
 /// Find the closest enclosing work tree and its Git directory.
@@ -93,7 +212,8 @@ fn find_git_dir(start: &Path) -> Result<Option<(PathBuf, PathBuf)>, Error> {
         } else {
             read_git_file(&dot_git)?
         };
-        return Ok(Some((dir.to_path_buf(), git_dir)));
+        let work_tree = fs::canonicalize(dir)?;
+        return Ok(Some((work_tree, git_dir)));
     }
     Ok(None)
 }
@@ -141,23 +261,29 @@ fn parse_index(bytes: &[u8], hash_len: usize) -> Option<ParsedIndex> {
     let count = be_u32(body, 8)?;
 
     let mut pos = 12;
-    let mut paths: Vec<Vec<u8>> = Vec::new();
+    let mut entries: Vec<IndexEntry> = Vec::new();
     for _ in 0..count {
         let start = pos;
         pos += STAT_LEN + hash_len;
         let flags = u16::from_be_bytes(body.get(pos..pos + 2)?.try_into().ok()?);
         pos += 2;
-        if flags & 0x4000 != 0 {
+        let extended_flags = if flags & 0x4000 != 0 {
             if version < 3 {
                 return None;
             }
+            let ext = u16::from_be_bytes(body.get(pos..pos + 2)?.try_into().ok()?);
             pos += 2;
-        }
+            ext
+        } else {
+            0
+        };
 
         let mut path = Vec::new();
         if version == 4 {
             let strip = read_varint(body, &mut pos)?;
-            let previous = paths.last().map_or(&[][..], Vec::as_slice);
+            let previous = entries
+                .last()
+                .map_or(&[][..], |entry| entry.path.as_slice());
             path.extend_from_slice(previous.get(..previous.len().checked_sub(strip)?)?);
         }
         let rest = body.get(pos..)?;
@@ -175,7 +301,10 @@ fn parse_index(bytes: &[u8], hash_len: usize) -> Option<ParsedIndex> {
         if stored_len != path.len().min(0x0fff) {
             return None;
         }
-        paths.push(path);
+        entries.push(IndexEntry {
+            path,
+            extended_flags,
+        });
     }
 
     let mut shared = None;
@@ -192,7 +321,7 @@ fn parse_index(bytes: &[u8], hash_len: usize) -> Option<ParsedIndex> {
         }
         pos += 8 + size;
     }
-    (pos == body.len()).then_some(ParsedIndex { paths, shared })
+    (pos == body.len()).then_some(ParsedIndex { entries, shared })
 }
 
 fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
@@ -268,5 +397,108 @@ mod tests {
             assert_eq!(pos, bytes.len());
         }
         assert_eq!(read_varint(&[0xff; 64], &mut 0), None);
+    }
+
+    fn build_v3_index(
+        entries: &[(&[u8], u16, Option<u16>)],
+        link_sha1: Option<[u8; 20]>,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"DIRC");
+        out.extend_from_slice(&3u32.to_be_bytes());
+        out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        for (path, stage_flags, ext_flags) in entries {
+            let start = out.len();
+            out.extend_from_slice(&[0u8; STAT_LEN + 20]);
+            let name_len = (path.len().min(0x0fff)) as u16;
+            let ext_bit = if ext_flags.is_some() { 0x4000 } else { 0 };
+            let flags = (*stage_flags & 0x3000) | ext_bit | name_len;
+            out.extend_from_slice(&flags.to_be_bytes());
+            if let Some(ext) = ext_flags {
+                out.extend_from_slice(&ext.to_be_bytes());
+            }
+            out.extend_from_slice(path);
+            out.push(0);
+            while (out.len() - start) % 8 != 0 {
+                out.push(0);
+            }
+        }
+        if let Some(id) = link_sha1 {
+            out.extend_from_slice(b"link");
+            out.extend_from_slice(&(20u32).to_be_bytes());
+            out.extend_from_slice(&id);
+        }
+        out.extend_from_slice(&[0xaa; 20]);
+        out
+    }
+
+    #[test]
+    fn list_tracked_and_staged_paths_handle_repo_states_and_flags() {
+        let dir = TempDir::new().expect("tempdir");
+        assert_eq!(list_tracked_paths(dir.path()).expect("outside git"), None);
+        assert_eq!(list_staged_paths(dir.path()).expect("outside git"), None);
+
+        let git = dir.path().join(".git");
+        fs::create_dir(&git).expect("mkdir .git");
+        let empty_tracked = list_tracked_paths(dir.path())
+            .expect("unborn repo")
+            .expect("inside git");
+        assert!(empty_tracked.paths.is_empty());
+        assert_eq!(
+            empty_tracked.work_tree,
+            fs::canonicalize(dir.path()).expect("canon")
+        );
+
+        let shared_id = [0x12u8; 20];
+        let shared_hex: String = shared_id.iter().map(|b| format!("{b:02x}")).collect();
+        let shared_bytes = build_v3_index(&[(b"shared/from_shared.rs", 0, None)], None);
+        fs::write(git.join(format!("sharedindex.{shared_hex}")), shared_bytes)
+            .expect("write sharedindex");
+
+        let index_bytes = build_v3_index(
+            &[
+                (b"src/a.rs", 0, None),
+                (b"src/conflict.rs", 0x1000, None),
+                (b"src/conflict.rs", 0x2000, None),
+                (b"src/conflict.rs", 0x3000, None),
+                (b"skipped.txt", 0, Some(EXTENDED_SKIP_WORKTREE)),
+                (b"../escape.txt", 0, None),
+                (b"sparse/", 0, Some(EXTENDED_SKIP_WORKTREE)),
+            ],
+            Some(shared_id),
+        );
+        fs::write(git.join("index"), index_bytes).expect("write index");
+
+        let tracked = list_tracked_paths(dir.path())
+            .expect("tracked")
+            .expect("inside git");
+        assert_eq!(
+            tracked.paths,
+            vec![
+                PathBuf::from("shared/from_shared.rs"),
+                PathBuf::from("skipped.txt"),
+                PathBuf::from("src/a.rs"),
+                PathBuf::from("src/conflict.rs"),
+            ]
+        );
+
+        let staged = list_staged_paths(dir.path())
+            .expect("staged")
+            .expect("inside git");
+        assert_eq!(
+            staged.paths,
+            vec![
+                PathBuf::from("shared/from_shared.rs"),
+                PathBuf::from("src/a.rs"),
+                PathBuf::from("src/conflict.rs"),
+            ]
+        );
+
+        fs::remove_file(git.join(format!("sharedindex.{shared_hex}"))).expect("rm shared");
+        assert!(list_tracked_paths(dir.path()).is_err());
+
+        fs::write(git.join("index"), b"corrupt").expect("corrupt index");
+        assert!(list_tracked_paths(dir.path()).is_err());
+        assert!(list_staged_paths(dir.path()).is_err());
     }
 }

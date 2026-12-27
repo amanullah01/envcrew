@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Feature ID** | `FEAT-19` |
-| **Status** | `NOT_STARTED` |
+| **Status** | `COMPLETED` |
 | **Recommended Model Tier** | `High-Reasoning` |
 | **Git Branch** | `feat/FEAT-19-hardcoded-secret-scan` |
 | **PR Status** | `N/A` |
@@ -74,10 +74,10 @@ Move each value into the matching `.env` file and read it from the environment; 
 
 | Task ID | Task Title | Depends On | Blocks | Status | Task File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-19-01` | Scan engine: file selection, four detectors, findings without values (`src/scan.rs`) | `TASK-18-03` | `TASK-19-02`, `TASK-19-03` | `NOT_STARTED` | [TASK-19-01-scan-engine.md](../tasks/TASK-19-01-scan-engine.md) |
-| `TASK-19-02` | `envcrew scan` command, flags, output & allowlist | `TASK-19-01` | `TASK-19-04` | `NOT_STARTED` | [TASK-19-02-scan-command.md](../tasks/TASK-19-02-scan-command.md) |
-| `TASK-19-03` | Pre-commit hook integration & hook upgrade | `TASK-19-01` | `TASK-19-04` | `NOT_STARTED` | [TASK-19-03-hook-integration.md](../tasks/TASK-19-03-hook-integration.md) |
-| `TASK-19-04` | Test gate (`TC-19-01..06`), doc sync & PR (`FEAT-19`) | `TASK-19-02`, `TASK-19-03` | `Next minor release` | `NOT_STARTED` | [TASK-19-04-test-docsync-pr.md](../tasks/TASK-19-04-test-docsync-pr.md) |
+| `TASK-19-01` | Scan engine: file selection, four detectors, findings without values (`src/scan.rs`) | `TASK-18-03` | `TASK-19-02`, `TASK-19-03` | `COMPLETED` | [TASK-19-01-scan-engine.md](../tasks/TASK-19-01-scan-engine.md) |
+| `TASK-19-02` | `envcrew scan` command, flags, output & allowlist | `TASK-19-01` | `TASK-19-04` | `COMPLETED` | [TASK-19-02-scan-command.md](../tasks/TASK-19-02-scan-command.md) |
+| `TASK-19-03` | Pre-commit hook integration & hook upgrade | `TASK-19-01` | `TASK-19-04` | `COMPLETED` | [TASK-19-03-hook-integration.md](../tasks/TASK-19-03-hook-integration.md) |
+| `TASK-19-04` | Test gate (`TC-19-01..06`), doc sync & PR (`FEAT-19`) | `TASK-19-02`, `TASK-19-03` | `Next minor release` | `COMPLETED` | [TASK-19-04-test-docsync-pr.md](../tasks/TASK-19-04-test-docsync-pr.md) |
 
 ---
 
@@ -87,23 +87,23 @@ Move each value into the matching `.env` file and read it from the environment; 
 * `INV-SEC-03` / `INV-SEC-07`: no network call.
 * `INV-SEC-04`: no `git` process; tracked and staged paths come from `src/git_index.rs`.
 * `INV-SEC-05`: read-only; the scan writes no file.
-* Paths and names in output are escaped (`shown_path`, validated variable names), so a hostile file name cannot inject terminal text.
-* Matching uses `aho-corasick` and `regex`, already in `Cargo.lock` through `ignore`; adding them as direct dependencies adds no new crate.
+* Paths and names in output are escaped (`config::escape_unsafe`), so a hostile file name cannot inject terminal text.
+* Matching uses `aho-corasick` and `regex`, already in `Cargo.lock` via `predicates`; adding them as direct dependencies adds no new crate, while `.gitignore` and `.envcrewscanignore` matching reuses `src/gitignore.rs` (no `ignore` crate).
 
 ---
 
 ## 4. Mandatory Feature-End Test & Quality Gate
 
-- [ ] Known values found across languages, never printed; short, common and `local_keys` values skipped (`TC-19-01`).
-- [ ] Known names with literals found without a private key; placeholders and lookups skipped (`TC-19-02`).
-- [ ] Suspicious names and the built-in formats reported as possible; false-alarm controls hold (`TC-19-03`).
-- [ ] `envcrew scan` flags, allowlist, exit code `0`, no output leak (`TC-19-04`).
-- [ ] Hook warns and lets the commit through; skips cleanly without `envcrew` on `PATH`; old hooks upgrade (`TC-19-05`).
-- [ ] Full suite passes on Linux, macOS and Windows (`TC-19-06`).
+- [x] Known values found across languages, never printed; short, common and `local_keys` values skipped (`TC-19-01`).
+- [x] Known names with literals found without a private key; placeholders and lookups skipped (`TC-19-02`).
+- [x] Suspicious names and the built-in formats reported as possible; false-alarm controls hold (`TC-19-03`).
+- [x] `envcrew scan` flags, allowlist, exit code `0`, no output leak (`TC-19-04`).
+- [x] Hook warns and lets the commit through; skips cleanly without `envcrew` on `PATH`; old hooks upgrade (`TC-19-05`).
+- [x] Full suite passes locally on Linux (`fmt`, `clippy --locked`, `cargo test --all-targets --all-features --locked`, `cargo build --release --locked`); multi-OS CI runs on PR (`TC-19-06`).
 
 ---
 
 ## 5. Doc-Sync & PR History
 
-* **Current Checkpoint:** plan written (`2026-12-22`); implementation not started.
-* **PR Link:** `N/A`
+* **Current Checkpoint:** `FEAT-19` (`TASK-19-01`..`TASK-19-04`) implemented and verified locally on `feat/FEAT-19-hardcoded-secret-scan` with documentation synchronized (`2026-12-27`); multi-OS CI runs on PR.
+* **PR Link:** `N/A` (pending push/PR for issue [#117](https://github.com/amanullah01/envcrew/issues/117))

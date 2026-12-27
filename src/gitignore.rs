@@ -222,6 +222,27 @@ pub fn evaluate<'a>(sets: &[&'a RuleSet], path: &str, git: GitBehavior) -> Verdi
     }
 }
 
+/// Whether directory `dir_path` (slash-separated, relative to the root of the
+/// lowest-precedence `RuleSet`, with no trailing `/`) is ignored under `git`
+/// (`is_dir = true`).
+pub fn is_dir_ignored(sets: &[&RuleSet], dir_path: &str, git: GitBehavior) -> bool {
+    let dir_path = dir_path.trim_end_matches('/');
+    if dir_path.is_empty() {
+        return false;
+    }
+    let last_match = |path: &str| {
+        sets.iter()
+            .rev()
+            .find_map(|set| set.last_match(path, true, git))
+    };
+    for (at, _) in dir_path.match_indices('/') {
+        if last_match(&dir_path[..at]).is_some_and(|rule| !rule.negated) {
+            return true;
+        }
+    }
+    last_match(dir_path).is_some_and(|rule| !rule.negated)
+}
+
 /// Drop trailing spaces, except one that a backslash escapes.
 fn trim_trailing_spaces(line: &[u8]) -> &[u8] {
     let mut end = 0;
@@ -493,5 +514,25 @@ mod tests {
             }
             assert!(started.elapsed().as_secs() < 5, "{}", &pattern[..9]);
         }
+    }
+
+    #[test]
+    fn is_dir_ignored_handles_trailing_slashes_negations_and_nested_rules() {
+        let root = RuleSet::parse("", b"build/\nvendor/*\n!vendor/keep/\n*.log\n");
+        let sub = RuleSet::parse("vendor", b"temp/\n");
+        let git = GitBehavior {
+            ignores_case: false,
+            splits_prefix: false,
+        };
+
+        assert!(!is_dir_ignored(&[&root], "", git));
+        assert!(is_dir_ignored(&[&root], "build", git));
+        assert!(is_dir_ignored(&[&root], "build/", git));
+        assert!(is_dir_ignored(&[&root], "build/sub", git));
+        assert!(is_dir_ignored(&[&root], "vendor/other", git));
+        assert!(!is_dir_ignored(&[&root], "vendor/keep", git));
+        assert!(is_dir_ignored(&[&root, &sub], "vendor/temp", git));
+        assert!(is_dir_ignored(&[&root], "logs/app.log", git));
+        assert!(!is_dir_ignored(&[&root], "src", git));
     }
 }
