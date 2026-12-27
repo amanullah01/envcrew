@@ -124,6 +124,7 @@ pub fn run_in_with_options(
 
     let stdin = io::stdin();
     let interactive = stdin.is_terminal();
+    let in_ci = super::is_ci_env();
     let stdout = anstream::stdout();
     let stderr = anstream::stderr();
     let mut stdin_lock = stdin.lock();
@@ -143,6 +144,7 @@ pub fn run_in_with_options(
         force,
         allow_older,
         interactive,
+        in_ci,
         ExplicitPolicy {
             signers: explicit_signers.as_ref(),
             expected_file,
@@ -183,6 +185,7 @@ pub fn run_in_with_home(
         force,
         false,
         false,
+        false,
         ExplicitPolicy::default(),
         &mut stdin_lock,
         &mut stdout_lock,
@@ -216,6 +219,7 @@ pub fn run_in_with_config_and_io<R: BufRead, W: Write, E: Write>(
         env,
         identity,
         force,
+        false,
         false,
         false,
         ExplicitPolicy::default(),
@@ -259,6 +263,7 @@ pub fn run_in_with_all_options_and_io<R: BufRead, W: Write, E: Write>(
         force,
         allow_older,
         interactive,
+        false,
         ExplicitPolicy {
             signers: explicit_signers.as_ref(),
             expected_file,
@@ -295,6 +300,7 @@ fn run_in_with_io(
         force,
         false,
         false,
+        false,
         ExplicitPolicy::default(),
         reader,
         writer,
@@ -316,6 +322,7 @@ fn run_in_with_env(
     force: bool,
     allow_older: bool,
     interactive: bool,
+    in_ci: bool,
     explicit: ExplicitPolicy<'_>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
@@ -327,7 +334,7 @@ fn run_in_with_env(
                 "cannot combine `--allow-older` with `--force`; `--allow-older` is interactive only"
             );
         }
-        if super::is_ci_env() {
+        if in_ci {
             bail!("`--allow-older` cannot be used in CI");
         }
         if !interactive {

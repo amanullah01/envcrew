@@ -60,7 +60,8 @@ pub fn run_with_options(
     let cwd = std::env::current_dir().context("failed to determine current working directory")?;
     let stdin = io::stdin();
     let interactive = stdin.is_terminal();
-    run_in_with_options_and_io(
+    let in_ci = super::is_ci_env();
+    run_in_with_ci_and_io(
         &cwd,
         None,
         env,
@@ -69,6 +70,7 @@ pub fn run_with_options(
         yes,
         reset_version,
         interactive,
+        in_ci,
         update,
         &mut stdin.lock(),
         &mut anstream::stdout(),
@@ -127,7 +129,8 @@ pub fn run_in_with_signer_policy_and_io<R: BufRead, W: Write, E: Write>(
 
 /// Deterministic, testable implementation of `envcrew trust` accepting all CLI
 /// flags, an explicit `interactive` flag (for `--reset-version`), an explicit
-/// trust-store `config_dir`, and injected I/O streams.
+/// trust-store `config_dir`, and injected I/O streams. Ignores the process `CI`
+/// environment variable so callers stay deterministic under CI test runners.
 #[allow(clippy::too_many_arguments)]
 pub fn run_in_with_options_and_io<R: BufRead, W: Write, E: Write>(
     repo_root: &Path,
@@ -143,6 +146,39 @@ pub fn run_in_with_options_and_io<R: BufRead, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()> {
+    run_in_with_ci_and_io(
+        repo_root,
+        config_dir,
+        env,
+        status,
+        revoke,
+        yes,
+        reset_version,
+        interactive,
+        false,
+        update,
+        reader,
+        stdout,
+        stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with_ci_and_io<R: BufRead, W: Write, E: Write>(
+    repo_root: &Path,
+    config_dir: Option<&Path>,
+    env: &str,
+    status: bool,
+    revoke: Option<&str>,
+    yes: bool,
+    reset_version: bool,
+    interactive: bool,
+    in_ci: bool,
+    update: SignerPolicyUpdate<'_>,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()> {
     if reset_version {
         if status || revoke.is_some() || !update.is_empty() {
             bail!(
@@ -152,7 +188,7 @@ pub fn run_in_with_options_and_io<R: BufRead, W: Write, E: Write>(
         if yes {
             bail!("`--reset-version` requires interactive confirmation; `--yes` is not allowed");
         }
-        if super::is_ci_env() {
+        if in_ci {
             bail!("`--reset-version` cannot be used in CI");
         }
         if !interactive {
