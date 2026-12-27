@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `envcrew scan [--env <ENV>]... [--staged] [--ci]` (`#117` / `FEAT-19`): read-only, warning-only in-process scanner for hardcoded secrets in tracked (or `--staged` index, or non-ignored outside Git) files across four methods (known `.env*` values, known `.env*.example` / `.env*` names with literals, suspicious names with literals, and built-in known secret formats), supporting `envcrew:allow` inline suppression and `.envcrewscanignore` exclusions while never printing secret values (`INV-SEC-08`) and always exiting `0` when findings exist.
+- Pre-commit hook scan integration (`FEAT-19`): `envcrew init --hook` updates `.git/hooks/pre-commit` idempotently to run `envcrew scan --staged` as a non-blocking warning when `envcrew` is on `PATH` (printing a single skip notice otherwise) while keeping all existing blocking checks intact.
 - `envcrew remove` now lists the variables to change in each environment the removed teammate could read, for example `` `prod` (from `.env.prod`): DB_PASSWORD, API_KEY ``. It prints names only, never values, and reads them from the local plaintext file or the configured example file. `local_keys` are left out, since they are never shared. When neither file can be read, it says so, and the removal still completes. The list shows current names; older versions in Git history may contain others ([#107](https://github.com/amanullah01/envcrew/issues/107)).
 
 ## [0.6.2] - 2026-12-23

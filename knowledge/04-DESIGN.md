@@ -150,6 +150,18 @@ pub enum Commands {
         #[arg(long)]
         ci: bool,
     },
+    /// Scan tracked or non-ignored files for hardcoded secrets (warning only)
+    Scan {
+        /// Target environment(s) to check (default: all in .envcrew.toml)
+        #[arg(short, long)]
+        env: Vec<String>,
+        /// Scan only staged files from the Git index
+        #[arg(long)]
+        staged: bool,
+        /// Plain output without ANSI colors, one finding per line
+        #[arg(long)]
+        ci: bool,
+    },
 }
 ```
 
@@ -622,12 +634,18 @@ Because `age` encryption is anonymous, any contributor holding `[env.prod]`'s pu
 
 ---
 
-## 11. Hardcoded Secret Scan (`src/scan.rs` — `FEAT-19`, planned)
+## 11. Hardcoded Secret Scan (`src/scan.rs` & `src/commands/scan.rs` — `FEAT-19`)
 
-Full scope, detection methods, skips, output and decisions: [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md). Design constraints:
+Full scope, detection methods, skips, output and decisions: [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md). Implemented architecture and types:
 
-* `Finding { path: PathBuf, line: usize, name: String, method: Method, env: Option<String> }`. There is no value field, so no output path can print one (`INV-SEC-08`).
-* Values from plaintext `.env*` files live in `Zeroizing` buffers for the scan only; matching uses `aho-corasick`. Names and literal shapes use `regex`. Both are already in `Cargo.lock` through `ignore`.
-* Tracked and staged paths come from `src/git_index.rs` (no `git` process, `INV-SEC-04`). Staged blobs are not read from `.git/objects` in the first version; the working-tree copy is scanned.
-* Read-only: the scan writes no file and makes no network call.
-* Adds no field to `.envcrew.toml`, so the schema `version` stays `1`. The allowlist lives in `.envcrewscanignore` and `envcrew:allow` markers.
+* **Domain Types (`src/scan.rs`):**
+  * `Method`: `KnownValue`, `KnownName { source: String }`, `SuspiciousName`, `KnownFormat`.
+  * `Finding { path: PathBuf, line: usize, name: String, method: Method, env: Option<String> }` — intentionally has no value field, so neither `Display` nor `Debug` can leak plaintext secret material (`INV-SEC-08`).
+  * `ScanOptions { envs: Vec<String>, staged: bool }` and `ScanReport { findings: Vec<Finding>, files_scanned: usize }` (`is_clean()`, `format_report(use_color, ci)` escaping paths and names via `config::escape_unsafe`).
+  * `ScanError`: `Config`, `Crypto`, `EnvParse`, `NotAGitRepository`, `GitIndex`, `SymlinkNotAllowed`, `IgnoreFileTooLarge`, `Io` — never interpolates secret values.
+* **Dependencies & Reuse:**
+  * Plaintext `.env*` values extracted via `env_parser::extract_key_values` live strictly in `zeroize::Zeroizing` buffers during `scan_repo`; Method 1 matching uses `aho_corasick::AhoCorasick` (`MatchKind::LeftmostLongest`), and Methods 2/3a/3b use `regex::Regex`. Both crates (`aho-corasick` `1.1.5` and `regex` `1.13.2`) were already resolved in `Cargo.lock` via `predicates` (`[dev-dependencies]`), adding zero new crates.
+  * Instead of adding the `ignore` crate, `scan.rs` reuses `src/gitignore.rs` (`RuleSet`, `evaluate`, and `is_dir_ignored` for directory pruning outside Git) to evaluate both `.gitignore` and `.envcrewscanignore` consistently.
+* **Git Index & Working-Tree Enumeration (`src/git_index.rs`):**
+  * `list_tracked_paths(start)` and `list_staged_paths(start)` read `.git/index` (and split-index `sharedindex`) in-process (`INV-SEC-04`, versions `2..=4`, SHA-1/SHA-256), returning `Ok(None)` outside a Git repo (`scan --staged` maps `Ok(None)` to `ScanError::NotAGitRepository`, exit `1`). `list_staged_paths` excludes untracked working-tree files and `skip-worktree` entries (`extended_flags & 0x4000 != 0`) and deduplicates merge stages. Staged blobs are not read from `.git/objects` in v1; working-tree copies are scanned.
+* **Invariants:** Read-only (`INV-SEC-05`), zero network calls (`INV-SEC-03`, `INV-SEC-07`), warning-only exit `0` via `src/commands/scan.rs` (`run`, `run_in`, `run_in_with_writer`), and no changes to `.envcrew.toml` (`version` remains `1`). Allowlisting uses inline `envcrew:allow` comments and repository-root `.envcrewscanignore`.

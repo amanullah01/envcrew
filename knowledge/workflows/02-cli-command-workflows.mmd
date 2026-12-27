@@ -88,3 +88,15 @@ flowchart TD
     CompareKeys -->|"Clean Match"| CheckPass["Exit 0: In Sync"]
     CompareKeys -->|"Drift Detected"| RenderDiff["Print Red Missing (-) & Yellow Extra (+) Keys (No Secret Values)"]
     RenderDiff --> CheckFail["Exit 1: Drift Detected (Fails CI)"]
+
+    %% SCAN FLOW (Wave 10)
+    Dispatch -->|"scan [--env <env>] [--staged] [--ci]"| ScanLoadCfg["Load .envcrew.toml if present (or run Methods 3a/3b only)"]
+    ScanLoadCfg --> ScanTarget{"--staged or Tracked/Non-Ignored?"}
+    ScanTarget -->|"--staged"| ScanStaged["List Staged Index Paths via git_index.rs (Exit 1 Outside Git)"]
+    ScanTarget -->|"Default"| ScanTracked["List Tracked Paths via git_index.rs (or Walk Non-Ignored Outside Git)"]
+    ScanStaged --> ScanFilter["Skip .env*, .envcrew.toml, Symlinks, Binary, >1 MiB & .envcrewscanignore"]
+    ScanTracked --> ScanFilter
+    ScanFilter --> ScanDetect["Run 4 Detectors (KnownValue, KnownName, SuspiciousName, KnownFormat); Skip envcrew:allow Lines"]
+    ScanDetect --> ScanReport{"Any Findings?"}
+    ScanReport -->|"No"| ScanClean["Print ok & Exit 0"]
+    ScanReport -->|"Yes"| ScanWarn["Print Escaped Warnings Without Secret Values & Exit 0 (Warning-Only)"]
