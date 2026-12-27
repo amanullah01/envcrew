@@ -820,6 +820,7 @@ fn tc_15_03_init_ssh_rsa_emits_non_fatal_warning() {
     );
 }
 
+#[cfg(unix)]
 fn isolated_init_cmd(home: &Path, cfg_dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("envcrew").expect("binary built");
     cmd.env("NO_COLOR", "1")
@@ -830,6 +831,7 @@ fn isolated_init_cmd(home: &Path, cfg_dir: &Path) -> Command {
 }
 
 #[test]
+#[cfg(unix)]
 fn tc_105_init_prod_ed25519_prompts_for_signing_and_respects_answer() {
     for env in ["prod", "production"] {
         for (stdin, expect_sign) in [("y\n", true), ("n\n", false), ("", false)] {
@@ -878,6 +880,7 @@ fn tc_105_init_prod_ed25519_prompts_for_signing_and_respects_answer() {
 }
 
 #[test]
+#[cfg(unix)]
 fn tc_105_init_yes_and_non_prod_or_non_ed25519_never_prompt_or_enable_sign() {
     // 1. `--env prod --yes` with `ssh-ed25519` does NOT prompt or set `sign = true`.
     let repo_yes = init_temp_git_repo();
