@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
 **Before you upgrade (`envcrew-v2` signatures):** upgrade every teammate and CI runner to this version before adopting `repo_id` and `envcrew-v2` signatures (older versions up to `0.6.1` report a bad-signature replay error on `envcrew-v2`, while `0.6.2` prompts to upgrade). Existing repositories remain opt-in and backward-compatible: repositories without `repo_id` continue accepting `envcrew-v1` signatures with a warning until a `repo_id` is saved locally or set via `ENVCREW_REPO_ID`. To opt an existing repository in, run `envcrew init --new-repo-id`, confirm the new ID on every machine with `envcrew trust`, set `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` in CI, and re-sign encrypted environments with `envcrew lock --sign`. See [Upgrading to `envcrew-v2`](./docs/GUIDE.md#upgrading-to-envcrew-v2).
 
 ### Added
+
+- Unsigned-production warnings in `envcrew lock` and `envcrew unlock`: when a production environment (matched by environment name or file name) is not signed, both commands now warn on `stderr` with the signing command and the `envcrew trust --allow-unsigned` opt-out, and `envcrew init` now offers an interactive `[y/N]` prompt to enable `sign = true` for production environments initialized with an `ssh-ed25519` key (never auto-enabled by `--yes`) ([#105](https://github.com/amanullah01/envcrew/issues/105)).
 
 - Optional `repo_id` field (26-character ASCII alphanumeric `[A-Za-z0-9]`, generated automatically on fresh `envcrew init`) in `.envcrew.toml` and `envcrew init --new-repo-id` to generate a fresh `repo_id` for forks, template copies, and opt-in upgrades without altering recipients, environments, or hooks ([#91](https://github.com/amanullah01/envcrew/issues/91)).
 - `ENVCREW_REPO_ID` and `ENVCREW_MIN_VERSION` environment variables for stateless CI runners to enforce repository binding and minimum signature version floors ([#91](https://github.com/amanullah01/envcrew/issues/91), [#106](https://github.com/amanullah01/envcrew/issues/106)).
@@ -291,7 +295,8 @@ First public MVP release.
 - No shelling out to `ssh`, `age` or `git`; no telemetry; plaintext secret values never appear in errors, diffs, `Debug` output or `.env.example`.
 - Symlinked or repository-escaping secret paths are refused.
 
-[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/amanullah01/envcrew/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/amanullah01/envcrew/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/amanullah01/envcrew/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/amanullah01/envcrew/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/amanullah01/envcrew/compare/v0.5.2...v0.6.0
