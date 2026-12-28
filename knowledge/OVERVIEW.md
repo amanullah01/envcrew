@@ -1,7 +1,7 @@
 # `envcrew` — Master Project Overview, Dependency Matrix & Saved Progress Tracker
 
 > **Document ID:** `DOC-OVERVIEW-00`
-> **Project Version:** `v0.6.2 + FEAT-19 (Wave 10 Completed)`
+> **Project Version:** `v0.7.0 (Wave 10 Completed)`
 > **Single Control Plane:** Start every development session here to see exact saved progress, dependencies, active Git branch, and the next task to resume.
 
 ---
@@ -10,16 +10,16 @@
 
 | Field | Current Saved Value |
 | :--- | :--- |
-| **Current Phase** | `#105` (unsigned-production warning in `lock`/`unlock` & `init` signing offer) implemented and verified locally; ready for PR & multi-OS CI |
-| **Features Completed** | `19 / 19` — *`FEAT-01`..`FEAT-19` completed* (`#91` & `#106` merged in PR #123; `#105` verified locally) |
+| **Current Phase** | `v0.7.0` release preparation (`FEAT-01`..`FEAT-19`, `#91`, `#106`, `#107`, and `#105` merged on `main`) |
+| **Features Completed** | `19 / 19` — *`FEAT-01`..`FEAT-19` completed* (`#91` & `#106` merged in PR #123; `#105` merged in PR #124) |
 | **Tasks Completed** | `66 / 66` — *`TASK-01-01`..`TASK-19-04` completed* |
 | **Test Cases Passed** | `85 / 85` — `TC-01-01`..`TC-19-06`, `TC-91-01`..`TC-91-05`, `TC-106-01`..`TC-106-05`, and `TC-105-01`..`TC-105-04` `PASSED` in [05-TEST-PLAN.md](./05-TEST-PLAN.md) |
-| **Current / Next Feature to Start** | `None` — `FEAT-01`..`FEAT-19`, `#91`/`#106`, and `#105` all verified locally |
+| **Current / Next Feature to Start** | `None` — all planned features (`FEAT-01`..`FEAT-19`) and issues (`#91`, `#105`, `#106`, `#107`, `#117`) completed |
 | **Recommended Model Tier (Next Feature)** | `N/A` |
-| **Current / Next Task to Resume** | Open PR & run multi-OS CI for `#105` (`feat/issue-105-unsigned-prod-warning`) |
-| **Required Feature Branch** | `feat/issue-105-unsigned-prod-warning` |
-| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), `v0.6.2` (upgrade message), `FEAT-19` (`PR #122`), and `#91` & `#106` (`PR #123`) on `main`; `#105` ready for PR & multi-OS CI. |
-| **Last Updated** | `2026-12-27` |
+| **Current / Next Task to Resume** | Release `v0.7.0` (`chore/release-v0.7.0`) |
+| **Required Feature Branch** | `chore/release-v0.7.0` |
+| **Git Repository Baseline Note** | `v0.1.0` (`FEAT-01`..`09`), `v0.2.0` (`FEAT-10`..`13`), `v0.2.1` (`FEAT-14`..`15`), `v0.3.0` (`FEAT-16`..`17`), `v0.4.0` (`FEAT-18`), `v0.4.1` (static Linux binaries), `v0.5.0` (`.deb` packages), `v0.5.1`, `v0.5.2` and `v0.6.0` (security fixes), `v0.6.1` (concurrency fixes), `v0.6.2` (upgrade message), `FEAT-19` (`PR #122`), `#91` & `#106` (`PR #123`), and `#105` (`PR #124`) on `main`; preparing `v0.7.0` release. |
+| **Last Updated** | `2026-12-28` |
 
 ---
 
@@ -72,7 +72,7 @@
 | **8** | [FEAT-16](./features/FEAT-16-sshsig-ciphertext-signing.md) | OpenSSH `SSHSIG` Ciphertext Signing & Sender Verification | `High-Reasoning` | `feat/FEAT-16-sshsig-ciphertext-signing` | `FEAT-15` | `FEAT-17` | 3 | `TC-16-01..03` (3) | `COMPLETED` | [#37](https://github.com/amanullah01/envcrew/pull/37) |
 | **8** | [FEAT-17](./features/FEAT-17-local-keys-hook-comment-hardening.md) | `.env` `local_keys` Exclusion, Deep Hook & Comment Modes | `High-Reasoning` | `feat/FEAT-17-local-keys-hook-comment-hardening` | `FEAT-16` | `v0.3.0 Release` | 4 | `TC-17-01..04` (4) | `COMPLETED` | [#41](https://github.com/amanullah01/envcrew/pull/41) |
 | **9** | [FEAT-18](./features/FEAT-18-rename-envcrew.md) | Project Rename from `envlock` to `envcrew` | `High-Reasoning` | `feat/FEAT-18-rename-envcrew` | `FEAT-17` | `v0.4.0 Release` | 3 | `TC-18-01..03` (3) | `COMPLETED` | [#49](https://github.com/amanullah01/envcrew/pull/49) |
-| **10** | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Hardcoded Secret Scan (`envcrew scan`) | `High-Reasoning` | `feat/FEAT-19-hardcoded-secret-scan` | `FEAT-18` | `None` | 4 | `TC-19-01..06` (6) | `COMPLETED` | `N/A` ([#117](https://github.com/amanullah01/envcrew/issues/117)) |
+| **10** | [FEAT-19](./features/FEAT-19-hardcoded-secret-scan.md) | Hardcoded Secret Scan (`envcrew scan`) | `High-Reasoning` | `feat/FEAT-19-hardcoded-secret-scan` | `FEAT-18` | `None` | 4 | `TC-19-01..06` (6) | `COMPLETED` | [#122](https://github.com/amanullah01/envcrew/pull/122) |
 
 ---
 
